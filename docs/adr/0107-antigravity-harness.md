@@ -61,15 +61,17 @@ which the hook reports as the session's `entrypoint` (`app`, `cli`, `ide`).
   handlers) and an `agentcommons` entry in `~/.gemini/config/mcp_config.json`
   (`serverUrl`, literal key; Antigravity creates that file empty, which reads as `{}`).
   The app ships no CLI, so a harness may declare `homeMarkers`; Antigravity is detected
-  by `agy` on PATH or by `~/.gemini/antigravity` or `~/.gemini/antigravity-cli`. The
+  by `agy` on PATH or by any surface's data directory: `~/.gemini/antigravity`,
+  `~/.gemini/antigravity-cli` or `~/.gemini/antigravity-ide`. The
   guidance block goes to `~/.gemini/GEMINI.md`, the global rules file every surface reads
   and the one Gemini CLI already uses.
 - **Policy.** `PreToolUse` enforces the tool policy. Antigravity denies with
   `{"decision":"deny","reason":R}`; the model sees "tool call denied by pre-tool hook: R".
-  `run_command` keeps its command in `CommandLine`, which the one shared command reader
-  now also reads. An allowed call's `reason` never reached the model live, so a warn lets
-  the call run with nothing the model is known to read; the server still records it from
-  the transcript.
+  `run_command` keeps its command in `CommandLine`, so the command field becomes
+  per-harness data the shared reader looks up. A warn writes nothing: every documented
+  decision is a permission, and `allow` would run the call past the user's own prompt,
+  while an allowed call's `reason` never reached the model live. The call runs through the
+  user's permission flow, and the server records the warn from the transcript.
 - **No recall hints.** Antigravity's context output, `injectSteps`, persists in the
   conversation history, and `PreInvocation` fires before every model call rather than once
   per prompt. No pre-tool channel reaches the model for an allowed call, so there is no

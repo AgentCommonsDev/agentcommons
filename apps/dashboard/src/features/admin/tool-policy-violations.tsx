@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { z } from "zod";
 import type * as schemas from "@agentcommons/core/schemas";
+import { harnessSchema } from "@agentcommons/core/schemas/common";
 import { copy } from "../../copy";
 import { api, unwrap } from "../../lib/api/client";
 import { toolPolicyViolationSortKeys } from "@agentcommons/core/schemas/tool-policy";
@@ -35,14 +36,7 @@ type Severity = NonNullable<Violation["severity"]>;
 type Source = Violation["source"];
 
 const text = copy.admin.toolPolicy;
-// Mirror the core enums, whose schema module is not shipped to the browser as values.
-const harnesses: readonly Harness[] = [
-  "CLAUDE_CODE",
-  "CODEX",
-  "GEMINI_CLI",
-  "PI",
-  "ANTIGRAVITY",
-];
+const harnesses: readonly Harness[] = harnessSchema.options;
 const decisions: readonly Decision[] = ["deny", "warn", "allow"];
 const severities: readonly Severity[] = ["low", "medium", "high", "critical"];
 const sources: readonly Source[] = ["projection", "hook"];

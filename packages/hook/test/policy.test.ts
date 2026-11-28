@@ -13,8 +13,9 @@ vi.mock("node:child_process", () => ({
 }));
 
 import { hash, jsonFiles, readJsonOr, writeAtomic } from "../src/files.js";
-import { type CliHarness } from "../src/harnesses.js";
+import { HARNESSES, type CliHarness } from "../src/harnesses.js";
 import { enforcePreTool, recordHook } from "../src/hook.js";
+import { objectSchema } from "../src/config.js";
 import { configure } from "../src/install.js";
 import { policyCachePath, violationDir } from "../src/policy.js";
 import {
@@ -182,6 +183,43 @@ it("denies, warns and allows with each shell harness's pre-tool output shape", (
   );
   expect(allow.handled).toBe(true);
   expect(allow.stdout).toBe("");
+});
+
+// @req R-POL-09
+it("denies with Antigravity's shape, warns with no output, and reads run_command's CommandLine", () => {
+  const { directory, config } = setup();
+  writePolicy(directory, { enabled: true, rules: RULES });
+  // Antigravity's camelCase stdin, translated as the entry point does.
+  const antigravity = (command: string) =>
+    enforce(
+      directory,
+      config,
+      "antigravity",
+      objectSchema.parse(
+        HARNESSES.antigravity.hookInput({
+          conversationId: randomUUID(),
+          hookEventName: "PreToolUse",
+          cwd: "/tmp/repo",
+          stepIdx: 4,
+          toolCall: {
+            id: "call-4",
+            name: "run_command",
+            args: { CommandLine: command, WaitMsBeforeAsync: 5000 },
+          },
+        }),
+      ),
+    );
+  expect(JSON.parse(antigravity("echo DENYME").stdout)).toEqual({
+    decision: "deny",
+    reason: "Denied by test policy.",
+  });
+  // Every Antigravity decision is a permission (`allow` would skip the user's own prompt), so
+  // a warn lets the call run through the user's flow with no output.
+  for (const command of ["echo WARNME", "echo hello"]) {
+    const result = antigravity(command);
+    expect(result.handled).toBe(true);
+    expect(result.stdout).toBe("");
+  }
 });
 
 // @req R-POL-09

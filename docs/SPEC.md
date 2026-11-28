@@ -861,8 +861,8 @@ key: installed hooks update themselves (§6.2, **Self-update**).
    path, `realtime`, `syncIntervalSeconds` (10), `syncBytesThreshold` (65536),
    `disabledPaths`. Existing values preserved.
 4. `node hook.js install`: for each harness present (its CLI on PATH, or one of its `homeMarkers`
-   directories under the home directory: Antigravity's desktop app ships no CLI, so `~/.gemini/antigravity`
-   or `~/.gemini/antigravity-cli` also selects it), merge hooks into its config keyed by
+   directories under the home directory: Antigravity's desktop app ships no CLI, so `~/.gemini/antigravity`,
+   `~/.gemini/antigravity-cli` or `~/.gemini/antigravity-ide` also selects it), merge hooks into its config keyed by
    an exact marker (`agentcommons-hook` in the command; Antigravity's `hooks.json` maps hook
    names to events, so the installer owns one named hook, `agentcommons-hook`, with tool
    events in `{ matcher, hooks }` groups and the others as direct handlers); register the MCP server (`claude
@@ -1139,10 +1139,10 @@ ranks by reuse_count, then teammate, then recency; a session with no signal read
 age and get.
 
 **Before-edit recall.** When a pre-tool event is for one of the harness's edit/write tools
-(`editTools` in `HARNESSES`) and the policy decision is `allow`, hook mode checks the
+(`preTool.recall.editTools` in `HARNESSES`) and the policy decision is `allow`, hook mode checks the
 refreshed cache for a session whose files include the file about to be edited (the tool's
 path resolved to a repo-relative cached path and compared by equality). On a match it
-surfaces one line on the harness's informational `context` channel (Claude Code/Codex
+surfaces one line on the harness's informational `context` channel (Claude Code
 `additionalContext`, Gemini `systemMessage`) naming the strongest such session and its
 reuse/teammate/age with `get <id>`, at most once per file per session (`<state>.edits`); it
 carries no decision or permission field, so the allow is unchanged. Only a file match, never
@@ -1265,15 +1265,15 @@ as a transcript record.
 
 On such an event the shim normalizes the call into the core `ToolCall` (the harness id, the
 tool name including its MCP form `mcp__server__tool`/`mcp_server_tool`, and the shell
-command when the payload carries one: `command`, or `CommandLine` for Antigravity's
+command when the payload carries one, in the harness's command field: `command`, or `CommandLine` for Antigravity's
 `run_command`, read by the one shared reader the server's projection also uses), evaluates it against the policy cached on the machine
 with `evaluateToolCall`, and writes the decision. Claude Code, Codex and Gemini CLI share one deny
 shape, `{"decision":"block","reason":R}` at exit 0, and Antigravity denies with
-`{"decision":"deny","reason":R}`; each shape is `HARNESSES` data. Antigravity's warn is
-`{"decision":"allow","reason":R}`, which lets the call run but never reached the model live, and it
-has no informational channel, so no before-edit recall; `warn` uses each harness's channel
-(Codex `hookSpecificOutput.additionalContext`, Gemini `systemMessage`, Claude both), and
-`allow` writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall line (§6.2) on the harness's informational `context` channel (Claude Code/Codex `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged. pi's handler returns `{block:true,reason:R}` or notifies the user
+`{"decision":"deny","reason":R}`; each shape is `HARNESSES` data. `warn` uses each harness's channel
+(Codex `hookSpecificOutput.additionalContext`, Gemini `systemMessage`, Claude both). Antigravity has no
+warn channel: every decision it documents is a permission, and `allow` would run the call past the user's
+own prompt, so a warn writes nothing there and the call goes through the user's permission flow. `allow`
+writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall line (§6.2) on the harness's informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged; Codex and Antigravity have no such tool or channel. pi's handler returns `{block:true,reason:R}` or notifies the user
 and returns nothing. This path is local and offline: the shell harnesses fail open on a
 slow or crashing hook, so it never touches the network and never reads more than the small
 cached policy.
@@ -3906,13 +3906,13 @@ method and full table in `docs/tool-policy-capture-2026-09-14.md`). Each harness
 live in an isolated configuration with a hook that dumped stdin and vetoed a `touch` by
 sentinel; the working directory after the run and the transcript's tool result are the proof.
 
-| harness                | pre-tool event                                                             | block                                                                                                                                                                                             | allow                                                                                            | timeout / overrun                                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| Claude Code 2.1.266    | `PreToolUse` (built-in and `mcp__<server>__<tool>`)                        | stdout `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":R}}`, or `{"decision":"block","reason":R}`, exit 0; or exit 2 with R on stderr | exit 0, no stdout (or `permissionDecision:"allow"`)                                              | `timeout` seconds (default 60); killed hook or exit 1 lets the tool run (`hook_cancelled` / `hook_non_blocking_error`) |
-| Codex 0.153.4          | `PreToolUse` (`Bash`, `mcp__<server>__<tool>`)                             | same three forms; `deny` needs a non-empty reason                                                                                                                                                 | exit 0, no stdout; explicit allow/ask/approve are unsupported by the binary                      | `timeout` seconds; killed hook or exit 1 lets the tool run, silently                                                   |
-| Gemini CLI 0.35.3      | `BeforeTool` (`run_shell_command`, `mcp_<server>_<tool>`, `mcp_context`)   | stdout `{"decision":"deny","reason":R}` (alias `block`) exit 0; or exit 2 with R on stderr                                                                                                        | exit 0, no stdout (or `{"decision":"allow"}`)                                                    | `timeout` milliseconds (default 60000); timed-out hook or exit 1 lets the tool run with a warning                      |
-| pi 0.73.1              | extension `tool_call` (before execution)                                   | return `{ block: true, reason: R }`                                                                                                                                                               | return `undefined`                                                                               | none (awaited in-process); a throwing handler blocks the call                                                          |
-| Antigravity agy 1.5.19 | `PreToolUse` (`run_command` with `args.CommandLine`, file and agent tools) | stdout `{"decision":"deny","reason":R}` exit 0; the model sees an `ERROR` step reading `tool call denied by pre-tool hook: R`                                                                     | exit 0, no stdout; `{"decision":"allow","reason":R}` runs the tool and R did not reach the model | `timeout` seconds (default 30); not exercised                                                                          |
+| harness                | pre-tool event                                                             | block                                                                                                                                                                                             | allow                                                                                                                                                     | timeout / overrun                                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Claude Code 2.1.266    | `PreToolUse` (built-in and `mcp__<server>__<tool>`)                        | stdout `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":R}}`, or `{"decision":"block","reason":R}`, exit 0; or exit 2 with R on stderr | exit 0, no stdout (or `permissionDecision:"allow"`)                                                                                                       | `timeout` seconds (default 60); killed hook or exit 1 lets the tool run (`hook_cancelled` / `hook_non_blocking_error`) |
+| Codex 0.153.4          | `PreToolUse` (`Bash`, `mcp__<server>__<tool>`)                             | same three forms; `deny` needs a non-empty reason                                                                                                                                                 | exit 0, no stdout; explicit allow/ask/approve are unsupported by the binary                                                                               | `timeout` seconds; killed hook or exit 1 lets the tool run, silently                                                   |
+| Gemini CLI 0.35.3      | `BeforeTool` (`run_shell_command`, `mcp_<server>_<tool>`, `mcp_context`)   | stdout `{"decision":"deny","reason":R}` (alias `block`) exit 0; or exit 2 with R on stderr                                                                                                        | exit 0, no stdout (or `{"decision":"allow"}`)                                                                                                             | `timeout` milliseconds (default 60000); timed-out hook or exit 1 lets the tool run with a warning                      |
+| pi 0.73.1              | extension `tool_call` (before execution)                                   | return `{ block: true, reason: R }`                                                                                                                                                               | return `undefined`                                                                                                                                        | none (awaited in-process); a throwing handler blocks the call                                                          |
+| Antigravity agy 1.5.19 | `PreToolUse` (`run_command` with `args.CommandLine`, file and agent tools) | stdout `{"decision":"deny","reason":R}` exit 0; the model sees an `ERROR` step reading `tool call denied by pre-tool hook: R`                                                                     | exit 0, no stdout; `{"decision":"allow","reason":R}` runs the tool without the user's own permission prompt (as documented) and R did not reach the model | `timeout` seconds (default 30); not exercised                                                                          |
 
 What the model sees: Claude a `tool_result` with `is_error: true` and R verbatim (exit 2:
 `PreToolUse:<tool> hook error: [<command>]: R`); Codex a `custom_tool_call_output` reading

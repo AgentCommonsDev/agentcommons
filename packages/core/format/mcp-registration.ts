@@ -27,8 +27,6 @@ export const managementPermissions = {
   tools: ["administration"],
   admin: ["*"],
 } as const satisfies KeyPermissions;
-export type ManagementHarness =
-  "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "ANTIGRAVITY";
 export interface ManagementRegistration {
   harness: ManagementHarness;
   /** The file the entry belongs in, as people know it. */
@@ -65,6 +63,30 @@ export const managementEntries = {
     headers: { Authorization: `Bearer ${key}` },
   }),
 } as const;
+export type ManagementHarness = keyof typeof managementEntries;
+/** A JSON MCP file holding only the management entry. */
+function jsonRegistration(
+  harness: "GEMINI_CLI" | "ANTIGRAVITY",
+  file: string,
+  url: string,
+  key: string,
+): ManagementRegistration {
+  return {
+    harness,
+    file,
+    language: "json",
+    content: JSON.stringify(
+      {
+        mcpServers: {
+          [managementServerName]: managementEntries[harness](url, key),
+        },
+      },
+      null,
+      2,
+    ),
+    shell: null,
+  };
+}
 /**
  * The management server registration for each MCP-capable harness, ready to paste. Pass the
  * literal key right after creation (it is shown once); pass `null` for the persistent
@@ -102,35 +124,12 @@ export function managementRegistrations(
       ].join("\n"),
       shell: `export ${managementKeyVariable}=${shellQuote(value)}`,
     },
-    {
-      harness: "GEMINI_CLI",
-      file: "~/.gemini/settings.json",
-      language: "json",
-      content: JSON.stringify(
-        {
-          mcpServers: {
-            [managementServerName]: managementEntries.GEMINI_CLI(url, value),
-          },
-        },
-        null,
-        2,
-      ),
-      shell: null,
-    },
-    {
-      harness: "ANTIGRAVITY",
-      file: "~/.gemini/config/mcp_config.json",
-      language: "json",
-      content: JSON.stringify(
-        {
-          mcpServers: {
-            [managementServerName]: managementEntries.ANTIGRAVITY(url, value),
-          },
-        },
-        null,
-        2,
-      ),
-      shell: null,
-    },
+    jsonRegistration("GEMINI_CLI", "~/.gemini/settings.json", url, value),
+    jsonRegistration(
+      "ANTIGRAVITY",
+      "~/.gemini/config/mcp_config.json",
+      url,
+      value,
+    ),
   ];
 }

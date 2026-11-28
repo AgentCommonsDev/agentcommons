@@ -1,8 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import * as z from "zod";
 import type { Harness } from "@agentcommons/core/schemas/common";
-import { isCode } from "./files.js";
+import { jsonFiles, readJson } from "./files.js";
 
 export const nativeHookSchema = z.looseObject({
   session_id: z.string().min(1),
@@ -42,7 +41,14 @@ export const preToolPayloadSchema = z.looseObject({
   tool_input: z.record(z.string(), z.unknown()).optional(),
 });
 export type PreToolPayload = z.infer<typeof preToolPayloadSchema>;
-export type CliHarness = "claude" | "codex" | "gemini" | "pi" | "antigravity";
+export const cliHarnessSchema = z.enum([
+  "claude",
+  "codex",
+  "gemini",
+  "pi",
+  "antigravity",
+]);
+export type CliHarness = z.infer<typeof cliHarnessSchema>;
 export type ReaderKind = "jsonl-append" | "json-document";
 export interface ChildSource {
   sessionId: string;
@@ -65,20 +71,24 @@ export interface EventDefinition {
   hint?: "start" | "prompt";
   /**
    * A pre-tool enforcement event (ADR 0080, §6.4): evaluated against the cached policy
-   * before the tool runs and never captured as a transcript record. `warn` renders this
-   * harness's warn-channel stdout when the decision is `warn`; a `deny` uses one shape for
-   * all shell harnesses (`{"decision":"block",…}`) and `allow` writes nothing. `context`
-   * renders a purely informational line on an already-allowed tool — the before-edit recall
-   * hint (§6.2) — as model context where the harness has one (Claude Code and Codex
-   * `additionalContext`) and on Gemini's only pre-tool channel (`systemMessage`); it never
-   * carries a decision or permission field, so it cannot change the allow outcome or read as
-   * a caution.
+   * before the tool runs and never captured as a transcript record. `deny` renders this
+   * harness's block decision and `allow` writes nothing. `warn` renders the harness's
+   * warn channel, and is absent where the harness has none that leaves the user's own
+   * permission flow untouched (Antigravity), so a warn there writes nothing either.
+   * `recall` is the before-edit recall hint (§6.2): for one of `editTools`, `context` renders
+   * a purely informational line on an already-allowed tool as model context where the harness
+   * has one (Claude Code `additionalContext`) and on Gemini's only pre-tool channel
+   * (`systemMessage`). It never carries a decision or permission field, so it cannot change
+   * the allow outcome or read as a caution. Absent where no edit tool names its file (Codex
+   * edits through the shell) or no channel exists (Antigravity).
    */
   preTool?: {
     deny(reason: string): string;
-    warn(reason: string): string;
-    /** Absent where the harness has no informational pre-tool channel (Antigravity). */
-    context?(text: string): string;
+    warn?(reason: string): string;
+    recall?: {
+      editTools: readonly string[];
+      context(text: string): string;
+    };
   };
 }
 /**
@@ -111,31 +121,27 @@ const geminiPreToolWarn = (reason: string): string =>
   JSON.stringify({ systemMessage: reason });
 /**
  * The informational context channel for an already-allowed tool (the before-edit recall hint):
- * Claude Code and Codex take it as model `additionalContext` only (no user-facing warning line,
- * so it never reads as a caution); Gemini CLI has no pre-tool `additionalContext`, so it uses
- * its only channel, `systemMessage`. None carries a decision, so the allow outcome is unchanged.
+ * Claude Code takes it as model `additionalContext` only (no user-facing warning line, so it
+ * never reads as a caution); Gemini CLI has no pre-tool `additionalContext`, so it uses its
+ * only channel, `systemMessage`. Neither carries a decision, so the allow outcome is unchanged.
  */
-const additionalContextOutput = (text: string): string =>
+const claudePreToolContext = (text: string): string =>
   JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       additionalContext: text,
     },
   });
-const claudePreToolContext = additionalContextOutput;
-const codexPreToolContext = additionalContextOutput;
 const geminiPreToolContext = (text: string): string =>
   JSON.stringify({ systemMessage: text });
 /**
- * Antigravity's pre-tool decisions (Appendix A, 2026-11-28). A denied call reaches the model as
- * an `ERROR` result step reading "tool call denied by pre-tool hook: R". An allowed call's
- * `reason` is documented as shown to the agent or user but never reached the model live, so a
- * warn lets the call run and records nothing the model is known to read.
+ * Antigravity's pre-tool deny (Appendix A, 2026-11-28): the call reaches the model as an
+ * `ERROR` result step reading "tool call denied by pre-tool hook: R". It has no warn: every
+ * documented decision is a permission (`allow` runs the call without the user's own prompt),
+ * and an allowed call's `reason` never reached the model live.
  */
 const antigravityPreToolDeny = (reason: string): string =>
   JSON.stringify({ decision: "deny", reason });
-const antigravityPreToolWarn = (reason: string): string =>
-  JSON.stringify({ decision: "allow", reason });
 /**
  * What the installer knows when it writes a harness's MCP entry that a stdio bridge command
  * needs (ADR 0089): where the bundle and its Node runtime live, and the server to reach. Only a
@@ -152,8 +158,11 @@ export interface McpRegistrationContext {
 export interface HarnessDefinition {
   id: Harness;
   reader: ReaderKind;
-  /** A source record's native key, or null when it has none (the server then keys it by position). */
-  recordKey(record: Readonly<Record<string, unknown>>): string | null;
+  /**
+   * The fields that make a source record's native key, joined with `@`; a record missing any
+   * has none, and the server keys it by position.
+   */
+  recordKeyFields: readonly string[];
   /**
    * Translates the harness's hook stdin into the shared shape `nativeHookSchema` and
    * `preToolPayloadSchema` read. The shell harnesses already write it; Antigravity's camelCase
@@ -195,14 +204,6 @@ export interface HarnessDefinition {
     key: string,
     context?: McpRegistrationContext,
   ): string[] | null;
-  /**
-   * The edit/write tool names whose pre-tool event names a target file the shim can read from
-   * `tool_input` (Claude Code `Edit`/`Write`/`MultiEdit`/`NotebookEdit`, Gemini CLI
-   * `write_file`/`replace`). The before-edit recall hint (§6.2) fires only for these; Codex
-   * edits run through the shell tool with no file field, and pi has no shell hook, so both
-   * list none. Not harness-specific logic: it is data the one pre-tool path reads.
-   */
-  editTools: readonly string[];
   /** Printed once after `install` wires this harness. */
   installNote?: string;
   /** Printed after `install` wires this harness and wrote the shell exports (§8.4). */
@@ -210,18 +211,6 @@ export interface HarnessDefinition {
   timeout: number;
   events: Readonly<Record<string, EventDefinition>>;
   child(event: NativeHook, parentPath: string | null): ChildSource | null;
-}
-/** A record keyed by its first present string or safe-integer field. */
-function fieldKey(...fields: readonly string[]) {
-  return (record: Readonly<Record<string, unknown>>): string | null => {
-    for (const field of fields) {
-      const key = record[field];
-      if (typeof key === "string" && key) return key;
-      if (typeof key === "number" && Number.isSafeInteger(key))
-        return String(key);
-    }
-    return null;
-  };
 }
 /**
  * Antigravity's hook stdin (Appendix A, 2026-11-28): one payload shape for the desktop app and
@@ -264,7 +253,6 @@ function antigravityHookInput(payload: unknown): unknown {
       ]
     : undefined;
   return {
-    ...event,
     session_id: event.conversationId,
     hook_event_name: event.hookEventName,
     ...(event.transcriptPath ? { transcript_path: event.transcriptPath } : {}),
@@ -303,18 +291,11 @@ function antigravitySubagent(event: NativeHook): ChildSource | null {
   )
     return null;
   const parent = conversationDirectory(event.transcript_path);
-  const directory = join(parent, ".system_generated", "subagents");
-  let names: string[];
-  try {
-    names = readdirSync(directory);
-  } catch (error) {
-    if (isCode(error, "ENOENT")) return null;
-    throw error;
-  }
-  for (const name of names) {
-    if (!name.endsWith(".json")) continue;
+  for (const file of jsonFiles(
+    join(parent, ".system_generated", "subagents"),
+  )) {
     const descriptor = subagentDescriptorSchema.safeParse(
-      JSON.parse(readFileSync(join(directory, name), "utf8")) as unknown,
+      readJson(file, z.unknown()),
     ).data;
     if (descriptor?.spawnStepIndex !== event.step_index) continue;
     const typeName = descriptor.subagentDescriptor?.typeName;
@@ -343,7 +324,10 @@ const shellEvents: Readonly<Record<string, EventDefinition>> = {
     preTool: {
       deny: blockDeny,
       warn: claudePreToolWarn,
-      context: claudePreToolContext,
+      recall: {
+        editTools: ["Edit", "Write", "MultiEdit", "NotebookEdit"],
+        context: claudePreToolContext,
+      },
     },
   },
   PostToolUse: { behavior: "sync" },
@@ -375,7 +359,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
       `Authorization: Bearer ${key}`,
     ],
     reader: "jsonl-append",
-    recordKey: fieldKey("uuid"),
+    recordKeyFields: ["uuid"],
     hookInput: (payload) => payload,
     binary: "claude",
     processMarkers: ["claude", "@anthropic-ai/claude-code"],
@@ -392,7 +376,6 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: [".claude", "CLAUDE.md"],
     repositoryInstructionsFile: "CLAUDE.md",
     configFormat: "json",
-    editTools: ["Edit", "Write", "MultiEdit", "NotebookEdit"],
     timeout: 3,
     events: shellEvents,
     child(event, parentPath) {
@@ -439,7 +422,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
       ];
     },
     reader: "jsonl-append",
-    recordKey: fieldKey("ordinal"),
+    recordKeyFields: ["ordinal"],
     hookInput: (payload) => payload,
     binary: "codex",
     processMarkers: ["codex", "@openai/codex"],
@@ -467,19 +450,15 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: [".codex", "AGENTS.md"],
     repositoryInstructionsFile: "AGENTS.md",
     configFormat: "toml",
-    // Codex edits run through the shell tool (apply_patch), which carries no file field.
-    editTools: [],
     timeout: 3,
     events: {
       ...shellEvents,
       SessionStart: { behavior: "start", always: true },
       PreToolUse: {
         behavior: "sync",
-        preTool: {
-          deny: blockDeny,
-          warn: codexPreToolWarn,
-          context: codexPreToolContext,
-        },
+        // Codex edits run through the shell tool (apply_patch), which names no file, so it
+        // has no before-edit recall.
+        preTool: { deny: blockDeny, warn: codexPreToolWarn },
       },
       SubagentStart: {
         behavior: "sync",
@@ -508,7 +487,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     mcpConfigPath: [".gemini", "settings.json"],
     mcpCommand: () => null,
     reader: "json-document",
-    recordKey: fieldKey("id"),
+    recordKeyFields: ["id"],
     hookInput: (payload) => payload,
     binary: "gemini",
     processMarkers: ["gemini", "@google/gemini-cli"],
@@ -522,7 +501,6 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: [".gemini", "GEMINI.md"],
     repositoryInstructionsFile: "GEMINI.md",
     configFormat: "json",
-    editTools: ["write_file", "replace"],
     timeout: 3000,
     events: {
       // Gemini CLI 0.35.3 documents SessionStart additionalContext (first turn in
@@ -534,7 +512,10 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
         preTool: {
           deny: blockDeny,
           warn: geminiPreToolWarn,
-          context: geminiPreToolContext,
+          recall: {
+            editTools: ["write_file", "replace"],
+            context: geminiPreToolContext,
+          },
         },
       },
       AfterTool: { behavior: "sync" },
@@ -548,7 +529,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     mcpConfigPath: null,
     mcpCommand: () => null,
     reader: "jsonl-append",
-    recordKey: fieldKey("id"),
+    recordKeyFields: ["id"],
     hookInput: (payload) => payload,
     binary: "pi",
     processMarkers: ["pi", "@mariozechner/pi-coding-agent"],
@@ -557,8 +538,6 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: null,
     repositoryInstructionsFile: "AGENTS.md",
     configFormat: "extension",
-    // pi has no shell hook; its tool enforcement runs in the extension, not this bundle.
-    editTools: [],
     timeout: 3,
     events: {
       session_start: { behavior: "start", always: true },
@@ -577,16 +556,14 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     mcpCommand: () => null,
     reader: "jsonl-append",
     // A step index is reused after a rewind; its creation time tells the two steps apart.
-    recordKey: (record) => {
-      const step = fieldKey("step_index")(record);
-      const created = fieldKey("created_at")(record);
-      return step && created ? `${step}@${created}` : null;
-    },
+    recordKeyFields: ["step_index", "created_at"],
     hookInput: antigravityHookInput,
     binary: "agy",
+    // The app data directory of each surface (Appendix A, 2026-11-28).
     homeMarkers: [
       [".gemini", "antigravity"],
       [".gemini", "antigravity-cli"],
+      [".gemini", "antigravity-ide"],
     ],
     // agy runs its hooks itself; the desktop app runs them from its bundled language server.
     processMarkers: ["agy", "Antigravity.app"],
@@ -602,8 +579,6 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: [".gemini", "GEMINI.md"],
     repositoryInstructionsFile: "AGENTS.md",
     configFormat: "antigravity",
-    // No pre-tool channel reaches the model for an allowed call, so no before-edit recall.
-    editTools: [],
     timeout: 3,
     events: {
       SessionStart: { behavior: "start", always: true },
@@ -612,7 +587,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
       PreInvocation: { behavior: "sync" },
       PreToolUse: {
         behavior: "sync",
-        preTool: { deny: antigravityPreToolDeny, warn: antigravityPreToolWarn },
+        preTool: { deny: antigravityPreToolDeny },
       },
       PostToolUse: { behavior: "sync", child: true },
       Stop: { behavior: "sync", always: true, settle: true },
@@ -620,10 +595,3 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     child: antigravitySubagent,
   },
 };
-export const cliHarnessSchema = z.enum([
-  "claude",
-  "codex",
-  "gemini",
-  "pi",
-  "antigravity",
-]);

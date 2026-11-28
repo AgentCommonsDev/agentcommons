@@ -7,15 +7,6 @@ import { HARNESSES, type CliHarness } from "./harnesses.js";
 const MCP_NAME = "agentcommons";
 /** A configuration file larger than this is not parsed on the hook path (§6.2 budget). */
 const MAX_CONFIG_BYTES = 1024 * 1024;
-/** The table that names MCP servers in each configuration format; pi has no MCP client. */
-const MCP_KEYS: Readonly<
-  Record<(typeof HARNESSES)[CliHarness]["configFormat"], string | null>
-> = {
-  json: "mcpServers",
-  toml: "mcp_servers",
-  extension: null,
-  antigravity: "mcpServers",
-};
 
 /**
  * Whether the harness can act on a recall hint: `ok` when its MCP configuration carries a
@@ -30,8 +21,8 @@ export function registrationStatus(
   configHome: string,
 ): RegistrationStatus {
   const definition = HARNESSES[harness];
-  const key = MCP_KEYS[definition.configFormat];
-  if (!definition.mcpConfigPath || key === null) return "ok";
+  // pi has no MCP client.
+  if (!definition.mcpConfigPath) return "ok";
   const path = join(configHome, ...definition.mcpConfigPath);
   let text: string;
   try {
@@ -46,8 +37,10 @@ export function registrationStatus(
   if (definition.configFormat === "toml")
     return text.includes(MCP_NAME) ? "ok" : "missing";
   try {
+    // Antigravity creates its MCP file empty.
+    if (!text.trim()) return "missing";
     const document = objectSchema.parse(JSON.parse(text) as unknown);
-    const entry = objectSchema.parse(document[key] ?? {})[MCP_NAME];
+    const entry = objectSchema.parse(document.mcpServers ?? {})[MCP_NAME];
     if (entry === undefined) return "missing";
     return JSON.stringify(entry).includes("${") ? "placeholder" : "ok";
   } catch {

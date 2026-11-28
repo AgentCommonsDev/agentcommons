@@ -9,23 +9,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { hash, writeAtomic } from "../src/files.js";
 import { HARNESSES, nativeHookSchema } from "../src/harnesses.js";
-import { enforcePreTool, recordHook } from "../src/hook.js";
+import { recordHook } from "../src/hook.js";
 import {
-  configure,
   detectHarnesses,
   doctor,
   install,
   instructionFiles,
 } from "../src/install.js";
-import { policyCachePath } from "../src/policy.js";
 import { readSource, initialCursor } from "../src/readers.js";
 import { intents, loadState } from "../src/state.js";
 import { upload } from "../src/upload.js";
 import { fixture, SHIM } from "./fixture.js";
 
 const definition = HARNESSES.antigravity;
+/** Records one Antigravity hook event for the fixture's installation. */
+const record = (f: ReturnType<typeof fixture>, input: unknown) =>
+  recordHook(f.directory, SHIM, f.config, "antigravity", input);
 const fixtures = new URL("../../../fixtures/hooks/", import.meta.url);
 const captured = (file: string): unknown[] =>
   readFileSync(new URL(file, fixtures), "utf8")
@@ -165,30 +165,19 @@ describe("Antigravity subagents", () => {
         stepIdx,
         toolCall: { id: `call-${String(stepIdx)}`, name, args: {} },
       });
-    const path = recordHook(f.directory, SHIM, f.config, "antigravity", {
-      ...(c.payload(c.parentId, c.parentTranscript, "SessionStart") as object),
-    });
+    const path = record(
+      f,
+      c.payload(c.parentId, c.parentTranscript, "SessionStart"),
+    );
     if (!path) throw new Error("Missing state.");
     await upload(f.directory, SHIM, path, f.config, {
       fetch: f.fetcher,
       sweep: false,
     });
-    recordHook(
-      f.directory,
-      SHIM,
-      f.config,
-      "antigravity",
-      tool("read_file", 2),
-    );
+    record(f, tool("read_file", 2));
     // An ordinary tool event within the sync interval publishes nothing.
     expect(intents(path, loadState(path))).toEqual([]);
-    recordHook(
-      f.directory,
-      SHIM,
-      f.config,
-      "antigravity",
-      tool("invoke_subagent", 8),
-    );
+    record(f, tool("invoke_subagent", 8));
     const spawned = intents(path, loadState(path)).at(-1);
     expect(spawned?.children).toEqual([
       expect.objectContaining({
@@ -211,11 +200,8 @@ describe("Antigravity subagents", () => {
     for (const childFirst of [true, false]) {
       const f = fixture({ harness: "antigravity" });
       const c = conversations(f.directory);
-      const parent = recordHook(
-        f.directory,
-        SHIM,
-        f.config,
-        "antigravity",
+      const parent = record(
+        f,
         c.payload(c.parentId, c.parentTranscript, "PostToolUse", {
           stepIdx: 8,
           toolCall: { id: "call-8", name: "invoke_subagent", args: {} },
@@ -223,11 +209,8 @@ describe("Antigravity subagents", () => {
       );
       // The child's own SessionStart runs after the parent's post-tool hook.
       await new Promise((resolve) => setTimeout(resolve, 5));
-      const child = recordHook(
-        f.directory,
-        SHIM,
-        f.config,
-        "antigravity",
+      const child = record(
+        f,
         c.payload(c.childId, c.childTranscript, "SessionStart"),
       );
       if (!parent || !child) throw new Error("Missing state.");
@@ -254,88 +237,21 @@ describe("Antigravity subagents", () => {
   });
 });
 
-describe("Antigravity pre-tool policy", () => {
-  // @req R-POL-09
-  it("denies with Antigravity's decision shape and reads run_command's CommandLine", () => {
-    const f = fixture({ harness: "antigravity" });
-    writeAtomic(policyCachePath(f.directory), {
-      v: 1,
-      fetchedAt: Date.now(),
-      revision: 1,
-      policy: {
-        enabled: true,
-        rules: [
-          {
-            id: "deny-me",
-            description: "Denied by test policy.",
-            harnesses: ["ANTIGRAVITY"],
-            tool: "run_command",
-            command_patterns: [{ kind: "substring", value: "DENYME" }],
-            action: "deny",
-            severity: "critical",
-          },
-        ],
-      },
-    });
-    const run = (command: string): string => {
-      const chunks: string[] = [];
-      const spy = vi
-        .spyOn(process.stdout, "write")
-        .mockImplementation((chunk: string | Uint8Array) => {
-          chunks.push(String(chunk));
-          return true;
-        });
-      try {
-        expect(
-          enforcePreTool(
-            f.directory,
-            SHIM,
-            f.config,
-            "antigravity",
-            definition.hookInput({
-              conversationId: randomUUID(),
-              hookEventName: "PreToolUse",
-              cwd: f.directory,
-              stepIdx: 4,
-              toolCall: {
-                id: "call-4",
-                name: "run_command",
-                args: { CommandLine: command, WaitMsBeforeAsync: 5000 },
-              },
-            }),
-          ),
-        ).toBe(true);
-      } finally {
-        spy.mockRestore();
-      }
-      return chunks.join("");
-    };
-    expect(JSON.parse(run("echo DENYME")) as unknown).toEqual({
-      decision: "deny",
-      reason: "Denied by test policy.",
-    });
-    expect(run("echo fine")).toBe("");
-  });
-});
-
 describe("Antigravity installation", () => {
   /** An isolated home where only the desktop app has run: no agy on PATH. */
   function machine() {
-    const directory = mkdtempSync(join(tmpdir(), "agentcommons-antigravity-"));
-    const home = join(directory, "home");
+    const key = "ac_literal_test_key";
+    const f = fixture({
+      harness: "antigravity",
+      config: { server: "https://example.test", key },
+    });
+    const home = join(f.directory, "home");
     mkdirSync(join(home, ".gemini", "antigravity"), { recursive: true });
     mkdirSync(join(home, ".gemini", "config"), { recursive: true });
-    vi.stubEnv("PATH", join(directory, "empty-bin"));
+    vi.stubEnv("PATH", join(f.directory, "empty-bin"));
     vi.stubEnv("HOME", home);
-    const key = "ac_literal_test_key";
-    const config = configure(directory, {
-      server: "https://example.test",
-      key,
-      organizationId: "019939c0-0000-7000-8000-000000000001",
-      credentialHash: hash(key),
-    });
-    writeFileSync(join(directory, "hook.js"), "");
-    return { directory, home, config, key };
+    writeFileSync(join(f.directory, "hook.js"), "");
+    return { ...f, home, key };
   }
   const read = (path: string): Record<string, unknown> =>
     JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
@@ -384,21 +300,32 @@ describe("Antigravity installation", () => {
       "my-linter",
       "agentcommons-hook",
     ]);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() =>
-        Promise.resolve(
-          Response.json({
-            organization: { id: "019939c0-0000-7000-8000-000000000001" },
-          }),
-        ),
-      ),
-    );
+    vi.stubGlobal("fetch", m.fetcher);
     await doctor(m.directory, m.config, { configHome: m.home });
     vi.unstubAllGlobals();
     install(m.directory, m.config, { configHome: m.home }, true);
     expect(read(hooksPath)).toEqual(userHook);
     expect(read(mcpPath).mcpServers).toEqual({});
+  });
+
+  // @req R-INST-02
+  it("detects Antigravity from any surface's data directory without agy on PATH", () => {
+    const root = mkdtempSync(join(tmpdir(), "agentcommons-antigravity-"));
+    vi.stubEnv("PATH", join(root, "empty-bin"));
+    for (const surface of [
+      "antigravity",
+      "antigravity-cli",
+      "antigravity-ide",
+    ]) {
+      const home = join(root, surface);
+      mkdirSync(join(home, ".gemini", surface), { recursive: true });
+      expect(detectHarnesses(home)).toEqual(["antigravity"]);
+    }
+    // Gemini CLI's own files under ~/.gemini do not select Antigravity.
+    const gemini = join(root, "gemini-only");
+    mkdirSync(join(gemini, ".gemini", "tmp"), { recursive: true });
+    writeFileSync(join(gemini, ".gemini", "settings.json"), "{}");
+    expect(detectHarnesses(gemini)).toEqual([]);
   });
 
   it("names the GEMINI.md that Gemini CLI and Antigravity share once", () => {

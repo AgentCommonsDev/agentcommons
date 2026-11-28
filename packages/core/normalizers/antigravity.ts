@@ -64,6 +64,10 @@ function stepIndex(record: SourceRecord): number | null {
     : null;
 }
 
+/** The step a tool result occupies, which identifies its call, or null for any other step. */
+const resultStep = (record: SourceRecord): number | null =>
+  record.payload.type === "GENERIC" ? stepIndex(record) : null;
+
 /** The child conversation an `invoke_subagent` result created, or null for any other step. */
 function spawnedConversation(content: string): string | null {
   const descriptor = SPAWNED_SUBAGENT.exec(content)?.[1];
@@ -81,21 +85,13 @@ function userMessages(
   sourceTime: Date | null,
 ): NormalizedMessage[] {
   const request = USER_REQUEST.exec(content);
-  if (!request)
-    return [
-      message(record, 0, {
-        role: "USER",
-        kind: "TEXT",
-        content,
-        timestamp: sourceTime,
-      }),
-    ];
-  const envelope = content.replace(request[0], "").trim();
+  const typed = request ? (request[1] ?? "") : content;
+  const envelope = request ? content.replace(request[0], "").trim() : "";
   return [
     message(record, 0, {
       role: "USER",
       kind: "TEXT",
-      content: request[1] ?? "",
+      content: typed,
       timestamp: sourceTime,
     }),
     ...(envelope
@@ -195,8 +191,8 @@ export const antigravity = createNormalizer({
   nativeIdentities: () => [],
   toolIdentities: () => [],
   toolResults(record) {
-    const step = stepIndex(record);
-    if (record.payload.type !== "GENERIC" || step === null) return [];
+    const step = resultStep(record);
+    if (step === null) return [];
     return [
       {
         toolUseId: callId(step),
@@ -215,18 +211,20 @@ export const antigravity = createNormalizer({
           return userMessages(record, content, sourceTime);
         case "PLANNER_RESPONSE":
           return step === null ? [] : plannerMessages(record, step, sourceTime);
-        case "GENERIC":
-          return step === null
+        case "GENERIC": {
+          const result = resultStep(record);
+          return result === null
             ? []
             : [
                 message(record, 0, {
                   role: "TOOL_RESULT",
                   kind: "TOOL_RESULT",
                   content,
-                  toolUseId: callId(step),
+                  toolUseId: callId(result),
                   timestamp: sourceTime,
                 }),
               ];
+        }
         case "SYSTEM_MESSAGE":
           // Harness reminders and the messages subagents send back to their parent.
           return [
@@ -260,8 +258,8 @@ export const antigravity = createNormalizer({
   spawns(records) {
     const spawns: NativeSpawn[] = [];
     for (const record of records) {
-      const step = stepIndex(record);
-      if (record.payload.type !== "GENERIC" || step === null) continue;
+      const step = resultStep(record);
+      if (step === null) continue;
       const child = spawnedConversation(string(record.payload.content) ?? "");
       if (child)
         spawns.push({ toolUseId: callId(step), childNativeRef: child });
