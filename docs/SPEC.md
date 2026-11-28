@@ -1378,7 +1378,9 @@ Input (`packages/core/schemas/search.ts`):
   path keys; the generated dashboard client uses that encoding.
 - `limit` = hit messages before window merging (default 5, max 50), with at most 3 hits
   per session so one noisy session cannot fill a page. `context` 0–3 (default 1) counts
-  normalized non-thinking messages either side.
+  normalized messages either side, skipping thinking records and META records other than the
+  anchoring message itself (a META record is never a ranked hit; a filter-only browse may
+  anchor on one; ADR 0106).
 - Pipeline: shared structured filters → native ClickHouse text-index candidates over the published-only search corpus `messages_current`
   (§4.2, ADR 0092), resolved by one `FINAL` scan — the latest published message identity
   with no cross-revision GROUP-BY. Query and indexed text use native lowercase tokenization
@@ -4197,7 +4199,7 @@ the byte budgets of §8.2.
         },
         "context": {
           "default": 1,
-          "description": "Neighbouring non-thinking messages either side of each hit",
+          "description": "Neighbouring messages either side of each hit, skipping thinking and META records",
           "type": "integer",
           "minimum": 0,
           "maximum": 3

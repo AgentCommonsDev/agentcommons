@@ -98,7 +98,9 @@ export function searchViews(database: string): TraceViewDefinition[] {
     // message carrying at least one query token is returned and ranked like a strict hit, so
     // the block assembly, per-session cap and highlighting are identical.
     // The session's distinct matched tokens are kept per session, not per message, so the
-    // check holds memory proportional to sessions however many messages carry a token.
+    // check holds memory proportional to sessions however many messages carry a token. They
+    // are compared with the query's distinct tokens: "retry retries" stems to one token twice,
+    // and a raw count could never be met.
     traceView(
       "search_messages_session",
       `SELECT session_id,seq,${rank} AS rank,${metadata}
@@ -112,7 +114,7 @@ export function searchViews(database: string): TraceViewDefinition[] {
           GROUP BY session_id
           HAVING length(groupUniqArrayArray(
             arrayFilter(token -> has(tokens(${terms}),token),tokens(${query}))
-          )) = length(tokens(${query}))
+          )) = length(arrayDistinct(tokens(${query})))
         )`,
     ),
     traceView(
