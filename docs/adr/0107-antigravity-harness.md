@@ -50,7 +50,9 @@ which the hook reports as the session's `entrypoint` (`app`, `cli`, `ide`).
 - **Subagents.** The parent records each child in
   `.system_generated/subagents/<childId>.json` with the step that spawned it. On the
   parent's `PostToolUse` for `invoke_subagent`, the shim reads that descriptor and
-  registers the child as a child source with a `SUBAGENT` hint. The child also fires its
+  registers the child as a child source with a `SUBAGENT` hint. A rewind reuses step
+  indexes, so of several descriptors naming the step the newest is the call's; one still
+  being written (not yet JSON) is skipped. The child also fires its
   own hooks, which race the registration in either order, so the uploader keeps a parent
   hint once known: a newer callback that names no parent does not clear it, and an older
   registration still supplies a parent the state lacks. The server already never unlinks.

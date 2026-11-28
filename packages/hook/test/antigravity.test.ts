@@ -3,10 +3,11 @@ import {
   mkdtempSync,
   readFileSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HARNESSES, nativeHookSchema } from "../src/harnesses.js";
@@ -129,8 +130,9 @@ function conversations(root: string) {
   );
   const subagents = join(brain, parentId, ".system_generated", "subagents");
   mkdirSync(subagents);
+  const childDescriptor = join(subagents, `${childId}.json`);
   writeFileSync(
-    join(subagents, `${childId}.json`),
+    childDescriptor,
     JSON.stringify({
       conversationId: childId,
       subagentDescriptor: { typeName: "research", role: "File Reader" },
@@ -152,7 +154,14 @@ function conversations(root: string) {
       hookEventName,
       ...extra,
     });
-  return { parentId, childId, parentTranscript, childTranscript, payload };
+  return {
+    parentId,
+    childId,
+    parentTranscript,
+    childTranscript,
+    childDescriptor,
+    payload,
+  };
 }
 
 describe("Antigravity subagents", () => {
@@ -160,6 +169,21 @@ describe("Antigravity subagents", () => {
   it("registers the conversation an invoke_subagent call created, from the parent's descriptor, and throttles other tool events", async () => {
     const f = fixture({ harness: "antigravity" });
     const c = conversations(f.directory);
+    // A rewind reuses step 8: an older descriptor for it stays beside the current one, and a
+    // descriptor still being written is not JSON yet. Neither is this call's child, and both
+    // list before it.
+    const subagents = dirname(c.childDescriptor);
+    const stale = join(subagents, "0-stale.json");
+    writeFileSync(
+      stale,
+      JSON.stringify({ conversationId: randomUUID(), spawnStepIndex: 8 }),
+    );
+    utimesSync(
+      stale,
+      new Date(Date.now() - 60_000),
+      new Date(Date.now() - 60_000),
+    );
+    writeFileSync(join(subagents, "0-partial.json"), '{"conversationId":');
     const tool = (name: string, stepIdx: number) =>
       c.payload(c.parentId, c.parentTranscript, "PostToolUse", {
         stepIdx,

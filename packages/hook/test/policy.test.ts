@@ -391,6 +391,29 @@ it("syncs the org policy into the cache the offline hook reads, throttled, keepi
   expect(kept?.policy.enabled).toBe(true);
 });
 
+// @req R-POL-10
+it("keeps a rule naming a harness this bundle does not know, and never applies it here", async () => {
+  const { directory, config } = setup();
+  const future = {
+    ...RULES[0],
+    id: "deny-future",
+    description: "Denied for a newer harness.",
+    harnesses: ["CLAUDE_CODE_NEXT"],
+  };
+  const fetcher: typeof fetch = () =>
+    Promise.resolve(Response.json({ enabled: true, rules: [future] }));
+  expect(await refreshToolPolicy(directory, config, { fetch: fetcher })).toBe(
+    "refreshed",
+  );
+  const result = enforce(
+    directory,
+    config,
+    "claude",
+    payload("claude", "echo DENYME"),
+  );
+  expect(result).toEqual({ handled: true, stdout: "" });
+});
+
 // @req R-POL-11
 it("flushes spooled decisions to the violations endpoint and clears them only on 202", async () => {
   const { directory, config } = setup();

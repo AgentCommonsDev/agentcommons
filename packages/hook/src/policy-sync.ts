@@ -35,11 +35,13 @@ const HARNESS = z.enum([
 const SEVERITY = z.enum(["low", "medium", "high", "critical"]);
 
 /** The rule shape, mirrored from `core/schemas/tool-policy`; loose so a newer server that
- * adds rule fields still validates and the extra fields ride through to the cache. */
+ * adds rule fields still validates and the extra fields ride through to the cache. A harness
+ * name this bundle does not know is kept: it never matches this bundle's own harness, whereas
+ * rejecting it would leave the whole policy stale until the bundle updates. */
 const ruleSchema = z.looseObject({
   id: z.string(),
   description: z.string().optional(),
-  harnesses: z.array(HARNESS),
+  harnesses: z.array(z.string()),
   tool: z.string(),
   command_patterns: z.array(
     z.looseObject({ kind: z.enum(["substring", "regex"]), value: z.string() }),

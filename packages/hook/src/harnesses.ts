@@ -1,7 +1,8 @@
+import { statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import * as z from "zod";
 import type { Harness } from "@agentcommons/core/schemas/common";
-import { jsonFiles, readJson } from "./files.js";
+import { isCode, jsonFiles, readJson } from "./files.js";
 
 export const nativeHookSchema = z.looseObject({
   session_id: z.string().min(1),
@@ -281,7 +282,8 @@ const subagentDescriptorSchema = z.looseObject({
  * The conversation an `invoke_subagent` call created. A subagent runs as its own conversation
  * with its own hooks and transcript, which never name the parent; the parent records each child
  * in `.system_generated/subagents/<childId>.json` with the step that spawned it, which is the
- * call's result step and the post-tool event's `stepIdx` (Appendix A, 2026-11-28).
+ * call's result step and the post-tool event's `stepIdx` (Appendix A, 2026-11-28). A rewind
+ * reuses step indexes, so of several descriptors naming the step the newest is this call's.
  */
 function antigravitySubagent(event: NativeHook): ChildSource | null {
   if (
@@ -291,26 +293,46 @@ function antigravitySubagent(event: NativeHook): ChildSource | null {
   )
     return null;
   const parent = conversationDirectory(event.transcript_path);
+  let newest: { descriptor: SubagentDescriptor; written: number } | null = null;
   for (const file of jsonFiles(
     join(parent, ".system_generated", "subagents"),
   )) {
+    const read = readDescriptor(file);
+    if (read?.descriptor.spawnStepIndex !== event.step_index) continue;
+    if (!newest || read.written > newest.written) newest = read;
+  }
+  if (!newest) return null;
+  const { conversationId, subagentDescriptor } = newest.descriptor;
+  return {
+    sessionId: conversationId,
+    // The child keeps the parent's layout beside it under the same brain directory.
+    transcriptPath: join(
+      dirname(parent),
+      conversationId,
+      relative(parent, event.transcript_path),
+    ),
+    ...(subagentDescriptor?.typeName
+      ? { agentType: subagentDescriptor.typeName }
+      : {}),
+  };
+}
+type SubagentDescriptor = z.infer<typeof subagentDescriptorSchema>;
+/**
+ * A descriptor and when it was written, or null for a file that is not one: Antigravity writes
+ * the descriptor just before the post-tool event, so it can still be partial or already gone.
+ */
+function readDescriptor(
+  file: string,
+): { descriptor: SubagentDescriptor; written: number } | null {
+  try {
     const descriptor = subagentDescriptorSchema.safeParse(
       readJson(file, z.unknown()),
     ).data;
-    if (descriptor?.spawnStepIndex !== event.step_index) continue;
-    const typeName = descriptor.subagentDescriptor?.typeName;
-    return {
-      sessionId: descriptor.conversationId,
-      // The child keeps the parent's layout beside it under the same brain directory.
-      transcriptPath: join(
-        dirname(parent),
-        descriptor.conversationId,
-        relative(parent, event.transcript_path),
-      ),
-      ...(typeName ? { agentType: typeName } : {}),
-    };
+    return descriptor ? { descriptor, written: statSync(file).mtimeMs } : null;
+  } catch (error) {
+    if (error instanceof SyntaxError || isCode(error, "ENOENT")) return null;
+    throw error;
   }
-  return null;
 }
 const shellEvents: Readonly<Record<string, EventDefinition>> = {
   // Claude Code delivers SessionStart additionalContext to the model (Appendix A,
