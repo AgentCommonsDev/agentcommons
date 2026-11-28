@@ -47,6 +47,40 @@ function requestId(message: string): string | number | null {
   return null;
 }
 
+/** Whether a response body is a JSON-RPC message (or batch) the client can route itself. */
+function isJsonRpc(body: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    const messages = Array.isArray(parsed) ? parsed : [parsed];
+    return (
+      messages.length > 0 &&
+      messages.every(
+        (message) =>
+          typeof message === "object" &&
+          message !== null &&
+          (message as { jsonrpc?: unknown }).jsonrpc === "2.0",
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** A server refusal in one line: its status and, when the body says, its code and message. */
+function refusal(status: number, body: string): string {
+  let detail = "";
+  try {
+    const parsed = JSON.parse(body) as { code?: unknown; message?: unknown };
+    const parts = [parsed.code, parsed.message].filter(
+      (part): part is string => typeof part === "string" && part.length > 0,
+    );
+    detail = parts.join(": ").replace(/\s+/g, " ").slice(0, 300);
+  } catch {
+    /* Not JSON (a proxy's HTML error page, say): the status alone is the reason. */
+  }
+  return `the server answered ${String(status)}${detail ? ` (${detail})` : ""}`;
+}
+
 /** Writes one JSON-RPC message to stdout as a single newline-delimited line (MCP stdio framing). */
 function writeMessage(raw: string): void {
   let line: string;
@@ -151,7 +185,15 @@ function forward(
         return;
       }
       collectBody(response).then((text) => {
-        if (text.trim()) writeMessage(text.trim());
+        const body = text.trim();
+        // A refusal before MCP handles the request (401, 429, 503 from the shared REST
+        // envelope) carries `{code, message}`, not JSON-RPC: relaying it would leave the
+        // request unanswered, so it fails the forward and the caller answers the request.
+        if (status >= 400 && !isJsonRpc(body)) {
+          reject(new Error(refusal(status, body)));
+          return;
+        }
+        if (body) writeMessage(body);
         resolve();
       }, reject);
     });

@@ -119,6 +119,28 @@ interface Window {
 }
 /** The excerpt's place inside the full content in UTF-8 bytes, the unit `get` cursors use. */
 type ContentRange = { start: number; end: number; total: number };
+/**
+ * Where the first query word occurs in lowercased content. The text index splits an
+ * identifier such as `file_prefix` into `file` and `prefix` (§7.1), so a message can match
+ * without containing the identifier whole; the identifier's parts are tried when no word
+ * occurs as written, so the excerpt stays centered on a match (§7.2).
+ */
+export function firstMatch(lower: string, query: string): number | undefined {
+  const words = (query.match(/[\p{L}\p{N}_]+/gu) ?? [])
+    .map((word) => word.toLocaleLowerCase("en-US"))
+    .filter((word) => word !== "or");
+  // A one- or two-letter part (`x` in `x_retry`) would anchor on unrelated text.
+  const parts = words
+    .flatMap((word) => word.split("_"))
+    .filter((part) => part.length >= 3);
+  for (const candidates of [words, parts]) {
+    const found = candidates
+      .map((candidate) => lower.indexOf(candidate))
+      .filter((index) => index >= 0);
+    if (found.length) return Math.min(...found);
+  }
+  return undefined;
+}
 function excerpt(
   value: string,
   query: string,
@@ -126,15 +148,9 @@ function excerpt(
   const points = Array.from(value);
   if (points.length <= 300)
     return { content: value, truncated: false, content_range: null };
-  const lower = value.toLocaleLowerCase("en-US");
-  const terms = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
-  const matches = terms
-    .filter((term) => term.toLowerCase() !== "or")
-    .map((term) => lower.indexOf(term.toLocaleLowerCase("en-US")))
-    .filter((index) => index >= 0);
-  const character = matches.length
-    ? Array.from(value.slice(0, Math.min(...matches))).length
-    : 0;
+  const match = firstMatch(value.toLocaleLowerCase("en-US"), query);
+  const character =
+    match === undefined ? 0 : Array.from(value.slice(0, match)).length;
   const start = Math.max(0, Math.min(points.length - 300, character - 100));
   const content = points.slice(start, start + 300).join("");
   const startBytes = Buffer.byteLength(points.slice(0, start).join(""));
@@ -416,6 +432,7 @@ export class SearchService {
               SELECT message_id,session_id,seq,role,kind,tool_name,tool_use_id,payload_bytes,
                 row_number() OVER(PARTITION BY session_id ORDER BY seq) AS ordinal
               FROM api_ro.message_metadata WHERE session_id IN {ids:Array(UUID)} AND kind!='THINKING'
+                AND (kind!='META' OR has(arrayZip({anchor_ids:Array(UUID)},{anchor_seqs:Array(UInt32)}),(session_id,seq)))
             ), anchors AS (SELECT session_id,seq,ordinal FROM ordered WHERE has(arrayZip({anchor_ids:Array(UUID)},{anchor_seqs:Array(UInt32)}),(session_id,seq)))
             SELECT o.message_id AS message_id,o.session_id AS session_id,o.seq AS seq,o.role AS role,o.kind AS kind,o.tool_name AS tool_name,
               o.tool_use_id AS tool_use_id,o.payload_bytes AS payload_bytes,o.ordinal AS ordinal,

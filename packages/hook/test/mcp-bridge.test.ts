@@ -172,6 +172,63 @@ describe("MCP stdio↔HTTP bridge", () => {
     expect(output).toEqual([]);
   });
 
+  // @req R-INST-09
+  it("answers a request with a JSON-RPC error when the server refuses it outside JSON-RPC, and relays a JSON-RPC error body as is", async () => {
+    const fake = await startServer((_request, body, response) => {
+      const { id } = JSON.parse(body) as { id: number };
+      if (id === 1) {
+        response.writeHead(429, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            code: "RATE_LIMITED",
+            message: "Slow down.\nRetry soon.",
+          }),
+        );
+        return;
+      }
+      if (id === 2) {
+        response
+          .writeHead(502, { "content-type": "text/html" })
+          .end("<html>bad gateway</html>");
+        return;
+      }
+      response.writeHead(400, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "Invalid params" },
+        }),
+      );
+    });
+    const output = await run(
+      makeConfig(fake.url),
+      [1, 2, 3].map((id) =>
+        JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call" }),
+      ),
+    );
+    await fake.close();
+    const messages = output.map(
+      (line) =>
+        JSON.parse(line) as {
+          id: number;
+          error: { code: number; message: string };
+        },
+    );
+    expect(messages.map((message) => message.id)).toEqual([1, 2, 3]);
+    expect(messages[0]?.error).toEqual({
+      code: -32000,
+      message:
+        "AgentCommons MCP bridge: the server answered 429 (RATE_LIMITED: Slow down. Retry soon.)",
+    });
+    expect(messages[1]?.error).toEqual({
+      code: -32000,
+      message: "AgentCommons MCP bridge: the server answered 502",
+    });
+    expect(messages[2]?.error).toEqual({
+      code: -32602,
+      message: "Invalid params",
+    });
+  });
+
   // @req R-INST-02
   it("answers a request with a JSON-RPC error when the server connection fails", async () => {
     const fake = await startServer((_request, _body, response) => {

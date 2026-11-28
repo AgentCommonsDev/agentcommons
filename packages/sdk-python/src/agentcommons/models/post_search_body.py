@@ -21,7 +21,8 @@ class PostSearchBody:
         query (str): Words to find; every word must appear (English stems match). May be empty when a filter is given
         filters (PostSearchBodyFilters | Unset): Narrow by session or message fields. Each key takes one value or a list
             (any of); every key given must hold
-        context (int | Unset): Neighbouring non-thinking messages either side of each hit Default: 1.
+        context (int | Unset): Neighbouring messages either side of each hit, skipping thinking and META records
+            Default: 1.
         limit (int | Unset): Hit messages per page; at most 3 hits per session Default: 5.
         cursor (None | str | Unset): Cursor from the previous page; null for the first page
     """

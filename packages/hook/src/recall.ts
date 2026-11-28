@@ -193,8 +193,16 @@ export function matchRecent(
 // ---------------------------------------------------------------------------------------
 const plural = (count: number, noun: string) =>
   `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+/**
+ * Titles, file paths and end reasons are other members' recorded text, and a hint reaches the
+ * agent as harness context rather than as tool data. Each renders on one line with angle
+ * brackets replaced, so a recorded `<system-reminder>` or a multi-line title can neither pose
+ * as harness markup nor open a paragraph of its own.
+ */
+const inline = (text: string): string =>
+  text.replace(/\s+/g, " ").trim().replaceAll("<", "‹").replaceAll(">", "›");
 const quoted = (title: string | null) =>
-  `"${(title ?? "Untitled session").replaceAll('"', "'")}"`;
+  `"${inline(title ?? "Untitled session").replaceAll('"', "'")}"`;
 /** End reasons that carry no signal; only an unusual end (an error, a clear, a timeout) shows. */
 const QUIET_END_REASONS = new Set([
   "",
@@ -212,7 +220,7 @@ const QUIET_END_REASONS = new Set([
 ]);
 const endReasonLabel = (reason: string | null): string | null =>
   reason && !QUIET_END_REASONS.has(reason.toLowerCase().trim())
-    ? `ended: ${reason}`
+    ? `ended: ${inline(reason)}`
     : null;
 /**
  * The distilled reasons a session is worth opening, strongest first: how often it was reused,
@@ -225,7 +233,7 @@ function distillParts(session: RecentSession, now: Date): string[] {
     parts.push(`reused ${String(session.reuseCount)}×`);
   if (session.byTeammate) parts.push("teammate");
   const file = session.files[0];
-  if (file) parts.push(file);
+  if (file) parts.push(inline(file));
   const ended = endReasonLabel(session.endReason);
   if (ended) parts.push(ended);
   parts.push(ageInWords(session.startedAt, now));
@@ -492,7 +500,7 @@ export function beforeEditHintText(
     marks.push(`reused ${String(session.reuseCount)}×`);
   if (session.byTeammate) marks.push("teammate");
   marks.push(ageInWords(session.startedAt, now));
-  return `AgentCommons: a prior session worked on ${file}: ${quoted(session.title)} (${marks.join(" · ")}). Read it with get ${session.id} before editing.`;
+  return `AgentCommons: a prior session worked on ${inline(file)}: ${quoted(session.title)} (${marks.join(" · ")}). Read it with get ${session.id} before editing.`;
 }
 /**
  * Hook mode, the pre-tool path (§6.4). When the tool is one of the harness's edit/write tools

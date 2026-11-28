@@ -3863,7 +3863,7 @@ export interface operations {
             )[];
           };
           /**
-           * @description Neighbouring non-thinking messages either side of each hit
+           * @description Neighbouring messages either side of each hit, skipping thinking and META records
            * @default 1
            */
           context?: number;

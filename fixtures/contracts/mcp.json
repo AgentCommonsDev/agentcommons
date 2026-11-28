@@ -297,7 +297,7 @@
           },
           "context": {
             "default": 1,
-            "description": "Neighbouring non-thinking messages either side of each hit",
+            "description": "Neighbouring messages either side of each hit, skipping thinking and META records",
             "type": "integer",
             "minimum": 0,
             "maximum": 3
