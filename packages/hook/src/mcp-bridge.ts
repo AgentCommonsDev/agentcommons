@@ -6,7 +6,9 @@ import {
 } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createInterface } from "node:readline";
+import * as z from "zod";
 import type { HookConfig } from "./config.js";
+import { errorBodySchema } from "./identity.js";
 
 /**
  * The stdio↔HTTP MCP bridge (`hook.js mcp`, ADR 0089). Codex 0.154 offers no literal-token or
@@ -23,7 +25,8 @@ import type { HookConfig } from "./config.js";
  * stdout. The client drives the MCP protocol; the bridge never interprets it beyond routing a
  * response to the request that owes one.
  *
- * Zero runtime dependencies: only Node built-ins, so it never enlarges hook.js past its budget.
+ * It uses Node built-ins and zod, which hook.js already bundles, so it never enlarges hook.js past
+ * its budget.
  */
 
 /** `node:http`/`node:https` `request`, narrowed to the three-argument form the bridge uses. */
@@ -33,51 +36,53 @@ type Requester = (
   callback: (response: IncomingMessage) => void,
 ) => ClientRequest;
 
+/** `JSON.parse` that answers `undefined` for text that is not JSON. */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A message's id when it is a request (a response is owed); a notification or batch has none. */
 function requestId(message: string): string | number | null {
-  try {
-    const parsed: unknown = JSON.parse(message);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const id = (parsed as { id?: unknown }).id;
-      if (typeof id === "string" || typeof id === "number") return id;
-    }
-  } catch {
-    /* Not a single JSON object (a batch, or malformed): no synthetic error is owed. */
-  }
-  return null;
+  const parsed = z
+    .looseObject({ id: z.union([z.string(), z.number()]) })
+    .safeParse(parseJson(message));
+  return parsed.success ? parsed.data.id : null;
 }
 
-/** Whether a response body is a JSON-RPC message (or batch) the client can route itself. */
-function isJsonRpc(body: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    const messages = Array.isArray(parsed) ? parsed : [parsed];
-    return (
-      messages.length > 0 &&
-      messages.every(
-        (message) =>
-          typeof message === "object" &&
-          message !== null &&
-          (message as { jsonrpc?: unknown }).jsonrpc === "2.0",
-      )
-    );
-  } catch {
-    return false;
-  }
-}
+/** A JSON-RPC response: the request it answers and, for an error, why. */
+const jsonRpcResponseSchema = z.looseObject({
+  jsonrpc: z.literal("2.0"),
+  id: z.union([z.string(), z.number(), z.null()]),
+  error: z.looseObject({ message: z.string() }).optional(),
+});
 
-/** A server refusal in one line: its status and, when the body says, its code and message. */
-function refusal(status: number, body: string): string {
-  let detail = "";
-  try {
-    const parsed = JSON.parse(body) as { code?: unknown; message?: unknown };
-    const parts = [parsed.code, parsed.message].filter(
-      (part): part is string => typeof part === "string" && part.length > 0,
-    );
-    detail = parts.join(": ").replace(/\s+/g, " ").slice(0, 300);
-  } catch {
-    /* Not JSON (a proxy's HTML error page, say): the status alone is the reason. */
-  }
+/**
+ * What a non-2xx answer to request `id` means for the stdio client, which has no status
+ * channel. Like the SDK's own HTTP client, the bridge treats it as an error for the pending
+ * request, unless the body is a JSON-RPC response to that very request, which the client
+ * routes itself. A transport error the SDK answers with `id: null`, a REST envelope (401,
+ * 429, 503) and a proxy's page would otherwise leave the request unanswered. Returns null to
+ * relay the body, or the refusal in one line: its status and the server's reason.
+ */
+function refusal(
+  status: number,
+  body: string,
+  id: string | number | null,
+): string | null {
+  const parsed = parseJson(body);
+  const response = jsonRpcResponseSchema.safeParse(parsed);
+  if (response.success && id !== null && response.data.id === id) return null;
+  const envelope = errorBodySchema.safeParse(parsed);
+  const reason = response.success
+    ? response.data.error?.message
+    : envelope.success
+      ? [envelope.data.code, envelope.data.message].filter(Boolean).join(": ")
+      : undefined;
+  const detail = reason?.replace(/\s+/g, " ").trim().slice(0, 300);
   return `the server answered ${String(status)}${detail ? ` (${detail})` : ""}`;
 }
 
@@ -186,11 +191,13 @@ function forward(
       }
       collectBody(response).then((text) => {
         const body = text.trim();
-        // A refusal before MCP handles the request (401, 429, 503 from the shared REST
-        // envelope) carries `{code, message}`, not JSON-RPC: relaying it would leave the
-        // request unanswered, so it fails the forward and the caller answers the request.
-        if (status >= 400 && !isJsonRpc(body)) {
-          reject(new Error(refusal(status, body)));
+        // A refused forward rejects, so the caller answers the request it was carrying.
+        const reason =
+          status < 200 || status >= 300
+            ? refusal(status, body, requestId(message))
+            : null;
+        if (reason !== null) {
+          reject(new Error(reason));
           return;
         }
         if (body) writeMessage(body);

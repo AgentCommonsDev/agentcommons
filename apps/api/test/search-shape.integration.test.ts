@@ -309,6 +309,7 @@ beforeAll(async () => {
   }
   // A harness housekeeping record right after the second marker (R-SRCH-24): stored and
   // readable through `get`, never searchable, and never a context row of a hit.
+  const metaAt = new Date(Date.UTC(2026, 7, 20, 9, 2));
   batch.push(
     validateTraceRow("messages", {
       ...emptyTraceRow("messages"),
@@ -325,8 +326,8 @@ beforeAll(async () => {
       tool_input: "null",
       search_text: "",
       searchable: false,
-      timestamp: new Date(Date.UTC(2026, 7, 20, 9, 2)),
-      received_at: new Date(Date.UTC(2026, 7, 20, 9, 2)),
+      timestamp: metaAt,
+      received_at: metaAt,
       revision: "1",
       generation: "0",
       deleted: 0,
