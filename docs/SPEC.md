@@ -2099,7 +2099,8 @@ user -t http agentcommons-admin <URL>/mcp --header 'Authorization: Bearer ac_…
 `[mcp_servers.agentcommons-admin]` block with `bearer_token_env_var =
 "AGENTCOMMONS_ADMIN_API_KEY"` and the `export` line for that variable, so the standard key's
 `AGENTCOMMONS_API_KEY` is untouched; the Gemini `mcpServers.agentcommons-admin` entry with
-`httpUrl` and the literal `Authorization` header. The shapes are the installer's under another
+`httpUrl` and the literal `Authorization` header; and the Antigravity entry in
+`~/.gemini/config/mcp_config.json` with `serverUrl` and the literal header. The shapes are the installer's under another
 name (a hook unit test pins them) and never carry `alwaysLoad`: Claude Code loads the
 management catalog behind tool search, so its administration tools cost context only when the
 agent looks for them. `pi` has no second registration; its extension bridges whatever the installation
@@ -2859,12 +2860,12 @@ what it is, a "Create management key" form (name; the key is created through the
 `POST /me/keys` service and audit as Keys with `tools: [administration]`, `admin: ["*"]` (no
 `sessions`, no `dashboards`, so the management catalog never overlaps the everyday server); the
 secret shows once, followed by the Claude Code command,
-the Codex `config.toml` block with its `export` line and the Gemini `settings.json` entry, each
-with a copy button, the key literal in the Claude Code and Gemini entries and `alwaysLoad` in
-none), and the organization's management keys: the All keys table (`GET /admin/keys`) with
+the Codex `config.toml` block with its `export` line, the Gemini `settings.json` entry and the
+Antigravity `mcp_config.json` entry, each with a copy button, the key literal in the Claude Code,
+Gemini and Antigravity entries and `alwaysLoad` in none), and the organization's management keys: the All keys table (`GET /admin/keys`) with
 `filters.tool_group = administration` as a fixed server-side filter, owner, created, last used,
 status and the audited admin revoke, one implementation for both pages. Because the secret shows
-once, a persistent collapsed reference on the page renders the same three entries from the one
+once, a persistent collapsed reference on the page renders the same four entries from the one
 formatter with the key as the `YOUR_ADMIN_KEY` placeholder (Codex keeps its `export` line, on the
 placeholder), so an admin can look up the shapes and paste a saved key in later. Install mints only
 the standard ingest/read key.

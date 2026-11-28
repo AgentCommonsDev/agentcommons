@@ -192,7 +192,7 @@ test("People: an admin adds an email, copies its setup link, changes the role, s
 });
 
 // @req R-DASH-43 @req R-DASH-07
-test("Management MCP: an owner creates a management key, sees the three registrations with the literal key, finds it in the list and revokes it; a member has no entry", async ({
+test("Management MCP: an owner creates a management key, sees the four registrations with the literal key, finds it in the list and revokes it; a member has no entry", async ({
   page,
   context,
 }, info) => {
@@ -219,6 +219,7 @@ test("Management MCP: an owner creates a management key, sees the three registra
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",
+    "ANTIGRAVITY",
   ]);
   const registrations = card.getByTestId("management-registrations");
   for (const entry of expected) {
@@ -255,7 +256,7 @@ test("Management MCP: an owner creates a management key, sees the three registra
   expect(referenceContent).toContain(managementKeyPlaceholder);
   expect(referenceContent).not.toContain(secret);
   expect(referenceContent).not.toContain("${");
-  // It opens to reveal the three harness snippets, still with the placeholder.
+  // It opens to reveal the four harness snippets, still with the placeholder.
   await reference.locator("summary").click();
   await expect(reference).toHaveAttribute("open", "");
   await expect(

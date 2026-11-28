@@ -24,8 +24,7 @@
   and spend less.
 </p>
 
-AgentCommons indexes your team's Claude Code, Codex, Gemini CLI, pi and Antigravity
-sessions.
+AgentCommons indexes your team's Claude Code, Codex, Gemini CLI and pi sessions.
 People search them in a dashboard; agents search them over MCP. Before fixing a test,
 an agent can read how a teammate's agent fixed it last week. The index also keeps
 failed attempts and abandoned approaches that rarely reach a pull request.
