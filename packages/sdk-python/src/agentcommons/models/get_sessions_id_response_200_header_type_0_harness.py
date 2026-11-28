@@ -1,12 +1,13 @@
 from typing import Literal
 
 GetSessionsIdResponse200HeaderType0Harness = Literal[
-    "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
+    "ANTIGRAVITY", "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
 ]
 
 GET_SESSIONS_ID_RESPONSE_200_HEADER_TYPE_0_HARNESS_VALUES: set[
     GetSessionsIdResponse200HeaderType0Harness
 ] = {
+    "ANTIGRAVITY",
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",

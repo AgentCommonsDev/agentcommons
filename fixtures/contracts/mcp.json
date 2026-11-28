@@ -1291,7 +1291,8 @@
                   "CLAUDE_CODE",
                   "CODEX",
                   "GEMINI_CLI",
-                  "PI"
+                  "PI",
+                  "ANTIGRAVITY"
                 ]
               },
               "status": {
@@ -2274,7 +2275,8 @@
                       "CLAUDE_CODE",
                       "CODEX",
                       "GEMINI_CLI",
-                      "PI"
+                      "PI",
+                      "ANTIGRAVITY"
                     ]
                   }
                 },
@@ -2406,7 +2408,8 @@
                   "CLAUDE_CODE",
                   "CODEX",
                   "GEMINI_CLI",
-                  "PI"
+                  "PI",
+                  "ANTIGRAVITY"
                 ]
               },
               "rule_id": {

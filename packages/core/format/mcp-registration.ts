@@ -27,7 +27,6 @@ export const managementPermissions = {
   tools: ["administration"],
   admin: ["*"],
 } as const satisfies KeyPermissions;
-export type ManagementHarness = "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI";
 export interface ManagementRegistration {
   harness: ManagementHarness;
   /** The file the entry belongs in, as people know it. */
@@ -40,8 +39,8 @@ export interface ManagementRegistration {
 export const mcpServerUrl = (origin: string): string =>
   new URL("/mcp", origin).href;
 /**
- * The entries each harness's MCP file holds for the management server. Claude Code and
- * Gemini carry the key literally (the IDE hosts expand no `${VAR}`, §8.4); Codex reads
+ * The entries each harness's MCP file holds for the management server. Claude Code, Gemini
+ * and Antigravity carry the key literally (their GUI hosts expand no `${VAR}`, §8.4); Codex reads
  * `bearer_token_env_var` by design. The shapes are the installer's (`HARNESSES` in
  * `packages/hook`) under the management name, without `alwaysLoad`, which a hook test pins.
  */
@@ -59,7 +58,35 @@ export const managementEntries = {
     httpUrl: url,
     headers: { Authorization: `Bearer ${key}` },
   }),
+  ANTIGRAVITY: (url: string, key: string) => ({
+    serverUrl: url,
+    headers: { Authorization: `Bearer ${key}` },
+  }),
 } as const;
+export type ManagementHarness = keyof typeof managementEntries;
+/** A JSON MCP file holding only the management entry. */
+function jsonRegistration(
+  harness: "GEMINI_CLI" | "ANTIGRAVITY",
+  file: string,
+  url: string,
+  key: string,
+): ManagementRegistration {
+  return {
+    harness,
+    file,
+    language: "json",
+    content: JSON.stringify(
+      {
+        mcpServers: {
+          [managementServerName]: managementEntries[harness](url, key),
+        },
+      },
+      null,
+      2,
+    ),
+    shell: null,
+  };
+}
 /**
  * The management server registration for each MCP-capable harness, ready to paste. Pass the
  * literal key right after creation (it is shown once); pass `null` for the persistent
@@ -97,20 +124,12 @@ export function managementRegistrations(
       ].join("\n"),
       shell: `export ${managementKeyVariable}=${shellQuote(value)}`,
     },
-    {
-      harness: "GEMINI_CLI",
-      file: "~/.gemini/settings.json",
-      language: "json",
-      content: JSON.stringify(
-        {
-          mcpServers: {
-            [managementServerName]: managementEntries.GEMINI_CLI(url, value),
-          },
-        },
-        null,
-        2,
-      ),
-      shell: null,
-    },
+    jsonRegistration("GEMINI_CLI", "~/.gemini/settings.json", url, value),
+    jsonRegistration(
+      "ANTIGRAVITY",
+      "~/.gemini/config/mcp_config.json",
+      url,
+      value,
+    ),
   ];
 }

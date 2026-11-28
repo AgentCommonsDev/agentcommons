@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { presetRules } from "@agentcommons/core/policy";
+import { harnessSchema } from "@agentcommons/core/schemas/common";
 import { copy } from "../../copy";
 import { api, unwrap } from "../../lib/api/client";
 import type { paths } from "@agentcommons/sdk";
@@ -34,13 +35,7 @@ type Severity = ToolPolicyRule["severity"];
 type Pattern = ToolPolicyRule["command_patterns"][number];
 
 const text = copy.admin.toolPolicy;
-// Mirror the core enums, whose schema module is not shipped to the browser as values.
-const harnesses: readonly Harness[] = [
-  "CLAUDE_CODE",
-  "CODEX",
-  "GEMINI_CLI",
-  "PI",
-];
+const harnesses: readonly Harness[] = harnessSchema.options;
 const actions: readonly Action[] = ["deny", "warn", "allow"];
 const severities: readonly Severity[] = ["low", "medium", "high", "critical"];
 const idExpression = /^[a-z0-9][a-z0-9_-]{0,63}$/;

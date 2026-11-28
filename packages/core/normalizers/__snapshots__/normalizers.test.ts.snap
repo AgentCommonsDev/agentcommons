@@ -1,5 +1,442 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`Antigravity normalization > projects the live CLI transcript, pairing each call with its result step and reading the subagent spawn @req R-HRN-10 1`] = `
+[
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Do these steps in order, using your tools: (1) read README.md; (2) run the shell command 'ls -la'; (3) create a file notes.txt containing the line 'capture note'; (4) use a subagent to read notes.txt and report its contents back to you; (5) reply with one short sentence summarizing what you did.",
+    "inputTokens": null,
+    "kind": "TEXT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-0-0",
+    "role": "USER",
+    "timestamp": "2026-11-28T14:33:34.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 1,
+    "content": "[metadata preserved]",
+    "inputTokens": null,
+    "kind": "META",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-0-0",
+    "role": "SYSTEM",
+    "timestamp": "2026-11-28T14:33:34.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Targeting the workspace documentation first to inspect project structure. Shell directory listing will follow to verify available files before generating the required note artifact. Subagent delegation needed subsequently for file content extraction.
+
+",
+    "inputTokens": "10144",
+    "kind": "THINKING",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "406",
+    "parentId": null,
+    "rawRecordId": "raw-853-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:33:35.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 1,
+    "content": "",
+    "files": [
+      {
+        "ops": [
+          "read",
+        ],
+        "path": "/tmp/agentcommons-live-capture/antigravity/repo/README.md",
+      },
+    ],
+    "inputTokens": null,
+    "kind": "TOOL_USE",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-853-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:33:35.000Z",
+    "toolInput": {
+      "Path": "/tmp/agentcommons-live-capture/antigravity/repo/README.md",
+    },
+    "toolName": "read_file",
+    "toolUseId": "redacted-79f353795df7bd0019cd12f545dd54329dd28c4099d85273f0b29c2c546c17f6",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Created At: 2026-11-28T06:33:37-08:00
+Completed At: 2026-11-28T06:33:38-08:00
+Created At: 2026-11-28T06:33:37-08:00
+Completed At: 2026-11-28T06:33:38-08:00
+Showing lines 1-1 of 1
+1: hello capture",
+    "inputTokens": null,
+    "kind": "TOOL_RESULT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-1441-0",
+    "role": "TOOL_RESULT",
+    "timestamp": "2026-11-28T14:33:37.000Z",
+    "toolInput": null,
+    "toolName": "read_file",
+    "toolUseId": "redacted-79f353795df7bd0019cd12f545dd54329dd28c4099d85273f0b29c2c546c17f6",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "",
+    "files": [],
+    "inputTokens": "10641",
+    "kind": "TOOL_USE",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "75",
+    "parentId": null,
+    "rawRecordId": "raw-1757-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:33:38.000Z",
+    "toolInput": {
+      "CommandLine": "ls -la",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "List workspace directory contents",
+    },
+    "toolName": "run_command",
+    "toolUseId": "redacted-e7d59041c874767e026fe3000fc9ff1b06003d3c5e3f3b2a96857e0c7fcdef61",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Created At: 2026-11-28T06:33:39-08:00
+Completed At: 2026-11-28T06:33:40-08:00
+Created At: 2026-11-28T06:33:39-08:00
+Completed At: 2026-11-28T06:33:39-08:00
+Command exited with code 0.
+
+Command output:
+total 8
+drwxr-xr-x@  5 user  wheel  160 Nov 28 06:32 .
+drwxr-xr-x@  6 user  wheel  192 Nov 28 06:33 ..
+drwxr-xr-x@  3 user  wheel   96 Nov 28 06:32 .agents
+drwxr-xr-x@ 12 user  wheel  384 Nov 28 06:32 .git
+-rw-r--r--@  1 user  wheel   14 Nov 28 06:32 README.md
+",
+    "inputTokens": null,
+    "kind": "TOOL_RESULT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-2111-0",
+    "role": "TOOL_RESULT",
+    "timestamp": "2026-11-28T14:33:39.000Z",
+    "toolInput": null,
+    "toolName": "run_command",
+    "toolUseId": "redacted-e7d59041c874767e026fe3000fc9ff1b06003d3c5e3f3b2a96857e0c7fcdef61",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "",
+    "files": [
+      {
+        "ops": [
+          "write",
+        ],
+        "path": "/tmp/agentcommons-live-capture/antigravity/repo/notes.txt",
+      },
+    ],
+    "inputTokens": "10949",
+    "kind": "TOOL_USE",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "134",
+    "parentId": null,
+    "rawRecordId": "raw-2714-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:33:40.000Z",
+    "toolInput": {
+      "Content": "capture note
+",
+      "Overwrite": true,
+      "Path": "/tmp/agentcommons-live-capture/antigravity/repo/notes.txt",
+    },
+    "toolName": "write_file",
+    "toolUseId": "redacted-4eaa19ba6388c56561b047fb6c4053223ed7f0f21c36792d3cbcc32bab34aa06",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Created At: 2026-11-28T06:33:41-08:00
+Completed At: 2026-11-28T06:33:44-08:00
+Created At: 2026-11-28T06:33:41-08:00
+Completed At: 2026-11-28T06:33:44-08:00
+Created file.",
+    "inputTokens": null,
+    "kind": "TOOL_RESULT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-3081-0",
+    "role": "TOOL_RESULT",
+    "timestamp": "2026-11-28T14:33:41.000Z",
+    "toolInput": null,
+    "toolName": "write_file",
+    "toolUseId": "redacted-4eaa19ba6388c56561b047fb6c4053223ed7f0f21c36792d3cbcc32bab34aa06",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "",
+    "files": [],
+    "inputTokens": "11163",
+    "kind": "TOOL_USE",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "214",
+    "parentId": null,
+    "rawRecordId": "raw-3370-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:33:44.000Z",
+    "toolInput": {
+      "Prompt": "Read the file /tmp/agentcommons-live-capture/antigravity/repo/notes.txt and report its exact contents back to me.",
+      "Role": "File Reader",
+      "TypeName": "research",
+    },
+    "toolName": "invoke_subagent",
+    "toolUseId": "redacted-3ead3cd7af305bc37fa5f5c35b2715009218a7a998134bf523d8ae25b0d6e683",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Created At: 2026-11-28T06:33:52-08:00
+Completed At: 2026-11-28T06:33:53-08:00
+Created At: 2026-11-28T06:33:52-08:00
+Completed At: 2026-11-28T06:33:53-08:00
+Created the following subagent:
+{
+  "conversationId":  "73f0a136-b661-49ba-9912-0fcfd3fdc706",
+  "logAbsoluteUri":  "file:///home/user/.gemini/antigravity-cli/brain/73f0a136-b661-49ba-9912-0fcfd3fdc706/.system_generated/logs/transcript.jsonl",
+  "workspaceUris":  [
+    "file:///tmp/agentcommons-live-capture/antigravity/repo"
+  ]
+}
+The subagent will send you a message when it has completed its task or requires guidance. There is no need to poll for its response.",
+    "inputTokens": null,
+    "kind": "TOOL_RESULT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-3799-0",
+    "role": "TOOL_RESULT",
+    "timestamp": "2026-11-28T14:33:52.000Z",
+    "toolInput": null,
+    "toolName": "invoke_subagent",
+    "toolUseId": "redacted-3ead3cd7af305bc37fa5f5c35b2715009218a7a998134bf523d8ae25b0d6e683",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Waiting for the subagent to read \`notes.txt\` and report back.",
+    "inputTokens": "11688",
+    "kind": "TEXT",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "171",
+    "parentId": null,
+    "rawRecordId": "raw-4560-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:33:53.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.
+
+<SYSTEM_MESSAGE>
+[Message] timestamp=2026-11-28T14:33:58Z sender=73f0a136-b661-49ba-9912-0fcfd3fdc706 priority=MESSAGE_PRIORITY_HIGH content=The exact contents of \`/tmp/agentcommons-live-capture/antigravity/repo/notes.txt\` (lines 1-1):
+
+\`capture note\`
+</SYSTEM_MESSAGE>",
+    "inputTokens": null,
+    "kind": "TEXT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-4844-0",
+    "role": "SYSTEM",
+    "timestamp": "2026-11-28T14:33:58.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "I read [README.md](file:///tmp/agentcommons-live-capture/antigravity/repo/README.md), listed the workspace directory with \`ls -la\`, created [notes.txt](file:///tmp/agentcommons-live-capture/antigravity/repo/notes.txt) with \`capture note\`, and had a subagent read it back.",
+    "inputTokens": "12070",
+    "kind": "TEXT",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "352",
+    "parentId": null,
+    "rawRecordId": "raw-5387-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:33:58.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Run the shell command 'pwd' and reply with only its output.",
+    "inputTokens": null,
+    "kind": "TEXT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-5882-0",
+    "role": "USER",
+    "timestamp": "2026-11-28T14:36:20.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 1,
+    "content": "[metadata preserved]",
+    "inputTokens": null,
+    "kind": "META",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-5882-0",
+    "role": "SYSTEM",
+    "timestamp": "2026-11-28T14:36:20.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.
+
+<SYSTEM_MESSAGE>
+[Message] timestamp=2026-11-28T14:36:20Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message. If resuming work, please check on status and restart as needed.
+</SYSTEM_MESSAGE>",
+    "inputTokens": null,
+    "kind": "TEXT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-6204-0",
+    "role": "SYSTEM",
+    "timestamp": "2026-11-28T14:36:20.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "",
+    "files": [],
+    "inputTokens": "12636",
+    "kind": "TOOL_USE",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "56",
+    "parentId": null,
+    "rawRecordId": "raw-6853-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:36:20.000Z",
+    "toolInput": {
+      "CommandLine": "pwd",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "Print working directory",
+    },
+    "toolName": "run_command",
+    "toolUseId": "redacted-7cb115c2b187f018b20faa3ea66f622f7c6ba27a206710d89f1ba54a1ebf565a",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "Created At: 2026-11-28T06:36:22-08:00
+Completed At: 2026-11-28T06:36:22-08:00
+Created At: 2026-11-28T06:36:22-08:00
+Completed At: 2026-11-28T06:36:22-08:00
+Command exited with code 0.
+
+Command output:
+/tmp/agentcommons-live-capture/antigravity/repo
+",
+    "inputTokens": null,
+    "kind": "TOOL_RESULT",
+    "model": null,
+    "nativeId": null,
+    "outputTokens": null,
+    "parentId": null,
+    "rawRecordId": "raw-7196-0",
+    "role": "TOOL_RESULT",
+    "timestamp": "2026-11-28T14:36:22.000Z",
+    "toolInput": null,
+    "toolName": "run_command",
+    "toolUseId": "redacted-7cb115c2b187f018b20faa3ea66f622f7c6ba27a206710d89f1ba54a1ebf565a",
+  },
+  {
+    "agentId": null,
+    "blockIndex": 0,
+    "content": "/tmp/agentcommons-live-capture/antigravity/repo",
+    "inputTokens": "12852",
+    "kind": "TEXT",
+    "model": "gemini-4-hydrogen-high",
+    "nativeId": null,
+    "outputTokens": "80",
+    "parentId": null,
+    "rawRecordId": "raw-7572-0",
+    "role": "ASSISTANT",
+    "timestamp": "2026-11-28T14:36:22.000Z",
+    "toolInput": null,
+    "toolName": null,
+    "toolUseId": null,
+  },
+]
+`;
+
 exports[`Claude Code normalization > normalizes the live parent/child transcripts and pairs user-role results @req R-HRN-01 1`] = `
 [
   {

@@ -98,7 +98,7 @@ export function projectToolPolicyViolations(
   const violations: ProjectedViolation[] = [];
   for (const message of messages) {
     if (message.kind !== "TOOL_USE" || !message.tool_name) continue;
-    const command = commandFromToolInput(message.tool_input);
+    const command = commandFromToolInput(harness, message.tool_input);
     const decision = evaluateToolCall(
       { harness, tool: message.tool_name, command },
       policy,

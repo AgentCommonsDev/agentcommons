@@ -1,12 +1,13 @@
 from typing import Literal
 
 GetSessionsIdSimilarResponse200SessionsItemHarness = Literal[
-    "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
+    "ANTIGRAVITY", "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
 ]
 
 GET_SESSIONS_ID_SIMILAR_RESPONSE_200_SESSIONS_ITEM_HARNESS_VALUES: set[
     GetSessionsIdSimilarResponse200SessionsItemHarness
 ] = {
+    "ANTIGRAVITY",
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",

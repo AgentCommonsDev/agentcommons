@@ -518,7 +518,10 @@ export function beforeEditHint(
   now = new Date(),
 ): string | null {
   try {
-    if (!HARNESSES[harness].editTools.includes(event.tool_name)) return null;
+    const editTools =
+      HARNESSES[harness].events[event.hook_event_name]?.preTool?.recall
+        ?.editTools ?? [];
+    if (!editTools.includes(event.tool_name)) return null;
     const target = editTargetPath(event.tool_input);
     if (!target) return null;
     const repo = repositoryAt(event.cwd);

@@ -1,12 +1,13 @@
 from typing import Literal
 
 GetAdminToolPolicyViolationsFiltersHarness = Literal[
-    "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
+    "ANTIGRAVITY", "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
 ]
 
 GET_ADMIN_TOOL_POLICY_VIOLATIONS_FILTERS_HARNESS_VALUES: set[
     GetAdminToolPolicyViolationsFiltersHarness
 ] = {
+    "ANTIGRAVITY",
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",

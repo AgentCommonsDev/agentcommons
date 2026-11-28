@@ -48,8 +48,9 @@ each session page lists the later sessions that read it.
 1. Sign in and create or join an organization. Creating one needs only a name.
 2. Open **Install**, create a machine key and run the one-line command with Node.js 20+.
    It installs capture for every coding tool and registers `agentcommons` over MCP for
-   Claude Code, Codex and Gemini CLI using that key. pi uses its extension. Trust Codex
-   hooks once when prompted. Hooks update after server upgrades; rerun the installer
+   Claude Code, Codex, Gemini CLI and Antigravity using that key. pi uses its extension.
+   Antigravity capture covers the desktop app and the `agy` CLI. Trust Codex hooks once
+   when prompted. Hooks update after server upgrades; rerun the installer
    only for a new machine or key.
 3. Start a coding session. It appears on **Install** within seconds and remains in
    **Sessions**.
@@ -69,8 +70,8 @@ claude mcp add -s user -t http agentcommons https://your-server/mcp -H "Authoriz
 codex mcp add agentcommons --url https://your-server/mcp --bearer-token-env-var AGENTCOMMONS_API_KEY
 ```
 
-Gemini CLI uses an `mcpServers` settings entry. The app's **API reference** documents
-the REST routes.
+Gemini CLI uses an `mcpServers` settings entry, and Antigravity one with `serverUrl` in
+`~/.gemini/config/mcp_config.json`. The app's **API reference** documents the REST routes.
 
 ## SDKs
 

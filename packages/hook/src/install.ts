@@ -38,10 +38,15 @@ export function instructionFiles(
   home: string,
   harnesses: readonly CliHarness[],
 ): string[] {
-  return harnesses.flatMap((name) => {
-    const path = HARNESSES[name].instructionsPath;
-    return path ? [join(home, ...path)] : [];
-  });
+  // Gemini CLI and Antigravity share `~/.gemini/GEMINI.md`; it is one file to the reader.
+  return [
+    ...new Set(
+      harnesses.flatMap((name) => {
+        const path = HARNESSES[name].instructionsPath;
+        return path ? [join(home, ...path)] : [];
+      }),
+    ),
+  ];
 }
 const shellQuote = (value: string): string =>
   `'${value.replaceAll("'", "'\\''")}'`;
@@ -112,6 +117,17 @@ interface ConfigFormat {
   /** Throws when a document does not carry this installation. */
   verify(config: Record<string, unknown>, wiring: Wiring): void;
 }
+/** The handler this installation runs for each event. */
+const hookHandler = (wiring: Wiring) => ({
+  type: "command",
+  command: wiring.command,
+  timeout: wiring.timeout,
+});
+/** A `{ matcher, hooks }` group running the handler for every tool. */
+const hookGroup = (wiring: Wiring) => ({
+  matcher: "",
+  hooks: [hookHandler(wiring)],
+});
 function wireHooks(
   config: Record<string, unknown>,
   wiring: Wiring,
@@ -135,16 +151,7 @@ function wireHooks(
       const previous = hooks[event];
       hooks[event] = [
         ...z.array(z.unknown()).parse(previous ?? []),
-        {
-          matcher: "",
-          hooks: [
-            {
-              type: "command",
-              command: wiring.command,
-              timeout: wiring.timeout,
-            },
-          ],
-        },
+        hookGroup(wiring),
       ];
     }
   return { ...config, hooks };
@@ -191,8 +198,62 @@ function verifyExtension(
   )
     throw new Error(`The ${wiring.harness} extension is missing.`);
 }
+/**
+ * Antigravity's `hooks.json` maps a hook name to its events (Appendix A, 2026-11-28): the tool
+ * events hold `{ matcher, hooks: [handler] }` groups and the others hold handlers directly.
+ * This installation owns the hook named `MARKER`; hooks the user named are kept as they are.
+ */
+const ANTIGRAVITY_TOOL_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "PostToolUse",
+]);
+function wireNamedHooks(
+  config: Record<string, unknown>,
+  wiring: Wiring,
+  uninstall: boolean,
+): Record<string, unknown> {
+  const kept = Object.fromEntries(
+    Object.entries(config).filter(([name]) => name !== MARKER),
+  );
+  if (uninstall) return kept;
+  return {
+    ...kept,
+    [MARKER]: Object.fromEntries(
+      wiring.events.map((event) => [
+        event,
+        [
+          ANTIGRAVITY_TOOL_EVENTS.has(event)
+            ? hookGroup(wiring)
+            : hookHandler(wiring),
+        ],
+      ]),
+    ),
+  };
+}
+/** The commands an entry runs: a group's handlers', or a direct handler's own. */
+function entryCommands(entry: unknown): unknown[] {
+  const parsed = objectSchema.safeParse(entry).data;
+  if (!parsed) return [];
+  return Array.isArray(parsed.hooks)
+    ? parsed.hooks.map(
+        (handler: unknown) => objectSchema.safeParse(handler).data?.command,
+      )
+    : [parsed.command];
+}
+function verifyNamedHooks(
+  config: Record<string, unknown>,
+  wiring: Wiring,
+): void {
+  const events = objectSchema.safeParse(config[MARKER]).data ?? {};
+  for (const event of wiring.events) {
+    const entries = z.array(z.unknown()).safeParse(events[event]).data ?? [];
+    if (!entries.some((entry) => entryCommands(entry).some(marker)))
+      throw new Error(`The ${wiring.harness} ${event} hook is missing.`);
+  }
+}
 const json: ConfigFormat = {
-  parse: (text) => JSON.parse(text) as unknown,
+  // An empty file is an empty document: Antigravity creates `mcp_config.json` with no bytes.
+  parse: (text) => (text.trim() ? (JSON.parse(text) as unknown) : {}),
   stringify: (value) => `${JSON.stringify(value, null, 2)}\n`,
   mcpKey: "mcpServers",
   wire: wireHooks,
@@ -211,6 +272,7 @@ const FORMATS: Readonly<
   },
   // A JSON settings file that lists extension modules instead of shell hooks (pi).
   extension: { ...json, wire: wireExtension, verify: verifyExtension },
+  antigravity: { ...json, wire: wireNamedHooks, verify: verifyNamedHooks },
 };
 /** A harness configuration document, or null when the file does not exist. */
 function readConfig(
@@ -278,10 +340,18 @@ function shellRc(home: string, config: HookConfig, uninstall: boolean): void {
     );
   }
 }
-/** Supported harnesses whose CLI is on PATH right now; the installer wires exactly these. */
-export function detectHarnesses(): CliHarness[] {
-  return (Object.keys(HARNESSES) as CliHarness[]).filter((name) =>
-    present(HARNESSES[name].binary),
+/**
+ * Supported harnesses installed right now; the installer wires exactly these. A harness is
+ * installed when its CLI is on PATH or one of its `homeMarkers` exists under `home` (the
+ * Antigravity desktop app puts no CLI on PATH).
+ */
+export function detectHarnesses(home: string): CliHarness[] {
+  return (Object.keys(HARNESSES) as CliHarness[]).filter(
+    (name) =>
+      present(HARNESSES[name].binary) ||
+      (HARNESSES[name].homeMarkers ?? []).some((marker) =>
+        existsSync(join(home, ...marker)),
+      ),
   );
 }
 const registrySchema = z.record(
@@ -510,7 +580,7 @@ export function install(
     ? (Object.keys(HARNESSES) as CliHarness[]).filter((name) =>
         existsSync(join(home, ...HARNESSES[name].configPath)),
       )
-    : detectHarnesses();
+    : detectHarnesses(home);
   const url = mcpUrl(config);
   const failures: InstallFailure[] = [];
   for (const harness of selected) {
@@ -552,7 +622,7 @@ export async function doctor(
     throw new Error("The installed hook.js file is missing.");
   const home = options.configHome ?? homedir();
   const url = mcpUrl(config);
-  for (const harness of detectHarnesses()) {
+  for (const harness of detectHarnesses(home)) {
     const definition = HARNESSES[harness];
     const format = FORMATS[definition.configFormat];
     const settings = readConfig(format, join(home, ...definition.configPath));

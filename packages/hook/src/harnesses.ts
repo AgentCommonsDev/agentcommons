@@ -1,5 +1,8 @@
-import { dirname, join } from "node:path";
+import { statSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import * as z from "zod";
+import type { Harness } from "@agentcommons/core/schemas/common";
+import { isCode, jsonFiles, readJson } from "./files.js";
 
 export const nativeHookSchema = z.looseObject({
   session_id: z.string().min(1),
@@ -17,6 +20,9 @@ export const nativeHookSchema = z.looseObject({
   tool_use_id: z.string().optional(),
   timestamp: z.string().optional(),
   event_id: z.string().optional(),
+  // The tool a tool event names and the step it occupies (Antigravity); a child source reads them.
+  tool_name: z.string().optional(),
+  step_index: z.number().int().nonnegative().optional(),
   // Host facts a bridge observes that its transcript lacks (pi: version, entry point).
   transcript_metadata: z.record(z.string(), z.json()).optional(),
 });
@@ -36,7 +42,14 @@ export const preToolPayloadSchema = z.looseObject({
   tool_input: z.record(z.string(), z.unknown()).optional(),
 });
 export type PreToolPayload = z.infer<typeof preToolPayloadSchema>;
-export type CliHarness = "claude" | "codex" | "gemini" | "pi";
+export const cliHarnessSchema = z.enum([
+  "claude",
+  "codex",
+  "gemini",
+  "pi",
+  "antigravity",
+]);
+export type CliHarness = z.infer<typeof cliHarnessSchema>;
 export type ReaderKind = "jsonl-append" | "json-document";
 export interface ChildSource {
   sessionId: string;
@@ -59,17 +72,32 @@ export interface EventDefinition {
   hint?: "start" | "prompt";
   /**
    * A pre-tool enforcement event (ADR 0080, §6.4): evaluated against the cached policy
-   * before the tool runs and never captured as a transcript record. `warn` renders this
-   * harness's warn-channel stdout when the decision is `warn`; a `deny` uses one shape for
-   * all shell harnesses (`{"decision":"block",…}`) and `allow` writes nothing. `context`
-   * renders a purely informational line on an already-allowed tool — the before-edit recall
-   * hint (§6.2) — as model context where the harness has one (Claude Code and Codex
-   * `additionalContext`) and on Gemini's only pre-tool channel (`systemMessage`); it never
-   * carries a decision or permission field, so it cannot change the allow outcome or read as
-   * a caution.
+   * before the tool runs and never captured as a transcript record. `deny` renders this
+   * harness's block decision and `allow` writes nothing. `warn` renders the harness's
+   * warn channel, and is absent where the harness has none that leaves the user's own
+   * permission flow untouched (Antigravity), so a warn there writes nothing either.
+   * `recall` is the before-edit recall hint (§6.2): for one of `editTools`, `context` renders
+   * a purely informational line on an already-allowed tool as model context where the harness
+   * has one (Claude Code `additionalContext`) and on Gemini's only pre-tool channel
+   * (`systemMessage`). It never carries a decision or permission field, so it cannot change
+   * the allow outcome or read as a caution. Absent where no edit tool names its file (Codex
+   * edits through the shell) or no channel exists (Antigravity).
    */
-  preTool?: { warn(reason: string): string; context(text: string): string };
+  preTool?: {
+    deny(reason: string): string;
+    warn?(reason: string): string;
+    recall?: {
+      editTools: readonly string[];
+      context(text: string): string;
+    };
+  };
 }
+/**
+ * The deny shape Claude Code, Codex and Gemini CLI all honour (Appendix A, 2026-09-14): exit 0
+ * with `decision: "block"`. Antigravity's documented decisions name it `deny` instead.
+ */
+const blockDeny = (reason: string): string =>
+  JSON.stringify({ decision: "block", reason });
 /**
  * Warn-channel stdout per harness (Appendix A pre-tool contracts, 2026-09-14). A `warn`
  * decision lets the tool run but surfaces the reason: Codex delivers it to the model as
@@ -94,21 +122,27 @@ const geminiPreToolWarn = (reason: string): string =>
   JSON.stringify({ systemMessage: reason });
 /**
  * The informational context channel for an already-allowed tool (the before-edit recall hint):
- * Claude Code and Codex take it as model `additionalContext` only (no user-facing warning line,
- * so it never reads as a caution); Gemini CLI has no pre-tool `additionalContext`, so it uses
- * its only channel, `systemMessage`. None carries a decision, so the allow outcome is unchanged.
+ * Claude Code takes it as model `additionalContext` only (no user-facing warning line, so it
+ * never reads as a caution); Gemini CLI has no pre-tool `additionalContext`, so it uses its
+ * only channel, `systemMessage`. Neither carries a decision, so the allow outcome is unchanged.
  */
-const additionalContextOutput = (text: string): string =>
+const claudePreToolContext = (text: string): string =>
   JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       additionalContext: text,
     },
   });
-const claudePreToolContext = additionalContextOutput;
-const codexPreToolContext = additionalContextOutput;
 const geminiPreToolContext = (text: string): string =>
   JSON.stringify({ systemMessage: text });
+/**
+ * Antigravity's pre-tool deny (Appendix A, 2026-11-28): the call reaches the model as an
+ * `ERROR` result step reading "tool call denied by pre-tool hook: R". It has no warn: every
+ * documented decision is a permission (`allow` runs the call without the user's own prompt),
+ * and an allowed call's `reason` never reached the model live.
+ */
+const antigravityPreToolDeny = (reason: string): string =>
+  JSON.stringify({ decision: "deny", reason });
 /**
  * What the installer knows when it writes a harness's MCP entry that a stdio bridge command
  * needs (ADR 0089): where the bundle and its Node runtime live, and the server to reach. Only a
@@ -123,10 +157,26 @@ export interface McpRegistrationContext {
   server: string;
 }
 export interface HarnessDefinition {
-  id: "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI";
+  id: Harness;
   reader: ReaderKind;
+  /**
+   * The fields that make a source record's native key, joined with `@`; a record missing any
+   * has none, and the server keys it by position.
+   */
   recordKeyFields: readonly string[];
+  /**
+   * Translates the harness's hook stdin into the shared shape `nativeHookSchema` and
+   * `preToolPayloadSchema` read. The shell harnesses already write it; Antigravity's camelCase
+   * payload is renamed field by field. A payload it cannot read is returned unchanged, so the
+   * shared parse rejects it and the hook fails open.
+   */
+  hookInput(payload: unknown): unknown;
   binary: string;
+  /**
+   * Home-relative directories that mean the harness is installed even without `binary` on
+   * PATH: the Antigravity desktop app ships no CLI, and `agy` is optional.
+   */
+  homeMarkers?: readonly (readonly string[])[];
   processMarkers: readonly string[];
   configPath: readonly string[];
   /** Global instructions file that receives the §8.3 guidance block; null when the harness's extension carries it. */
@@ -134,7 +184,7 @@ export interface HarnessDefinition {
   /** Instructions file this harness reads from a repository root; `hook.js guidance --repo` writes the §8.3 block there. */
   repositoryInstructionsFile: string;
   mcpConfigPath: readonly string[] | null;
-  configFormat: "json" | "toml" | "extension";
+  configFormat: "json" | "toml" | "extension" | "antigravity";
   /**
    * The MCP entry the installer writes. `key` is written literally where the client's IDE
    * host cannot expand `${VAR}` (Claude Code's `~/.claude.json`, Gemini's `settings.json`,
@@ -155,14 +205,6 @@ export interface HarnessDefinition {
     key: string,
     context?: McpRegistrationContext,
   ): string[] | null;
-  /**
-   * The edit/write tool names whose pre-tool event names a target file the shim can read from
-   * `tool_input` (Claude Code `Edit`/`Write`/`MultiEdit`/`NotebookEdit`, Gemini CLI
-   * `write_file`/`replace`). The before-edit recall hint (§6.2) fires only for these; Codex
-   * edits run through the shell tool with no file field, and pi has no shell hook, so both
-   * list none. Not harness-specific logic: it is data the one pre-tool path reads.
-   */
-  editTools: readonly string[];
   /** Printed once after `install` wires this harness. */
   installNote?: string;
   /** Printed after `install` wires this harness and wrote the shell exports (§8.4). */
@@ -170,6 +212,127 @@ export interface HarnessDefinition {
   timeout: number;
   events: Readonly<Record<string, EventDefinition>>;
   child(event: NativeHook, parentPath: string | null): ChildSource | null;
+}
+/**
+ * Antigravity's hook stdin (Appendix A, 2026-11-28): one payload shape for the desktop app and
+ * the agy CLI, camelCase, with the conversation as the session. Google's documentation omits
+ * `hookEventName` and `cwd` and names `transcript.jsonl`; live payloads carry both fields and
+ * point at `transcript_full.jsonl`, which keeps tool arguments as JSON.
+ */
+const antigravityPayloadSchema = z.looseObject({
+  conversationId: z.string().min(1),
+  hookEventName: z.string().min(1),
+  transcriptPath: z.string().min(1).optional(),
+  // Empty for a desktop conversation opened without a workspace.
+  cwd: z.string().optional(),
+  workspacePaths: z.array(z.string()).optional(),
+  stepIdx: z.number().int().nonnegative().optional(),
+  toolCall: z
+    .looseObject({
+      id: z.string().optional(),
+      name: z.string().min(1),
+      args: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
+});
+/** The surface each Antigravity app data directory belongs to, reported as the entrypoint. */
+const ANTIGRAVITY_SURFACES: Readonly<Record<string, string>> = {
+  antigravity: "app",
+  "antigravity-cli": "cli",
+  "antigravity-ide": "ide",
+};
+/** `<app data>/brain/<conversationId>`, the conversation's artifact directory. */
+const conversationDirectory = (transcriptPath: string): string =>
+  dirname(dirname(dirname(transcriptPath)));
+function antigravityHookInput(payload: unknown): unknown {
+  const parsed = antigravityPayloadSchema.safeParse(payload);
+  if (!parsed.success) return payload;
+  const event = parsed.data;
+  const surface = event.transcriptPath
+    ? ANTIGRAVITY_SURFACES[
+        basename(dirname(dirname(conversationDirectory(event.transcriptPath))))
+      ]
+    : undefined;
+  return {
+    session_id: event.conversationId,
+    hook_event_name: event.hookEventName,
+    ...(event.transcriptPath ? { transcript_path: event.transcriptPath } : {}),
+    // A desktop conversation without a workspace reports no directory; its commands run in
+    // the language server's working directory, `/` (observed live).
+    cwd: event.cwd || event.workspacePaths?.[0] || "/",
+    ...(event.toolCall
+      ? {
+          tool_name: event.toolCall.name,
+          tool_input: event.toolCall.args ?? {},
+          ...(event.toolCall.id ? { tool_use_id: event.toolCall.id } : {}),
+        }
+      : {}),
+    ...(event.stepIdx === undefined ? {} : { step_index: event.stepIdx }),
+    ...(surface ? { transcript_metadata: { entrypoint: surface } } : {}),
+  };
+}
+const subagentDescriptorSchema = z.looseObject({
+  conversationId: z.string().min(1),
+  spawnStepIndex: z.number().int().nonnegative(),
+  subagentDescriptor: z
+    .looseObject({ typeName: z.string().optional() })
+    .optional(),
+});
+/**
+ * The conversation an `invoke_subagent` call created. A subagent runs as its own conversation
+ * with its own hooks and transcript, which never name the parent; the parent records each child
+ * in `.system_generated/subagents/<childId>.json` with the step that spawned it, which is the
+ * call's result step and the post-tool event's `stepIdx` (Appendix A, 2026-11-28). A rewind
+ * reuses step indexes, so of several descriptors naming the step the newest is this call's.
+ */
+function antigravitySubagent(event: NativeHook): ChildSource | null {
+  if (
+    event.tool_name !== "invoke_subagent" ||
+    event.step_index === undefined ||
+    !event.transcript_path
+  )
+    return null;
+  const parent = conversationDirectory(event.transcript_path);
+  let newest: { descriptor: SubagentDescriptor; written: number } | null = null;
+  for (const file of jsonFiles(
+    join(parent, ".system_generated", "subagents"),
+  )) {
+    const read = readDescriptor(file);
+    if (read?.descriptor.spawnStepIndex !== event.step_index) continue;
+    if (!newest || read.written > newest.written) newest = read;
+  }
+  if (!newest) return null;
+  const { conversationId, subagentDescriptor } = newest.descriptor;
+  return {
+    sessionId: conversationId,
+    // The child keeps the parent's layout beside it under the same brain directory.
+    transcriptPath: join(
+      dirname(parent),
+      conversationId,
+      relative(parent, event.transcript_path),
+    ),
+    ...(subagentDescriptor?.typeName
+      ? { agentType: subagentDescriptor.typeName }
+      : {}),
+  };
+}
+type SubagentDescriptor = z.infer<typeof subagentDescriptorSchema>;
+/**
+ * A descriptor and when it was written, or null for a file that is not one: Antigravity writes
+ * the descriptor just before the post-tool event, so it can still be partial or already gone.
+ */
+function readDescriptor(
+  file: string,
+): { descriptor: SubagentDescriptor; written: number } | null {
+  try {
+    const descriptor = subagentDescriptorSchema.safeParse(
+      readJson(file, z.unknown()),
+    ).data;
+    return descriptor ? { descriptor, written: statSync(file).mtimeMs } : null;
+  } catch (error) {
+    if (error instanceof SyntaxError || isCode(error, "ENOENT")) return null;
+    throw error;
+  }
 }
 const shellEvents: Readonly<Record<string, EventDefinition>> = {
   // Claude Code delivers SessionStart additionalContext to the model (Appendix A,
@@ -180,7 +343,14 @@ const shellEvents: Readonly<Record<string, EventDefinition>> = {
   // below with its own warn channel. The installer wires this event from the same table.
   PreToolUse: {
     behavior: "sync",
-    preTool: { warn: claudePreToolWarn, context: claudePreToolContext },
+    preTool: {
+      deny: blockDeny,
+      warn: claudePreToolWarn,
+      recall: {
+        editTools: ["Edit", "Write", "MultiEdit", "NotebookEdit"],
+        context: claudePreToolContext,
+      },
+    },
   },
   PostToolUse: { behavior: "sync" },
   Stop: { behavior: "sync", always: true, settle: true },
@@ -212,6 +382,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     ],
     reader: "jsonl-append",
     recordKeyFields: ["uuid"],
+    hookInput: (payload) => payload,
     binary: "claude",
     processMarkers: ["claude", "@anthropic-ai/claude-code"],
     // Claude Code 2.1.x defers every MCP tool behind ToolSearch unless the server is
@@ -227,7 +398,6 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: [".claude", "CLAUDE.md"],
     repositoryInstructionsFile: "CLAUDE.md",
     configFormat: "json",
-    editTools: ["Edit", "Write", "MultiEdit", "NotebookEdit"],
     timeout: 3,
     events: shellEvents,
     child(event, parentPath) {
@@ -275,6 +445,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     },
     reader: "jsonl-append",
     recordKeyFields: ["ordinal"],
+    hookInput: (payload) => payload,
     binary: "codex",
     processMarkers: ["codex", "@openai/codex"],
     // A stdio server the hook itself provides (ADR 0089): `node hook.js mcp` bridges the
@@ -301,15 +472,15 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: [".codex", "AGENTS.md"],
     repositoryInstructionsFile: "AGENTS.md",
     configFormat: "toml",
-    // Codex edits run through the shell tool (apply_patch), which carries no file field.
-    editTools: [],
     timeout: 3,
     events: {
       ...shellEvents,
       SessionStart: { behavior: "start", always: true },
       PreToolUse: {
         behavior: "sync",
-        preTool: { warn: codexPreToolWarn, context: codexPreToolContext },
+        // Codex edits run through the shell tool (apply_patch), which names no file, so it
+        // has no before-edit recall.
+        preTool: { deny: blockDeny, warn: codexPreToolWarn },
       },
       SubagentStart: {
         behavior: "sync",
@@ -339,6 +510,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     mcpCommand: () => null,
     reader: "json-document",
     recordKeyFields: ["id"],
+    hookInput: (payload) => payload,
     binary: "gemini",
     processMarkers: ["gemini", "@google/gemini-cli"],
     // Gemini Code Assist (VS Code) reads this file without a shell: an env placeholder
@@ -351,7 +523,6 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: [".gemini", "GEMINI.md"],
     repositoryInstructionsFile: "GEMINI.md",
     configFormat: "json",
-    editTools: ["write_file", "replace"],
     timeout: 3000,
     events: {
       // Gemini CLI 0.35.3 documents SessionStart additionalContext (first turn in
@@ -360,7 +531,14 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
       BeforeAgent: { behavior: "sync", always: true, hint: "prompt" },
       BeforeTool: {
         behavior: "sync",
-        preTool: { warn: geminiPreToolWarn, context: geminiPreToolContext },
+        preTool: {
+          deny: blockDeny,
+          warn: geminiPreToolWarn,
+          recall: {
+            editTools: ["write_file", "replace"],
+            context: geminiPreToolContext,
+          },
+        },
       },
       AfterTool: { behavior: "sync" },
       AfterAgent: { behavior: "sync", always: true, settle: true },
@@ -374,6 +552,7 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     mcpCommand: () => null,
     reader: "jsonl-append",
     recordKeyFields: ["id"],
+    hookInput: (payload) => payload,
     binary: "pi",
     processMarkers: ["pi", "@mariozechner/pi-coding-agent"],
     mcp: () => null,
@@ -381,8 +560,6 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     instructionsPath: null,
     repositoryInstructionsFile: "AGENTS.md",
     configFormat: "extension",
-    // pi has no shell hook; its tool enforcement runs in the extension, not this bundle.
-    editTools: [],
     timeout: 3,
     events: {
       session_start: { behavior: "start", always: true },
@@ -394,5 +571,49 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     },
     child: () => null,
   },
+  antigravity: {
+    id: "ANTIGRAVITY",
+    // Read by the desktop app, the agy CLI and the IDE alike (Appendix A, 2026-11-28).
+    mcpConfigPath: [".gemini", "config", "mcp_config.json"],
+    mcpCommand: () => null,
+    reader: "jsonl-append",
+    // A step index is reused after a rewind; its creation time tells the two steps apart.
+    recordKeyFields: ["step_index", "created_at"],
+    hookInput: antigravityHookInput,
+    binary: "agy",
+    // The app data directory of each surface (Appendix A, 2026-11-28).
+    homeMarkers: [
+      [".gemini", "antigravity"],
+      [".gemini", "antigravity-cli"],
+      [".gemini", "antigravity-ide"],
+    ],
+    // agy runs its hooks itself; the desktop app runs them from its bundled language server.
+    processMarkers: ["agy", "Antigravity.app"],
+    // `serverUrl` is Antigravity's remote-server field; the file documents no `${VAR}`
+    // expansion and is read by the desktop app without a shell, so the key is literal (0600).
+    mcp: (url, key) => ({
+      serverUrl: url,
+      headers: { Authorization: `Bearer ${key}` },
+    }),
+    configPath: [".gemini", "config", "hooks.json"],
+    // A global rules file every Antigravity surface reads; Gemini CLI reads it too, and the
+    // block is marker-delimited, so wiring both harnesses writes it once.
+    instructionsPath: [".gemini", "GEMINI.md"],
+    repositoryInstructionsFile: "AGENTS.md",
+    configFormat: "antigravity",
+    timeout: 3,
+    events: {
+      SessionStart: { behavior: "start", always: true },
+      // Before each model call; a resumed conversation fires no SessionStart, so its first
+      // prompt arrives here.
+      PreInvocation: { behavior: "sync" },
+      PreToolUse: {
+        behavior: "sync",
+        preTool: { deny: antigravityPreToolDeny },
+      },
+      PostToolUse: { behavior: "sync", child: true },
+      Stop: { behavior: "sync", always: true, settle: true },
+    },
+    child: antigravitySubagent,
+  },
 };
-export const cliHarnessSchema = z.enum(["claude", "codex", "gemini", "pi"]);

@@ -8,3 +8,10 @@ delete process.env.GIT_COMMON_DIR;
 delete process.env.GIT_OBJECT_DIRECTORY;
 delete process.env.GIT_PREFIX;
 delete process.env.GIT_NAMESPACE;
+// The installer exports the developer's own AgentCommons server and key from their shell rc,
+// and both override a test installation's config.json: a hook a test spawns would upload to
+// that server and self-update the built bundle from it. Tests name their own server.
+delete process.env.AGENTCOMMONS_SERVER;
+delete process.env.AGENTCOMMONS_API_KEY;
+delete process.env.AGENTCOMMONS_DIR;
+delete process.env.AGENTCOMMONS_DISABLE;
