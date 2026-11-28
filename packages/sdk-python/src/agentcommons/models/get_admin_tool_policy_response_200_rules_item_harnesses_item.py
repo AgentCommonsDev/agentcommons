@@ -1,12 +1,13 @@
 from typing import Literal
 
 GetAdminToolPolicyResponse200RulesItemHarnessesItem = Literal[
-    "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
+    "ANTIGRAVITY", "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "PI"
 ]
 
 GET_ADMIN_TOOL_POLICY_RESPONSE_200_RULES_ITEM_HARNESSES_ITEM_VALUES: set[
     GetAdminToolPolicyResponse200RulesItemHarnessesItem
 ] = {
+    "ANTIGRAVITY",
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",

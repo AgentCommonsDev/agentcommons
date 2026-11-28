@@ -261,8 +261,14 @@ it("collects end observations in a detached worktree with committed and dirty fi
   );
 });
 // @req R-HRN-07 @req R-ARCH-06
-it("all four captured harness entries choose their reader, timeout, MCP shape, and a dependency-free artifact", () => {
-  expect(Object.keys(HARNESSES)).toEqual(["claude", "codex", "gemini", "pi"]);
+it("all five captured harness entries choose their reader, timeout, MCP shape, and a dependency-free artifact", () => {
+  expect(Object.keys(HARNESSES)).toEqual([
+    "claude",
+    "codex",
+    "gemini",
+    "pi",
+    "antigravity",
+  ]);
   expect(HARNESSES.gemini.reader).toBe("json-document");
   expect(HARNESSES.gemini.timeout).toBe(3000);
   expect(HARNESSES.pi.events.session_tree?.behavior).toBe("sync");
@@ -340,7 +346,7 @@ it("transports the explicit parent environment as a SPAWNED hint for every harne
       sweep: false,
     });
   }
-  expect(f.received).toHaveLength(4);
+  expect(f.received).toHaveLength(Object.keys(HARNESSES).length);
   expect(
     f.received.every(
       (body) =>

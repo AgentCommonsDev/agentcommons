@@ -73,16 +73,12 @@ export function prefixCursor(
   }
   throw new Error("A pending batch cannot change reader types.");
 }
-function nativeKey(value: unknown, fields: readonly string[]): string | null {
+function nativeKey(
+  value: unknown,
+  definition: HarnessDefinition,
+): string | null {
   const parsed = z.record(z.string(), z.unknown()).safeParse(value);
-  if (!parsed.success) return null;
-  for (const field of fields) {
-    const key = parsed.data[field];
-    if (typeof key === "string" && key) return key;
-    if (typeof key === "number" && Number.isSafeInteger(key))
-      return String(key);
-  }
-  return null;
+  return parsed.success ? definition.recordKey(parsed.data) : null;
 }
 export function readSource(
   path: string,
@@ -120,7 +116,7 @@ export function readSource(
       if (lineBytes > MAX_RECORD)
         throw new OversizedSourceRecord(path, pos, line);
       const version = existing ? existing.version + 1 : 0;
-      const id = nativeKey(value, definition.recordKeyFields) ?? String(pos);
+      const id = nativeKey(value, definition) ?? String(pos);
       records.push({
         pos,
         key: `${id}:${String(version)}:${digest}`,
@@ -187,7 +183,7 @@ export function readSource(
           }
           records.push({
             pos: offset,
-            key: nativeKey(payload, definition.recordKeyFields),
+            key: nativeKey(payload, definition),
             sourceVersion: 0,
             line,
           });

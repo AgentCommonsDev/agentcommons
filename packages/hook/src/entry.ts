@@ -20,7 +20,9 @@ async function main(): Promise<void> {
     let input: unknown;
     let config: HookConfig | undefined;
     try {
-      input = JSON.parse(readFileSync(0, "utf8")) as unknown;
+      input = HARNESSES[harness.data].hookInput(
+        JSON.parse(readFileSync(0, "utf8")) as unknown,
+      );
       config = loadConfig(directory);
       // A pre-tool event is enforced against the cached policy and never captured (§6.4).
       if (enforcePreTool(directory, executable, config, harness.data, input))
