@@ -161,7 +161,7 @@ describe("Compose configuration", () => {
       /^ENV .*AGENTCOMMONS_VERSION=\$AGENTCOMMONS_VERSION/m,
     );
   });
-  // @req R-INF-07 @req R-INF-17
+  // @req R-INF-07 @req R-INF-17 @req R-INF-20
   it("terminates TLS with Caddy in front of the self-host API and trusts only the Compose network as a proxy", () => {
     const services = compose([
       "docker-compose.yml",
