@@ -123,7 +123,8 @@ type ContentRange = { start: number; end: number; total: number };
 const queryWords = (query: string): string[] =>
   query.match(/[\p{L}\p{N}_]+/gu) ?? [];
 /**
- * Where the first query word occurs in the content, case-insensitively. The text index splits
+ * Where the first query word occurs in the content's lowercased copy (the index the excerpt
+ * slices the content at, as before this helper existed). The text index splits
  * an identifier such as `file_prefix` into `file` and `prefix` (§7.1), so a message can match
  * without containing the identifier whole; its parts are tried when no word occurs as
  * written, so the excerpt stays centered on a match (§7.2).

@@ -185,9 +185,10 @@ describe("MCP stdio↔HTTP bridge", () => {
           }),
         );
       else if (id === 2)
+        // A refusal is a refusal whatever its content type, an event stream included.
         response
-          .writeHead(502, { "content-type": "text/html" })
-          .end("<html>bad gateway</html>");
+          .writeHead(502, { "content-type": "text/event-stream" })
+          .end("data: bad gateway\n\n");
       else if (id === 3)
         // The SDK's own transport errors carry no request id.
         response.writeHead(406, json).end(

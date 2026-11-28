@@ -185,17 +185,18 @@ function forward(
         response.on("error", reject);
         return;
       }
-      if (contentType.includes("text/event-stream")) {
+      const refused = status < 200 || status >= 300;
+      if (!refused && contentType.includes("text/event-stream")) {
         relayEventStream(response).then(resolve, reject);
         return;
       }
       collectBody(response).then((text) => {
         const body = text.trim();
-        // A refused forward rejects, so the caller answers the request it was carrying.
-        const reason =
-          status < 200 || status >= 300
-            ? refusal(status, body, requestId(message))
-            : null;
+        // A refused forward rejects, whatever its content type, so the caller answers the
+        // request it was carrying.
+        const reason = refused
+          ? refusal(status, body, requestId(message))
+          : null;
         if (reason !== null) {
           reject(new Error(reason));
           return;
