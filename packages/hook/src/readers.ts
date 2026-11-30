@@ -73,16 +73,20 @@ export function prefixCursor(
   }
   throw new Error("A pending batch cannot change reader types.");
 }
+const recordSchema = z.record(z.string(), z.unknown());
+/** The record's listed key fields joined with `@`, or null when any is missing. */
 function nativeKey(value: unknown, fields: readonly string[]): string | null {
-  const parsed = z.record(z.string(), z.unknown()).safeParse(value);
+  const parsed = recordSchema.safeParse(value);
   if (!parsed.success) return null;
+  const parts: string[] = [];
   for (const field of fields) {
     const key = parsed.data[field];
-    if (typeof key === "string" && key) return key;
-    if (typeof key === "number" && Number.isSafeInteger(key))
-      return String(key);
+    if (typeof key === "string" && key) parts.push(key);
+    else if (typeof key === "number" && Number.isSafeInteger(key))
+      parts.push(String(key));
+    else return null;
   }
-  return null;
+  return parts.join("@");
 }
 export function readSource(
   path: string,

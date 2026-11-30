@@ -1,12 +1,13 @@
 from typing import Literal
 
 GetSessionsIdTreeResponse200NodesItemHarness = Literal[
-    "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "OPENCODE", "PI"
+    "ANTIGRAVITY", "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "OPENCODE", "PI"
 ]
 
 GET_SESSIONS_ID_TREE_RESPONSE_200_NODES_ITEM_HARNESS_VALUES: set[
     GetSessionsIdTreeResponse200NodesItemHarness
 ] = {
+    "ANTIGRAVITY",
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",

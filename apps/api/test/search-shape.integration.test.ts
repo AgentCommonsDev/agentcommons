@@ -307,6 +307,33 @@ beforeAll(async () => {
       }),
     );
   }
+  // A harness housekeeping record right after the second marker (R-SRCH-24): stored and
+  // readable through `get`, never searchable, and never a context row of a hit.
+  const metaAt = new Date(Date.UTC(2026, 7, 20, 9, 2));
+  batch.push(
+    validateTraceRow("messages", {
+      ...emptyTraceRow("messages"),
+      message_id: randomUUID(),
+      organization_id: owner.organizationId,
+      session_id: splitSessionId,
+      seq: 2,
+      block_index: 0,
+      role: "SYSTEM",
+      kind: "META",
+      tool_name: null,
+      tool_use_id: null,
+      content: "deferred tools changed",
+      tool_input: "null",
+      search_text: "",
+      searchable: false,
+      timestamp: metaAt,
+      received_at: metaAt,
+      revision: "1",
+      generation: "0",
+      deleted: 0,
+      fingerprint: "a".repeat(64),
+    }),
+  );
   // One searchable message so the switch session is anchorable by a filter-only browse.
   batch.push(
     validateTraceRow("messages", {
@@ -534,6 +561,38 @@ it("relaxes to session-level matching when the strict token match finds nothing,
     limit: 6,
   });
   expect(singleMiss.result.total.hits).toBe(0);
+});
+
+// @req R-SRCH-25
+it("relaxes a query that repeats a word, comparing the query's distinct tokens", async () => {
+  // The repeated marker makes three raw tokens but two distinct ones, both in the session.
+  const repeated = await search.execute(admin, {
+    query: `${SPLIT_A} ${SPLIT_B} ${SPLIT_A}`,
+    limit: 6,
+  });
+  expect(repeated.result.blocks.map((block) => block.session_id)).toContain(
+    splitSessionId,
+  );
+});
+
+// @req R-SRCH-24
+it("leaves thinking and META records out of a hit's context rows", async () => {
+  // The second marker sits between a text message and a META record; context 1 shows only
+  // the text neighbor.
+  const page = await search.execute(admin, {
+    query: SPLIT_B,
+    limit: 6,
+    context: 1,
+  });
+  const block = page.result.blocks.find(
+    (candidate) => candidate.session_id === splitSessionId,
+  );
+  expect(block?.messages.map((message) => [message.seq, message.kind])).toEqual(
+    [
+      [0, "TEXT"],
+      [1, "TEXT"],
+    ],
+  );
 });
 
 // @req R-SRCH-19

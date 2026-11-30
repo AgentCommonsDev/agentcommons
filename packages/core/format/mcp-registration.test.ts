@@ -10,7 +10,7 @@ import {
 
 describe("management server registration", () => {
   // @req R-DASH-43
-  it("renders one pasteable entry per MCP harness under the management name, literal key for Claude Code and Gemini, env var for Codex, never always-loaded", () => {
+  it("renders one pasteable entry per MCP harness under the management name, literal key for Claude Code, Gemini and Antigravity, env var for Codex, never always-loaded", () => {
     const key = "ac_management_'quoted'_key";
     const registrations = managementRegistrations(
       "https://example.test/base/",
@@ -20,9 +20,20 @@ describe("management server registration", () => {
       "CLAUDE_CODE",
       "CODEX",
       "GEMINI_CLI",
+      "ANTIGRAVITY",
     ]);
-    const [claude, codex, gemini] = registrations;
-    if (!claude || !codex || !gemini) throw new Error("Three registrations.");
+    const [claude, codex, gemini, antigravity] = registrations;
+    if (!claude || !codex || !gemini || !antigravity)
+      throw new Error("Four registrations.");
+    expect(antigravity.file).toBe("~/.gemini/config/mcp_config.json");
+    expect(JSON.parse(antigravity.content)).toEqual({
+      mcpServers: {
+        [managementServerName]: {
+          serverUrl: "https://example.test/mcp",
+          headers: { Authorization: `Bearer ${key}` },
+        },
+      },
+    });
     expect(claude.content).toBe(
       `claude mcp add -s user -t http ${managementServerName} 'https://example.test/mcp' --header 'Authorization: Bearer ac_management_'\\''quoted'\\''_key'`,
     );

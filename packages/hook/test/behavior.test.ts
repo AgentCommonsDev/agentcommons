@@ -267,6 +267,7 @@ it("every captured harness entry chooses its reader, timeout, MCP shape, and a d
     "codex",
     "gemini",
     "pi",
+    "antigravity",
     "opencode",
   ]);
   expect(HARNESSES.gemini.reader).toBe("json-document");

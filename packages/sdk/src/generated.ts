@@ -3597,7 +3597,13 @@ export interface operations {
           /** @enum {number} */
           envelopeVersion: 2;
           /** @enum {string} */
-          harness: "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+          harness:
+            | "CLAUDE_CODE"
+            | "CODEX"
+            | "GEMINI_CLI"
+            | "PI"
+            | "ANTIGRAVITY"
+            | "OPENCODE";
           harnessSessionId: string;
           /** @enum {string} */
           behavior: "start" | "sync" | "end";
@@ -3863,7 +3869,7 @@ export interface operations {
             )[];
           };
           /**
-           * @description Neighbouring non-thinking messages either side of each hit
+           * @description Neighbouring messages either side of each hit, skipping thinking and META records
            * @default 1
            */
           context?: number;
@@ -3909,11 +3915,16 @@ export interface operations {
               /** @description Short title derived from the session */
               title: string | null;
               /**
-               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or OPENCODE
+               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
                * @enum {string}
                */
               harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               /** @description Primary model used */
               model: string | null;
               /** @description Repository name such as owner/repo; joins repos.repo_name */
@@ -4350,11 +4361,16 @@ export interface operations {
               /** @description Short title derived from the session */
               title: string | null;
               /**
-               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or OPENCODE
+               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
                * @enum {string}
                */
               harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               /** @description Harness version, if reported */
               harness_version: string | null;
               /** @description How the harness was launched, if reported */
@@ -4571,11 +4587,16 @@ export interface operations {
               /** @description Short title derived from the session */
               title: string | null;
               /**
-               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or OPENCODE
+               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
                * @enum {string}
                */
               harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               /** @description Harness version, if reported */
               harness_version: string | null;
               /** @description How the harness was launched, if reported */
@@ -4796,11 +4817,16 @@ export interface operations {
               /** @description Short title derived from the session */
               title: string | null;
               /**
-               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or OPENCODE
+               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
                * @enum {string}
                */
               harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               /** @description Harness version, if reported */
               harness_version: string | null;
               /** @description How the harness was launched, if reported */
@@ -5147,11 +5173,16 @@ export interface operations {
               /** @description Short title derived from the session */
               title: string | null;
               /**
-               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or OPENCODE
+               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
                * @enum {string}
                */
               harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               /** @description Subagent type when the session is a subagent */
               agent_type: string | null;
               /** @description SUBAGENT, FORK or SPAWNED */
@@ -5471,7 +5502,12 @@ export interface operations {
                * @enum {string}
                */
               reader_harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               /**
                * Format: date-time
                * @description When the read happened
@@ -6159,7 +6195,12 @@ export interface operations {
               description?: string;
               /** @default [] */
               harnesses: (
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE"
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE"
               )[];
               tool: string;
               /** @default [] */
@@ -6225,7 +6266,13 @@ export interface operations {
             /** Format: uuid */
             session_id: string;
             /** @enum {string} */
-            harness: "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+            harness:
+              | "CLAUDE_CODE"
+              | "CODEX"
+              | "GEMINI_CLI"
+              | "PI"
+              | "ANTIGRAVITY"
+              | "OPENCODE";
             tool: string;
             /** @default null */
             command?: string | null;
@@ -7039,7 +7086,13 @@ export interface operations {
            * @description Sessions of this coding agent
            * @enum {string}
            */
-          harness?: "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+          harness?:
+            | "CLAUDE_CODE"
+            | "CODEX"
+            | "GEMINI_CLI"
+            | "PI"
+            | "ANTIGRAVITY"
+            | "OPENCODE";
           /**
            * @description ACTIVE, ENDED or INACTIVE
            * @enum {string}
@@ -7092,11 +7145,16 @@ export interface operations {
                */
               session_id: string;
               /**
-               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or OPENCODE
+               * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
                * @enum {string}
                */
               harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               /** @description Session id assigned by the harness */
               harness_session_id: string;
               /** @description Email of the member who ran it */
@@ -8766,7 +8824,12 @@ export interface operations {
               description?: string;
               /** @default [] */
               harnesses: (
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE"
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE"
               )[];
               tool: string;
               /** @default [] */
@@ -8834,7 +8897,12 @@ export interface operations {
             description?: string;
             /** @default [] */
             harnesses?: (
-              "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE"
+              | "CLAUDE_CODE"
+              | "CODEX"
+              | "GEMINI_CLI"
+              | "PI"
+              | "ANTIGRAVITY"
+              | "OPENCODE"
             )[];
             tool: string;
             /** @default [] */
@@ -8865,7 +8933,12 @@ export interface operations {
               description?: string;
               /** @default [] */
               harnesses: (
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE"
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE"
               )[];
               tool: string;
               /** @default [] */
@@ -8930,7 +9003,13 @@ export interface operations {
           /** @enum {string} */
           source?: "projection" | "hook";
           /** @enum {string} */
-          harness?: "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+          harness?:
+            | "CLAUDE_CODE"
+            | "CODEX"
+            | "GEMINI_CLI"
+            | "PI"
+            | "ANTIGRAVITY"
+            | "OPENCODE";
           rule_id?: string;
           /** @enum {string} */
           decision?: "deny" | "warn" | "allow";
@@ -8962,7 +9041,12 @@ export interface operations {
               seq: number | null;
               /** @enum {string} */
               harness:
-                "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE";
+                | "CLAUDE_CODE"
+                | "CODEX"
+                | "GEMINI_CLI"
+                | "PI"
+                | "ANTIGRAVITY"
+                | "OPENCODE";
               tool: string;
               rule_id: string | null;
               /** @enum {string} */

@@ -1,8 +1,11 @@
 from typing import Literal
 
-PostIngestBodyHarness = Literal["CLAUDE_CODE", "CODEX", "GEMINI_CLI", "OPENCODE", "PI"]
+PostIngestBodyHarness = Literal[
+    "ANTIGRAVITY", "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "OPENCODE", "PI"
+]
 
 POST_INGEST_BODY_HARNESS_VALUES: set[PostIngestBodyHarness] = {
+    "ANTIGRAVITY",
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",

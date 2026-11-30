@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe("opencode capture", () => {
-  // @req R-HRN-09 @req R-CAP-09
+  // @req R-HRN-12 @req R-CAP-09
   it("uploads the session document and registers a subagent session under its parent", async () => {
     const parent = readFileSync(new URL("2.4.1-parent.json", capture), "utf8");
     const child = readFileSync(new URL("2.4.1-child.json", capture), "utf8");
@@ -71,7 +71,7 @@ describe("opencode capture", () => {
     });
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("ignores an event the plugin does not send", () => {
     const f = fixture({
       harness: "opencode",
@@ -112,7 +112,7 @@ describe("opencode install", () => {
     enabled: true,
   };
 
-  // @req R-HRN-07 @req R-HRN-09
+  // @req R-HRN-07 @req R-HRN-12
   it("detects the desktop app's config folder, writes the plugin bound to this installation and the MCP entry, and removes them and the session copies on uninstall", () => {
     const { directory, home, config } = machine();
     expect(detectHarnesses(home)).toEqual([]);
@@ -155,7 +155,7 @@ describe("opencode install", () => {
     ).toEqual({ agentcommons: previous });
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("edits a commented opencode.json in place, keeping its comments, on install and uninstall", () => {
     const { directory, config, home } = machine();
     const folder = join(home, ".config", "opencode");
@@ -177,7 +177,7 @@ describe("opencode install", () => {
     expect(removed).not.toContain(KEY);
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("follows XDG_CONFIG_HOME, where opencode reads its configuration", () => {
     const { directory, config, home } = machine();
     const xdg = join(directory, "xdg");
@@ -200,7 +200,7 @@ describe("opencode install", () => {
     ).toBe(true);
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("imports from source without the build constant, and says so only when the plugin is needed", () => {
     const result = spawnSync(
       process.execPath,
@@ -221,7 +221,7 @@ describe("opencode install", () => {
     expect(result.stdout).toContain("carries no opencode plugin");
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("the built bundle installs opencode with its JSONC edits and the bound plugin", () => {
     const { directory, home } = machine();
     const folder = join(home, ".config", "opencode");

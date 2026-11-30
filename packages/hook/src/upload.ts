@@ -314,12 +314,21 @@ function pendingBase(
   };
 }
 function observeContext(state: HookState, intent: Intent): boolean {
-  if (Date.parse(intent.sentAt) < Date.parse(state.contextSentAt)) return false;
+  // A parent link describes the session, not one callback: a callback that names no parent is
+  // no evidence there is none, and the server never unlinks. An Antigravity subagent's own
+  // hooks race the parent's registration of it in either order, so an older registration
+  // still supplies a parent the state lacks, and a newer parentless callback keeps it.
+  if (Date.parse(intent.sentAt) < Date.parse(state.contextSentAt)) {
+    if (state.context.parentHint || !intent.context.parentHint) return false;
+    state.context = { ...state.context, parentHint: intent.context.parentHint };
+    return true;
+  }
   const held = JSON.stringify(state.context);
   const context = {
     ...state.context,
     ...intent.context,
     git: state.context.git,
+    parentHint: intent.context.parentHint ?? state.context.parentHint,
   };
   if (
     intent.sentAt === state.contextSentAt &&

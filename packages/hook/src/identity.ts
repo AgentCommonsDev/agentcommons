@@ -3,7 +3,11 @@ import type { HookConfig } from "./config.js";
 
 /** Statuses the server answers only after it resolved the credential (§9.2). */
 const REJECTION_STATUSES: readonly number[] = [401, 403];
-const errorBodySchema = z.looseObject({ code: z.string().min(1) });
+/** The API's error envelope (§7.6) as the hook reads it: a stable code and, usually, a message. */
+export const errorBodySchema = z.looseObject({
+  code: z.string().min(1),
+  message: z.string().optional(),
+});
 const identitySchema = z.looseObject({
   organization: z.looseObject({ id: z.string().min(1) }).nullable(),
 });

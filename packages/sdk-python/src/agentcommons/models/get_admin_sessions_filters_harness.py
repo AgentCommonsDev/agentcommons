@@ -1,10 +1,11 @@
 from typing import Literal
 
 GetAdminSessionsFiltersHarness = Literal[
-    "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "OPENCODE", "PI"
+    "ANTIGRAVITY", "CLAUDE_CODE", "CODEX", "GEMINI_CLI", "OPENCODE", "PI"
 ]
 
 GET_ADMIN_SESSIONS_FILTERS_HARNESS_VALUES: set[GetAdminSessionsFiltersHarness] = {
+    "ANTIGRAVITY",
     "CLAUDE_CODE",
     "CODEX",
     "GEMINI_CLI",

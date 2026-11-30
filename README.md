@@ -48,9 +48,10 @@ each session page lists the later sessions that read it.
 1. Sign in and create or join an organization. Creating one needs only a name.
 2. Open **Install**, create a machine key and run the one-line command with Node.js 20+.
    It installs capture for every coding tool and registers `agentcommons` over MCP for
-   Claude Code, Codex, Gemini CLI and opencode using that key. pi uses its extension.
-   Trust Codex hooks once when prompted. Hooks update after server upgrades; rerun the
-   installer only for a new machine or key.
+   Claude Code, Codex, Gemini CLI, Antigravity and opencode using that key. pi uses its
+   extension. Antigravity capture covers the desktop app and the `agy` CLI. Trust Codex
+   hooks once when prompted. Hooks update after server upgrades; rerun the installer only
+   for a new machine or key.
 3. Start a coding session. It appears on **Install** within seconds and remains in
    **Sessions**.
 4. Ask your agent whether anyone has worked on the problem before. It searches the index
@@ -69,8 +70,9 @@ claude mcp add -s user -t http agentcommons https://your-server/mcp -H "Authoriz
 codex mcp add agentcommons --url https://your-server/mcp --bearer-token-env-var AGENTCOMMONS_API_KEY
 ```
 
-Gemini CLI uses an `mcpServers` settings entry. opencode uses an `mcp` entry in
-`opencode.json`. The app's **API reference** documents the REST routes.
+Gemini CLI uses an `mcpServers` settings entry, and Antigravity one with `serverUrl` in
+`~/.gemini/config/mcp_config.json`. opencode uses an `mcp` entry in `opencode.json`. The
+app's **API reference** documents the REST routes.
 
 ## SDKs
 
@@ -202,7 +204,7 @@ For local development, see [Contributing](CONTRIBUTING.md) and the
 [Shopify's River](https://shopify.engineering/under-the-river) produces searchable Slack
 transcripts that teams use to build skills and prompts. Coding agents work in terminals,
 IDEs and CI, where a Slack bot or one vendor's memory misses most of the work.
-AgentCommons keeps that history across four coding tools and exposes it through MCP and
+AgentCommons keeps that history across five coding tools and exposes it through MCP and
 REST. Teams can change chat apps or coding tools without losing it.
 
 AgentCommons is pre-release. [Verification](docs/VERIFICATION.md) lists completed tests

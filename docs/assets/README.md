@@ -40,7 +40,7 @@ ten sessions that read earlier sessions through the API while live, so the reuse
 are non-zero. The API renames neither people nor organizations and stamps upload receipts
 on arrival, so the script sets display names, the organization name and each session's
 `ended_at`/`last_activity_at` with psql on the fixture's PostgreSQL container, and removes
-the fixture's own control session. Captured on 2026-09-26, Install again on 2026-11-27 in
+the fixture's own control session. Captured on 2026-09-26, Install again on 2026-11-30 in
 the `mcr.microsoft.com/playwright:v1.63.0-noble` container on linux/amd64, with Playwright
 Chromium at 1440 × 900 and a device scale factor of 2, once with `agentcommons-theme=dark`
 and once with `light`. Home and Sessions are captured as the admin; the session page, SQL

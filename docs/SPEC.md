@@ -1,6 +1,6 @@
 # AgentCommons — Specification
 
-Status: v5.3, local ClickHouse acceptance verified 2026-09-08. ClickHouse replaces PostgreSQL trace storage under ADR0047. Current results and external configuration boundaries are recorded in
+Status: v5.4, local ClickHouse acceptance verified 2026-09-08. ClickHouse replaces PostgreSQL trace storage under ADR0047. Current results and external configuration boundaries are recorded in
 `docs/VERIFICATION.md`. Completion requires §16.1 item 8 and is not implied by requirement citations.
 See `docs/reviews/codex-review-2026-09-07.md`; v2 is retained for comparison. Owner: rek7. First deployment: ZeroPath. Self-hostable with one or more organizations per
 instance; each organization is an independent data and authorization boundary
@@ -24,7 +24,8 @@ do; this corpus holds the sessions that explain why.
 Verified facts: hook contracts captured live on 2026-09-07 from Claude Code 2.1.263 (re-verified on 2.1.265 on 2026-09-08) and
 Codex 0.150.0 and 0.153.4, Gemini CLI 0.35.3, and pi 0.73.1 (including tool and
 lifecycle events). Payloads in `fixtures/hooks/`, summarized in Appendix A and
-`docs/harness-capture-2026-09-07.md`.
+`docs/harness-capture-2026-09-07.md`. Antigravity's contract (agy 1.5.19 and the
+Antigravity 2.36.0 desktop app) was captured live on 2026-11-28 (Appendix A, ADR 0107).
 
 ---
 
@@ -56,12 +57,14 @@ Everything in this document is required for the implementation. There is no phas
 shipping; §17 gives the dependency order, and §16 the verification each part must pass.
 Cloud deployment is explicitly deferred until operator approval (ADR 0019).
 
-- Capture Claude Code, Codex, Gemini CLI, pi, and opencode sessions automatically after a
-  one-line install. Full transcripts including subagents and tool output, near-real-time,
-  without slowing the agent. Durable: acknowledged cursors, one pending batch, spool,
-  recovery. Gemini's and pi's hook contracts are captured live during implementation
-  before their adapters are written; a harness is announced as supported when its canary
-  is green.
+- Capture Claude Code, Codex, Gemini CLI, pi, opencode, and Antigravity (desktop app and
+  `agy` CLI) sessions automatically after a one-line install. Full transcripts including
+  subagents and tool output, near-real-time, without slowing the agent. Durable:
+  acknowledged cursors, one pending batch, spool, recovery. Gemini's and pi's hook
+  contracts are captured live during implementation before their adapters are written; a
+  harness is announced as supported when its canary is green. Antigravity's contract was
+  captured live (Appendix A) but it is not yet in the live canary, whose CI would need an
+  `agy` install and an API-key sign-in (ADR 0107).
 - Redaction before any persisted write, with admin-managed policies (regex and a fixed
   allowlist of preinstalled secretlint rules) and a complete rescan.
 - Sessions linked to parents (subagent, explicit fork, spawned).
@@ -302,7 +305,7 @@ physical columns and native types are declared in `packages/traces/src/schema.ts
 | column                                                         | notes                                                                                                                                                                                                                                                                                                       |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`                                                           |                                                                                                                                                                                                                                                                                                             |
-| `harness`                                                      | `CLAUDE_CODE`, `CODEX`, `GEMINI_CLI`, `PI`, `OPENCODE`                                                                                                                                                                                                                                                      |
+| `harness`                                                      | `CLAUDE_CODE`, `CODEX`, `GEMINI_CLI`, `PI`, `ANTIGRAVITY`, `OPENCODE`                                                                                                                                                                                                                                       |
 | `harnessSessionId`                                             | native id; Claude subagents `<sessionId>:agent-<agentId>`; unique with `organizationId, harness`                                                                                                                                                                                                            |
 | `organizationId`                                               | immutable tenant; taken from authenticated key, never ingest JSON                                                                                                                                                                                                                                           |
 | `harnessVersion`, `entrypoint`                                 | from the transcript (`version`/`cli_version`; `entrypoint`/`originator`)                                                                                                                                                                                                                                    |
@@ -327,7 +330,8 @@ physical columns and native types are declared in `packages/traces/src/schema.ts
 
 **SessionFile** (`sessionId`, `path` repo-relative, `ops text[]`): from explicit file
 tools only (Claude `Read/Edit/Write/MultiEdit/NotebookEdit`; Codex `apply_patch`;
-Gemini `read_file/write_file/replace`; pi `read/edit/write`). Shell commands are not
+Gemini `read_file/write_file/replace`; pi `read/edit/write`; Antigravity
+`read_file/write_file/edit_file`). Shell commands are not
 parsed. ClickHouse stores the full path and operations, keyed by its SHA-256 identity
 within organization, session, generation and revision; no PostgreSQL text index limits
 apply to the corpus.
@@ -350,7 +354,8 @@ Search reads a separate published-only corpus, `messages_current`: a `ReplacingM
 **RawRecord**: `id`, `sessionId`, `pos bigint` (source position: byte offset for JSONL,
 array index for JSON documents), `sourceVersion int` (0 for immutable records;
 increasing persisted observation version for rewritten JSON messages), `key text` (native record id when present: Claude
-`uuid`, Codex `ordinal`, Gemini message `id`, pi entry `id`), `recordType`, `payload`
+`uuid`, Codex `ordinal`, Gemini message `id`, pi entry `id`, Antigravity
+`step_index@created_at`), `recordType`, `payload`
 JSON encoded in native String columns (redacted and, if oversized, sanitized per §4.4), `redactionContext` JSON, `ingestBatchId`, `receivedAt`.
 `redactionContext` is server-owned: SHA-256 tool-call identity hashes with durable sensitive-file
 classification, plus canonical identity locations needed across rescans. It contains no
@@ -444,7 +449,7 @@ Fresh migrations create the final control schema without a corpus backfill.
 ```jsonc
 {
   "envelopeVersion": 2,
-  "harness": "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "OPENCODE",
+  "harness": "CLAUDE_CODE" | "CODEX" | "GEMINI_CLI" | "PI" | "ANTIGRAVITY" | "OPENCODE",
   "harnessSessionId": "415cee4b-…",             // the harness's own id; subagents ship as their own sessions with parentHint
   "behavior": "start" | "sync" | "end",          // canonical (§6.3)
   "nativeEvent": "UserPromptSubmit",              // diagnostics only
@@ -795,6 +800,24 @@ without appending transcript bytes and therefore always requests a sync. A fork'
 `parentSession` is the parent transcript file path; resolve its native session ID from
 that header or the observed filename, never infer a relationship from timing.
 
+**Antigravity** (ADR 0107). `<app data>/brain/<conversationId>/.system_generated/logs/transcript_full.jsonl`,
+where `<app data>` is `~/.gemini/antigravity` (desktop app), `~/.gemini/antigravity-cli`
+(`agy`) or `~/.gemini/antigravity-ide`; the hook reports which as `entrypoint` (`app`,
+`cli`, `ide`). Append-only JSONL, one record per conversation step: `step_index`,
+`source` (`USER_EXPLICIT`, `MODEL`, `SYSTEM`), `type`, `status`, `created_at`, `content`,
+and on model steps `model`, `thinking`, `tool_calls[{ name, args }]`, `input_tokens`,
+`cache_read_tokens`, `output_tokens`. `USER_INPUT` wraps the typed request in
+`<USER_REQUEST>`; the request is the `USER TEXT` and the rest of the envelope `SYSTEM META`.
+`PLANNER_RESPONSE` → `THINKING`, `TEXT` and one `TOOL_USE` per call; `GENERIC` →
+`TOOL_RESULT` (including `ERROR` steps such as a pre-tool denial); `SYSTEM_MESSAGE` →
+`SYSTEM TEXT` (harness reminders and the messages subagents send their parent).
+Transcript calls carry no ids. A planner step's calls run as the next steps in call order
+and the hook's `stepIdx` names that result step (verified with parallel calls), so call k
+of planner step s is identified by step s + 1 + k, emitted in the projected identity form
+(`projectionIdentity("step-<n>")`); a result derives the same id from its own step. Input
+tokens count uncached input plus cache reads. A step index is reused after a rewind, so the
+native key adds `created_at`. The transcript names no harness version (null).
+
 **opencode**. opencode keeps sessions in SQLite (`~/.local/share/opencode/opencode.db`),
 not in a transcript file. The AgentCommons plugin writes one JSON document per session to
 `<data directory>/opencode/<sessionId>.json`: `{ sessionId, parentSessionId, title,
@@ -819,12 +842,12 @@ records are raw-only.
 
 ### 5.5 Links
 
-| relation                                                                                 | Claude Code                                                                                                                                   | Codex                                                                                                                                                       | Gemini CLI                     | pi                     | opencode                                                                                                                                         |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SUBAGENT`                                                                               | child path known from `SubagentStart` (`agent_id`) via the verified layout; shipped with `parentHint`; `SubagentStop` confirms                | child rollout `session_meta.source.subagent.thread_spawn.parent_thread_id`; hooks verified by name, payloads captured during implementation                 | captured during implementation | none                   | the plugin's `subagent.*` events name the child on its parent (the session's `parentID`); shipped with `parentHint`                              |
-| `FORK`                                                                                   | none (no native metadata)                                                                                                                     | `forked_from` marker when present                                                                                                                           | n/a                            | header `parentSession` | none                                                                                                                                             |
-| `SPAWNED`                                                                                | env `AGENTCOMMONS_PARENT_SESSION_ID`                                                                                                          | same                                                                                                                                                        | same                           | same                   | same                                                                                                                                             |
-| spawning call (`parentToolUseId`)                                                        | parent `Agent` result record: `toolUseResult.agentId` beside the `tool_result` block's `tool_use_id`; child ref `<sessionId>:agent-<agentId>` | parent `event_msg item_completed` `SubAgentActivity` `kind: started`: `item.id` is the `spawn_agent` `call_id`, `item.agent_thread_id` the child rollout id | none (delegation is inline)    | none (forks only)      | parent `task` (1.x, `state.metadata.sessionId`) or `subagent` (2.x, `state.metadata.sessionID`) tool result; child ref is the child's session id |
+| relation                                                                                 | Claude Code                                                                                                                                   | Codex                                                                                                                                                       | Gemini CLI                     | pi                     | Antigravity                                                                                                                                                                                                                                                             | opencode                                                                                                                                         |
+| ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SUBAGENT`                                                                               | child path known from `SubagentStart` (`agent_id`) via the verified layout; shipped with `parentHint`; `SubagentStop` confirms                | child rollout `session_meta.source.subagent.thread_spawn.parent_thread_id`; hooks verified by name, payloads captured during implementation                 | captured during implementation | none                   | parent's `.system_generated/subagents/<childId>.json` read at the parent's `PostToolUse` for `invoke_subagent` (`spawnStepIndex` = `stepIdx`; after a rewind reuses the step, the newest such descriptor; one not yet valid JSON is skipped); shipped with `parentHint` | the plugin's `subagent.*` events name the child on its parent (the session's `parentID`); shipped with `parentHint`                              |
+| `FORK`                                                                                   | none (no native metadata)                                                                                                                     | `forked_from` marker when present                                                                                                                           | n/a                            | header `parentSession` | none (`/fork` starts an unrelated conversation)                                                                                                                                                                                                                         | none                                                                                                                                             |
+| `SPAWNED`                                                                                | env `AGENTCOMMONS_PARENT_SESSION_ID`                                                                                                          | same                                                                                                                                                        | same                           | same                   | same                                                                                                                                                                                                                                                                    | same                                                                                                                                             |
+| spawning call (`parentToolUseId`)                                                        | parent `Agent` result record: `toolUseResult.agentId` beside the `tool_result` block's `tool_use_id`; child ref `<sessionId>:agent-<agentId>` | parent `event_msg item_completed` `SubAgentActivity` `kind: started`: `item.id` is the `spawn_agent` `call_id`, `item.agent_thread_id` the child rollout id | none (delegation is inline)    | none (forks only)      | parent `invoke_subagent` result step: `Created the following subagent:` JSON names the child `conversationId`                                                                                                                                                           | parent `task` (1.x, `state.metadata.sessionId`) or `subagent` (2.x, `state.metadata.sessionID`) tool result; child ref is the child's session id |
 | Native metadata outranks env hints; conflicts are recorded, never relinked silently.     |
 | Unresolved parents stay in `parentNativeRef` until the parent arrives. Native references |
 | and hook hints use the same redaction-aware identity mapping as session creation.        |
@@ -860,11 +883,17 @@ key: installed hooks update themselves (§6.2, **Self-update**).
 3. Write `config.json` (0600): server, key, `installationId` (generated once), node
    path, `realtime`, `syncIntervalSeconds` (10), `syncBytesThreshold` (65536),
    `disabledPaths`. Existing values preserved.
-4. `node hook.js install`: for each harness present, merge hooks into its config keyed by
-   an exact marker (`agentcommons-hook` in the command); register the MCP server (`claude
+4. `node hook.js install`: for each harness present (its CLI on PATH, or one of its `homeMarkers`
+   directories under the home directory: Antigravity's desktop app ships no CLI, so `~/.gemini/antigravity`,
+   `~/.gemini/antigravity-cli` or `~/.gemini/antigravity-ide` also selects it), merge hooks into its config keyed by
+   an exact marker (`agentcommons-hook` in the command; Antigravity's `hooks.json` maps hook
+   names to events, so the installer owns one named hook, `agentcommons-hook`, with tool
+   events in `{ matcher, hooks }` groups and the others as direct handlers); register the MCP server (`claude
 mcp add -s user -t http … -H "Authorization: Bearer <key>"`, `codex mcp add agentcommons
 --env AGENTCOMMONS_API_KEY=… -- <node> <dir>/hook.js mcp` (a stdio bridge, ADR 0089), Gemini `mcpServers` entry with
-   `headers.Authorization: Bearer <key>`); the Claude and Gemini entries carry the key
+   `headers.Authorization: Bearer <key>`, Antigravity `mcpServers` entry in
+   `~/.gemini/config/mcp_config.json` with `serverUrl` and the same header, a file
+   Antigravity creates empty, which reads as `{}`); the Claude, Gemini and Antigravity entries carry the key
    literally, never an env placeholder, because IDE extension hosts read these 0600 files
    without a shell (Appendix A, Gemini Code Assist); Codex carries the literal key in its
    stdio bridge's `env` table, so it needs no shell either; a reconcile run (§6.2 **Reconfiguration**) rewrites an existing
@@ -888,7 +917,8 @@ mcp add -s user -t http … -H "Authorization: Bearer <key>"`, `codex mcp add ag
    search tool says how to check the key when it reports it unset); write the
    §8.3 guidance block into each configured harness's global instructions file
    (`instructionsPath` in `HARNESSES`: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
-   `~/.gemini/GEMINI.md`; pi's extension adds the same text to its system prompt), replacing
+   `~/.gemini/GEMINI.md`, which Gemini CLI and every Antigravity surface share; pi's
+   extension adds the same text to its system prompt), replacing
    the marker-delimited block in place so a self-update carries new text, and name the
    files in the output. Repository guidance is explicit only (ADR 0095):
    `node hook.js guidance [--repo <path>]` (no configuration needed) writes the §8.3
@@ -944,9 +974,15 @@ An older callback cannot replace that context or its transcript path, even if ne
 bytes are available when it drains. Source/context sync and deferred replay carry the
 retained context timestamp; lifecycle receipts retain their own immutable event time.
 This preserves pi's selected branch when detached callbacks arrive out of order.
+A parent hint is the exception: it describes the session, not one callback. A callback
+that names no parent never clears a known one, and an older callback still supplies a
+parent the state lacks, because an Antigravity subagent's own hooks race the parent's
+registration of it in either order (ADR 0107); the server never unlinks either.
 
 **Hook mode** (`hook.js <harness>`, run by the harness on every event, under 150 ms): read
-stdin, map the native event to a behavior via `HARNESSES` (§6.3), publish a durable
+stdin, translate it into the shared payload shape with the harness's `hookInput` (identity
+for the shell harnesses; Antigravity renames its camelCase fields, ADR 0107), map the
+native event to a behavior via `HARNESSES` (§6.3), publish a durable
 intent beside the state file: `start` → create state, register `context`; `sync` → set `intent = "sync"` if due
 (prompt/turn end: always; tool: ≥ `syncIntervalSeconds` since `lastSyncAt` or ≥ 64 KB
 pending); `SubagentStart` → add a child source using the event mapping's captured
@@ -1129,10 +1165,10 @@ ranks by reuse_count, then teammate, then recency; a session with no signal read
 age and get.
 
 **Before-edit recall.** When a pre-tool event is for one of the harness's edit/write tools
-(`editTools` in `HARNESSES`) and the policy decision is `allow`, hook mode checks the
+(`preTool.recall.editTools` in `HARNESSES`) and the policy decision is `allow`, hook mode checks the
 refreshed cache for a session whose files include the file about to be edited (the tool's
 path resolved to a repo-relative cached path and compared by equality). On a match it
-surfaces one line on the harness's informational `context` channel (Claude Code/Codex
+surfaces one line on the harness's informational `context` channel (Claude Code
 `additionalContext`, Gemini `systemMessage`) naming the strongest such session and its
 reuse/teammate/age with `get <id>`, at most once per file per session (`<state>.edits`); it
 carries no decision or permission field, so the allow is unchanged. Only a file match, never
@@ -1223,17 +1259,18 @@ machine that has that CLI within an hour of its next session.
 
 ### 6.3 Harness table
 
-| behavior                                                                                               | Claude Code                                               | Codex                | Gemini CLI                               | pi                                                  | opencode (plugin)                                                 |
-| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- | -------------------- | ---------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------- |
-| `start`                                                                                                | `SessionStart`                                            | `SessionStart`       | `SessionStart`                           | `session_start`                                     | `session.start`                                                   |
-| `sync`                                                                                                 | `UserPromptSubmit`, `PostToolUse`, `Stop`, `SubagentStop` | same                 | `BeforeAgent`, `AfterTool`, `AfterAgent` | `input`, `tool_result`, `agent_end`, `session_tree` | `prompt`, `tool.after`, `idle`                                    |
-| child source                                                                                           | `SubagentStart` (+ `SubagentStop` confirms)               | `SubagentStart/Stop` | —                                        | —                                                   | `subagent.start` / `subagent.sync` / `subagent.end` on the parent |
-| `end`                                                                                                  | `SessionEnd`                                              | `SessionEnd`         | `SessionEnd`                             | `session_shutdown`                                  | `session.end`                                                     |
-| `hint` (model context)                                                                                 | `SessionStart` (start), `UserPromptSubmit` (prompt)       | `UserPromptSubmit`   | `SessionStart` (start), `BeforeAgent`    | —                                                   | — (the plugin adds the §8.3 guidance to the system prompt)        |
-| repository instructions file (the §8.3 block, written by the explicit guidance command)                | `CLAUDE.md`                                               | `AGENTS.md`          | `GEMINI.md`                              | `AGENTS.md`                                         | `AGENTS.md`                                                       |
+| behavior                                                                                               | Claude Code                                               | Codex                | Gemini CLI                               | pi                                                  | Antigravity                            | opencode (plugin)                                                 |
+| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- | -------------------- | ---------------------------------------- | --------------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------- |
+| `start`                                                                                                | `SessionStart`                                            | `SessionStart`       | `SessionStart`                           | `session_start`                                     | `SessionStart` (none on resume)        | `session.start`                                                   |
+| `sync`                                                                                                 | `UserPromptSubmit`, `PostToolUse`, `Stop`, `SubagentStop` | same                 | `BeforeAgent`, `AfterTool`, `AfterAgent` | `input`, `tool_result`, `agent_end`, `session_tree` | `PreInvocation`, `PostToolUse`, `Stop` | `prompt`, `tool.after`, `idle`                                    |
+| child source                                                                                           | `SubagentStart` (+ `SubagentStop` confirms)               | `SubagentStart/Stop` | —                                        | —                                                   | `PostToolUse` of `invoke_subagent`     | `subagent.start` / `subagent.sync` / `subagent.end` on the parent |
+| `end`                                                                                                  | `SessionEnd`                                              | `SessionEnd`         | `SessionEnd`                             | `session_shutdown`                                  | — (no end event)                       | `session.end`                                                     |
+| `hint` (model context)                                                                                 | `SessionStart` (start), `UserPromptSubmit` (prompt)       | `UserPromptSubmit`   | `SessionStart` (start), `BeforeAgent`    | —                                                   | —                                      | — (the plugin adds the §8.3 guidance to the system prompt)        |
+| repository instructions file (the §8.3 block, written by the explicit guidance command)                | `CLAUDE.md`                                               | `AGENTS.md`          | `GEMINI.md`                              | `AGENTS.md`                                         | `AGENTS.md`                            | `AGENTS.md`                                                       |
 | Readers: `jsonl-append` (byte offset) and `json-document` (per-index content hashes and                |
 | source versions; acknowledged only with the pending batch). Each entry also carries config path, hooks |
-| key, timeout unit (Gemini: ms), and MCP registration shape.                                            |
+| key, timeout unit (Gemini: ms), MCP registration shape, the `hookInput` payload translation            |
+| and any `homeMarkers`.                                                                                 |
 
 opencode has no shell hooks. One plugin file, written by the installer to
 `<config>/opencode/plugin/agentcommons.js` and carried inside `hook.js` (so self-update
@@ -1268,18 +1305,22 @@ root for canaries without changing the user home; `--no-shell-rc` suppresses exp
 The shim enforces the tool/command policy (§9.7, ADR 0080) before a tool runs, a third
 mode of hook mode alongside capture and the recall hint. The installer wires the pre-tool
 event of each harness from the same `HARNESSES` table it wires every other event from:
-`PreToolUse` for Claude Code and Codex, `BeforeTool` for Gemini CLI, and a `tool_call`
-handler in the pi extension. These entries carry the `agentcommons-hook` marker and are
+`PreToolUse` for Claude Code, Codex and Antigravity, `BeforeTool` for Gemini CLI, and a
+`tool_call` handler in the pi extension. These entries carry the `agentcommons-hook` marker and are
 backed up and restored exactly like the capture hooks; a pre-tool event is never captured
 as a transcript record.
 
 On such an event the shim normalizes the call into the core `ToolCall` (the harness id, the
 tool name including its MCP form `mcp__server__tool`/`mcp_server_tool`, and the shell
-command when the payload carries one), evaluates it against the policy cached on the machine
-with `evaluateToolCall`, and writes the decision. The three shell harnesses share one deny
-shape, `{"decision":"block","reason":R}` at exit 0; `warn` uses each harness's channel
-(Codex `hookSpecificOutput.additionalContext`, Gemini `systemMessage`, Claude both), and
-`allow` writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall line (§6.2) on the harness's informational `context` channel (Claude Code/Codex `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged. pi's handler returns `{block:true,reason:R}` or notifies the user
+command when the payload carries one, in the harness's command field: `command`, or `CommandLine` for Antigravity's
+`run_command`, read by the one shared reader the server's projection also uses), evaluates it against the policy cached on the machine
+with `evaluateToolCall`, and writes the decision. Claude Code, Codex and Gemini CLI share one deny
+shape, `{"decision":"block","reason":R}` at exit 0, and Antigravity denies with
+`{"decision":"deny","reason":R}`; each shape is `HARNESSES` data. `warn` uses each harness's channel
+(Codex `hookSpecificOutput.additionalContext`, Gemini `systemMessage`, Claude both). Antigravity has no
+warn channel: every decision it documents is a permission, and `allow` would run the call past the user's
+own prompt, so a warn writes nothing there and the call goes through the user's permission flow. `allow`
+writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall line (§6.2) on the harness's informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged; Codex and Antigravity have no such tool or channel. pi's handler returns `{block:true,reason:R}` or notifies the user
 and returns nothing. The opencode plugin's `tool.execute.before` (1.x) and
 `execute.before` (2.x) hooks throw `R` on a deny, which opencode reports to the model as
 the tool's error without running it; a warn runs silently, since a plugin has no channel
@@ -1290,7 +1331,9 @@ cached policy.
 The cache is `tool-policy.json` in the data directory (`{ v, fetchedAt, revision, policy }`,
 `0600`), beside the recall cache. Only the uploader writes it, refreshing at
 most every five minutes from `GET /api/v1/tool-policy` (`{ enabled, rules, revision,
-updated_at }`); a failed refresh keeps the last-known policy. Hook mode reads it and never
+updated_at }`); a failed refresh keeps the last-known policy. A rule may name a harness the
+bundle does not know (a newer server's); the bundle keeps the name, which never matches its own
+harness, rather than rejecting the whole policy. Hook mode reads it and never
 fetches; a missing or disabled policy allows every call. A blocked call fires no post-tool
 event and never reaches a transcript, so the pre-tool hook is its only source: it records
 each blocked (deny) decision to a `0600` spool (`tool-policy/violations/`, the raw command,
@@ -1428,7 +1471,9 @@ Input (`packages/core/schemas/search.ts`):
   path keys; the generated dashboard client uses that encoding.
 - `limit` = hit messages before window merging (default 5, max 50), with at most 3 hits
   per session so one noisy session cannot fill a page. `context` 0–3 (default 1) counts
-  normalized non-thinking messages either side.
+  normalized messages either side, skipping thinking records and META records other than the
+  anchoring message itself (a META record is never a ranked hit; a filter-only browse may
+  anchor on one; ADR 0106).
 - Pipeline: shared structured filters → native ClickHouse text-index candidates over the published-only search corpus `messages_current`
   (§4.2, ADR 0092), resolved by one `FINAL` scan — the latest published message identity
   with no cross-revision GROUP-BY. Query and indexed text use native lowercase tokenization
@@ -2104,7 +2149,8 @@ user -t http agentcommons-admin <URL>/mcp --header 'Authorization: Bearer ac_…
 `[mcp_servers.agentcommons-admin]` block with `bearer_token_env_var =
 "AGENTCOMMONS_ADMIN_API_KEY"` and the `export` line for that variable, so the standard key's
 `AGENTCOMMONS_API_KEY` is untouched; the Gemini `mcpServers.agentcommons-admin` entry with
-`httpUrl` and the literal `Authorization` header. The shapes are the installer's under another
+`httpUrl` and the literal `Authorization` header; and the Antigravity entry in
+`~/.gemini/config/mcp_config.json` with `serverUrl` and the literal header. The shapes are the installer's under another
 name (a hook unit test pins them) and never carry `alwaysLoad`: Claude Code loads the
 management catalog behind tool search, so its administration tools cost context only when the
 agent looks for them. `pi` has no second registration; its extension bridges whatever the installation
@@ -2864,12 +2910,12 @@ what it is, a "Create management key" form (name; the key is created through the
 `POST /me/keys` service and audit as Keys with `tools: [administration]`, `admin: ["*"]` (no
 `sessions`, no `dashboards`, so the management catalog never overlaps the everyday server); the
 secret shows once, followed by the Claude Code command,
-the Codex `config.toml` block with its `export` line and the Gemini `settings.json` entry, each
-with a copy button, the key literal in the Claude Code and Gemini entries and `alwaysLoad` in
-none), and the organization's management keys: the All keys table (`GET /admin/keys`) with
+the Codex `config.toml` block with its `export` line, the Gemini `settings.json` entry and the
+Antigravity `mcp_config.json` entry, each with a copy button, the key literal in the Claude Code,
+Gemini and Antigravity entries and `alwaysLoad` in none), and the organization's management keys: the All keys table (`GET /admin/keys`) with
 `filters.tool_group = administration` as a fixed server-side filter, owner, created, last used,
 status and the audited admin revoke, one implementation for both pages. Because the secret shows
-once, a persistent collapsed reference on the page renders the same three entries from the one
+once, a persistent collapsed reference on the page renders the same four entries from the one
 formatter with the key as the `YOUR_ADMIN_KEY` placeholder (Codex keeps its `export` line, on the
 placeholder), so an admin can look up the shapes and paste a saved key in later. Install mints only
 the standard ingest/read key.
@@ -3820,6 +3866,52 @@ tools in code mode (`execute`); 1.19.6 keeps the MCP catalog it listed in an ear
 and calls tools without listing it again. Live canary runs (`CANARY_HARNESSES=opencode,opencode-cli`)
 passed capture, the separate agent's MCP check, native MCP tools and organic recall on both.
 
+**Antigravity: agy 1.5.19 and Antigravity.app 2.36.0, 2026-11-28** (ADR 0107;
+`fixtures/hooks/antigravity-1.5.19-hook-events.jsonl`,
+`antigravity-app-2.36.0-hook-events.jsonl`, `fixtures/transcripts/antigravity/`). Captured
+with a dump hook on every event: workspace `.agents/hooks.json` for headless `agy -p`
+runs (a tool-using session with a subagent, a `--conversation` resume, parallel calls,
+edit/list/search tools, a sensitive-file read and pre-tool decisions), and a temporary
+global `~/.gemini/config/hooks.json` for a desktop conversation started with the app's
+bundled `agentapi new-conversation`. Facts that differ from Google's documentation or that
+it omits:
+
+- Both surfaces read the same hook files and send the same camelCase stdin:
+  `conversationId`, `hookEventName`, `cwd`, `workspacePaths`, `transcriptPath`,
+  `artifactDirectoryPath`, `modelName`, `lastUserInput`; tool events add `toolCall`
+  (`id`, `name`, `args`) and `stepIdx`; invocations add `invocationNum` and
+  `initialNumSteps`; `Stop` adds `executionNum`, `terminationReason` (e.g.
+  `NO_TOOL_CALL`), `fullyIdle`, `continuationActive`, `error`. The documentation omits
+  `hookEventName` and `cwd`. A desktop conversation without a workspace sends `cwd: ""` and
+  `workspacePaths: []`; its commands ran in `/`. The environment adds
+  `ANTIGRAVITY_CONVERSATION_ID`. The hook runs in the directory of the `hooks.json` that
+  declared it.
+- `transcriptPath` is `.system_generated/logs/transcript_full.jsonl`; the documented
+  `transcript.jsonl` beside it stringifies tool arguments. Both are append-only (a watcher
+  saw only appends across both surfaces) and mirrored under `logs/chunks/`.
+- The hook's parent process is `agy` for the CLI and the app's bundled
+  `language_server` (inside `Antigravity.app`) for the desktop app. The desktop app reloads
+  `~/.gemini/config/hooks.json` without a restart.
+- `SessionStart` fires once before a new conversation's first model call; a resumed
+  conversation (`agy --conversation <id>`) fires none, and its first event is
+  `PreInvocation` with `invocationNum` 0. No event marks a session's end.
+- A planner step's tool calls run as the following steps in call order; three parallel
+  calls in one step became steps s+1..s+3 and the hook's `stepIdx` named each.
+- `invoke_subagent` starts a separate conversation with its own hooks, `SessionStart` and
+  transcript. The parent writes `.system_generated/subagents/<childId>.json`
+  (`conversationId`, `subagentDescriptor.typeName`, `spawnStepIndex` equal to the call's
+  result step) and its result step reads `Created the following subagent:` followed by a
+  JSON object naming the child. The child's transcript begins with the parent's task as a
+  `SYSTEM_MESSAGE` and never names the parent except as a `send_message` recipient. The
+  parent's post-tool event preceded the child's `SessionStart` by about 10 ms.
+- File tools are `read_file` (`Path`), `write_file` (`Path`, `Content`, `Overwrite`) and
+  `edit_file` (`Path`, `Target`, `Replacement`); the shell tool is `run_command`
+  (`CommandLine`, `WaitMsBeforeAsync`).
+- Empty stdout is accepted on every event, including `PreToolUse` and `Stop`.
+- A fresh install leaves `~/.gemini/config/mcp_config.json` as a 0-byte file.
+- On a machine signed in to the desktop app, the first headless `agy -p` run needed no
+  separate sign-in.
+
 **Gemini Code Assist and env placeholders, 2026-09-11 (production).** The VS Code Gemini
 Code Assist extension reads `~/.gemini/settings.json` `mcpServers` in the extension host,
 which has neither the shell's `AGENTCOMMONS_API_KEY` export nor the CLI's `${VAR}`
@@ -3895,12 +3987,13 @@ method and full table in `docs/tool-policy-capture-2026-09-14.md`). Each harness
 live in an isolated configuration with a hook that dumped stdin and vetoed a `touch` by
 sentinel; the working directory after the run and the transcript's tool result are the proof.
 
-| harness             | pre-tool event                                                           | block                                                                                                                                                                                             | allow                                                                       | timeout / overrun                                                                                                      |
-| ------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Claude Code 2.1.266 | `PreToolUse` (built-in and `mcp__<server>__<tool>`)                      | stdout `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":R}}`, or `{"decision":"block","reason":R}`, exit 0; or exit 2 with R on stderr | exit 0, no stdout (or `permissionDecision:"allow"`)                         | `timeout` seconds (default 60); killed hook or exit 1 lets the tool run (`hook_cancelled` / `hook_non_blocking_error`) |
-| Codex 0.153.4       | `PreToolUse` (`Bash`, `mcp__<server>__<tool>`)                           | same three forms; `deny` needs a non-empty reason                                                                                                                                                 | exit 0, no stdout; explicit allow/ask/approve are unsupported by the binary | `timeout` seconds; killed hook or exit 1 lets the tool run, silently                                                   |
-| Gemini CLI 0.35.3   | `BeforeTool` (`run_shell_command`, `mcp_<server>_<tool>`, `mcp_context`) | stdout `{"decision":"deny","reason":R}` (alias `block`) exit 0; or exit 2 with R on stderr                                                                                                        | exit 0, no stdout (or `{"decision":"allow"}`)                               | `timeout` milliseconds (default 60000); timed-out hook or exit 1 lets the tool run with a warning                      |
-| pi 0.73.1           | extension `tool_call` (before execution)                                 | return `{ block: true, reason: R }`                                                                                                                                                               | return `undefined`                                                          | none (awaited in-process); a throwing handler blocks the call                                                          |
+| harness                | pre-tool event                                                             | block                                                                                                                                                                                             | allow                                                                                                                                                     | timeout / overrun                                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Claude Code 2.1.266    | `PreToolUse` (built-in and `mcp__<server>__<tool>`)                        | stdout `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":R}}`, or `{"decision":"block","reason":R}`, exit 0; or exit 2 with R on stderr | exit 0, no stdout (or `permissionDecision:"allow"`)                                                                                                       | `timeout` seconds (default 60); killed hook or exit 1 lets the tool run (`hook_cancelled` / `hook_non_blocking_error`) |
+| Codex 0.153.4          | `PreToolUse` (`Bash`, `mcp__<server>__<tool>`)                             | same three forms; `deny` needs a non-empty reason                                                                                                                                                 | exit 0, no stdout; explicit allow/ask/approve are unsupported by the binary                                                                               | `timeout` seconds; killed hook or exit 1 lets the tool run, silently                                                   |
+| Gemini CLI 0.35.3      | `BeforeTool` (`run_shell_command`, `mcp_<server>_<tool>`, `mcp_context`)   | stdout `{"decision":"deny","reason":R}` (alias `block`) exit 0; or exit 2 with R on stderr                                                                                                        | exit 0, no stdout (or `{"decision":"allow"}`)                                                                                                             | `timeout` milliseconds (default 60000); timed-out hook or exit 1 lets the tool run with a warning                      |
+| pi 0.73.1              | extension `tool_call` (before execution)                                   | return `{ block: true, reason: R }`                                                                                                                                                               | return `undefined`                                                                                                                                        | none (awaited in-process); a throwing handler blocks the call                                                          |
+| Antigravity agy 1.5.19 | `PreToolUse` (`run_command` with `args.CommandLine`, file and agent tools) | stdout `{"decision":"deny","reason":R}` exit 0; the model sees an `ERROR` step reading `tool call denied by pre-tool hook: R`                                                                     | exit 0, no stdout; `{"decision":"allow","reason":R}` runs the tool without the user's own permission prompt (as documented) and R did not reach the model | `timeout` seconds (default 30); not exercised                                                                          |
 
 What the model sees: Claude a `tool_result` with `is_error: true` and R verbatim (exit 2:
 `PreToolUse:<tool> hook error: [<command>]: R`); Codex a `custom_tool_call_output` reading
@@ -3942,6 +4035,7 @@ has no warn return.
 | `CLICKHOUSE_READER_SECRET`                                   | required, at least 32 characters | key for deriving native reader credentials                                                                                                              |
 | `CLICKHOUSE_READER_MEMORY_MB`                                | 256                              | memory one reader query may use, in MiB (64 to 65,536); re-applied to every reader principal on its next provisioning (ADR 0100)                        |
 | `CLICKHOUSE_MEMORY_LIMIT`                                    | `3.5G`                           | single-node ClickHouse container memory; the server keeps 88% of it. Raise it with `CLICKHOUSE_READER_MEMORY_MB` on a host larger than 8 GiB (ADR 0100) |
+| `API_MEMORY_LIMIT`                                           | `1G`                             | single-node API container memory; the heap is 75% of it. A publish holds its whole session, so raise it when sessions grow (ADR 0105)                   |
 | `CLICKHOUSE_MIGRATION_USER`, `CLICKHOUSE_MIGRATION_PASSWORD` | required for migrations only     | native ClickHouse schema/access administrator; excluded from API runtime                                                                                |
 | `CLICKHOUSE_POSTGRES_HOST`, `CLICKHOUSE_POSTGRES_PORT`       | original control URL             | optional reachable control host/port override when the migrator and ClickHouse use different network routes; TLS policy is retained                     |
 
@@ -4274,7 +4368,7 @@ the byte budgets of §8.2.
         },
         "context": {
           "default": 1,
-          "description": "Neighbouring non-thinking messages either side of each hit",
+          "description": "Neighbouring messages either side of each hit, skipping thinking and META records",
           "type": "integer",
           "minimum": 0,
           "maximum": 3

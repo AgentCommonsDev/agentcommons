@@ -382,6 +382,58 @@ describe("persisted explicit harness relationships", () => {
         NORMALIZERS[harness].spawns(source(fixture("pi/fork.jsonl"))),
       ).toEqual([]);
   });
+  it("links the hinted Antigravity subagent to the parent's invoke_subagent call, in either arrival order @req R-LNK-07 @req R-HRN-11", async () => {
+    // The live parent's invoke_subagent result names its child conversation; each pass
+    // renames that child so the two arrival orders use fresh sessions.
+    const captured = "73f0a136-b661-49ba-9912-0fcfd3fdc706";
+    for (const childFirst of [false, true]) {
+      const parentId = uuidv7();
+      const childId = uuidv7();
+      const parentLines = fixture("antigravity/parent.jsonl").map((line) =>
+        line.replaceAll(captured, childId),
+      );
+      const child = request(
+        "ANTIGRAVITY",
+        childId,
+        fixture("antigravity/subagent.jsonl"),
+      );
+      // The child's transcript never names its parent; the hook sends the hint.
+      child.context.parentHint = {
+        harnessSessionId: parentId,
+        relation: "SUBAGENT",
+        agentType: "research",
+      };
+      const parentRequest = request("ANTIGRAVITY", parentId, parentLines);
+      let parentSession: string;
+      let childSession: string;
+      if (childFirst) {
+        childSession = (await ingest.execute(first.context, child)).result
+          .sessionId;
+        parentSession = (await ingest.execute(first.context, parentRequest))
+          .result.sessionId;
+      } else {
+        parentSession = (await ingest.execute(first.context, parentRequest))
+          .result.sessionId;
+        childSession = (await ingest.execute(first.context, child)).result
+          .sessionId;
+      }
+      const organizationId = requireCaller(first.context).organizationId;
+      const call = (await native.messages(organizationId, parentSession)).find(
+        (item) =>
+          item.kind === "TOOL_USE" && item.tool_name === "invoke_subagent",
+      );
+      expect(call?.tool_use_id).toBeTruthy();
+      expect(
+        await db.prisma.traceSessionControl.findFirstOrThrow({
+          where: { id: childSession },
+        }),
+      ).toMatchObject({
+        parentSessionId: parentSession,
+        parentRelation: "SUBAGENT",
+        parentToolUseId: call?.tool_use_id,
+      });
+    }
+  });
   it("uses the live pi fork header over a conflicting spawned hint and audits later conflicts without silently relinking @req R-LNK-03", async () => {
     const lines = fixture("pi/fork.jsonl");
     const records = source(lines);

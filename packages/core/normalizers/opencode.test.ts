@@ -48,7 +48,7 @@ function snapshot(messages: NormalizedMessage[]): unknown {
 const versions = ["1.19.6", "2.4.1"] as const;
 
 describe("opencode normalization", () => {
-  // @req R-HRN-10
+  // @req R-HRN-13
   it.each(versions)(
     "projects a captured %s session: prompt, thinking, tool calls with results, a denied call, usage and session facts",
     (version) => {
@@ -88,7 +88,7 @@ describe("opencode normalization", () => {
     },
   );
 
-  // @req R-HRN-10
+  // @req R-HRN-13
   it.each(versions)(
     "names the %s child session the subagent call started, and the child's own facts",
     (version) => {
@@ -119,7 +119,7 @@ describe("opencode normalization", () => {
     },
   );
 
-  // @req R-HRN-10
+  // @req R-HRN-13
   it("keeps the newest version of a message that changed in place", () => {
     const final = capture("2.4.1-parent", 1).records;
     const first = final[1];
@@ -135,7 +135,7 @@ describe("opencode normalization", () => {
     expect(messages.some((item) => item.rawRecordId === "raw-1-1")).toBe(true);
   });
 
-  // @req R-HRN-10
+  // @req R-HRN-13
   it("reads each record's shape, so one document may hold either generation", () => {
     const one = capture("1.19.6-parent").records;
     const two = capture("2.4.1-parent").records;
@@ -171,7 +171,7 @@ describe("opencode normalization", () => {
     ).toEqual([]);
   });
 
-  // @req R-HRN-10
+  // @req R-HRN-13
   it("locates every tool call for identity mapping and masks a sensitive result without losing its input", () => {
     for (const version of versions) {
       const { records } = capture(`${version}-parent`);
@@ -208,7 +208,7 @@ describe("opencode normalization", () => {
     }
   });
 
-  // @req R-HRN-10
+  // @req R-HRN-13
   it("keeps the tool calls a code-mode execute call made, with their inputs", () => {
     const record: SourceRecord = {
       id: "raw-code-mode",

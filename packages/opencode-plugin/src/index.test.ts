@@ -64,7 +64,7 @@ afterEach(() => {
 });
 
 describe("opencode plugin", () => {
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("keeps every message across reads: updates in place, appends new ones, drops none after a compaction", () => {
     const first = [
       { id: "m1", type: "user", text: "one" },
@@ -91,7 +91,7 @@ describe("opencode plugin", () => {
     ).toEqual([{ info: { id: "a" }, parts: [{ type: "text" }] }]);
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("starts a session once, maps later events, and ends it at shutdown with a waited hand-off", async () => {
     const directory = installation();
     const reads = {
@@ -138,7 +138,7 @@ describe("opencode plugin", () => {
     });
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("sends a child session as subagent events on its parent, writing the parent document first", async () => {
     const directory = installation();
     const { instance, sent } = recorder(directory, {
@@ -170,7 +170,7 @@ describe("opencode plugin", () => {
     ]);
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("records nothing without an installation and drops an event whose read fails", async () => {
     const missing = mkdtempSync(join(tmpdir(), "agentcommons-opencode-"));
     const absent = recorder(missing, { s1: session("s1", []) });
@@ -189,7 +189,7 @@ describe("opencode plugin", () => {
     await expect(failing.record("s1", "idle")).resolves.toBeUndefined();
   });
 
-  // @req R-HRN-09 @req R-POL-09
+  // @req R-HRN-12 @req R-POL-09
   it("blocks a denied command by throwing the rule's reason and spools the decision; anything else runs", () => {
     const directory = installation();
     writeFileSync(
@@ -247,7 +247,7 @@ describe("opencode plugin", () => {
     }).not.toThrow();
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("does nothing under 1.19.6's early 2.x loader, whose context has no event, session or tool domain", () => {
     const partial = Object.fromEntries(
       [
@@ -268,7 +268,7 @@ describe("opencode plugin", () => {
     ).toBe(true);
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("adds the AgentCommons guidance to the system prompt in both interfaces", async () => {
     const system: string[] = [];
     const hooks = v1Hooks({
@@ -331,7 +331,7 @@ describe("opencode plugin", () => {
     expect(parts).toEqual([{ type: "text", text: agentInstructions }]);
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("does not hold up opencode 1.x: its hooks return before the session is read", async () => {
     let release: () => void = () => undefined;
     const pending = new Promise<{ data?: unknown }>((resolve) => {
@@ -350,7 +350,7 @@ describe("opencode plugin", () => {
     release();
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("ends at shutdown only the sessions active in the last half hour", async () => {
     const directory = installation();
     let now = 0;
@@ -370,7 +370,7 @@ describe("opencode plugin", () => {
     expect(sent.map(({ payload }) => payload.session_id)).toEqual(["recent"]);
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("never sends an empty working directory", async () => {
     const directory = installation();
     const read = session("s1", []);
@@ -381,7 +381,7 @@ describe("opencode plugin", () => {
     expect(sent[0]?.payload.cwd).toBe(process.cwd());
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("runs hook.js with its installation directory and the event on stdin", () => {
     const directory = installation();
     writeFileSync(
@@ -405,7 +405,7 @@ describe("opencode plugin", () => {
     });
   });
 
-  // @req R-HRN-09
+  // @req R-HRN-12
   it("carries on across a plugin reload in the same process: no second start", async () => {
     const directory = installation();
     const reads = {

@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { spawn } from "node:child_process";
+import { commandFromToolInput } from "../../core/policy/tool-call.js";
 import type { ToolCall } from "../../core/schemas/tool-policy.js";
 import { disabled, type HookConfig } from "./config.js";
 import { hash } from "./files.js";
@@ -64,9 +65,6 @@ export function recoverUpload(
 }
 /** Longest command spooled with a decision; the server accepts and scans the same bound. */
 const MAX_SPOOL_COMMAND = 16_384;
-/** The one deny shape every shell harness honours (Appendix A, 2026-09-14): exit 0. */
-const denyStdout = (reason: string): string =>
-  JSON.stringify({ decision: "block", reason });
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -76,10 +74,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * It is the hot path a shell harness blocks on before every tool call, so it stays local,
  * offline and fast: parse, read the cached policy, evaluate, write the decision. The shell
  * harnesses fail open on a slow or crashing hook, so any trouble after the event is
- * recognised returns true (allow, capture nothing) rather than throwing. `deny` writes the
- * one block shape all three honour; `warn` writes the harness's warn channel; `allow`
- * writes nothing. A blocked call fires no post-tool event, so the decision is spooled here
- * for the uploader to forward (never on the network on this path).
+ * recognised returns true (allow, capture nothing) rather than throwing. `deny`, and `warn`
+ * where the harness has a warn channel, write the harness's own shapes; `allow` writes nothing. A blocked call fires no
+ * post-tool event, so the decision is spooled here for the uploader to forward (never on
+ * the network on this path).
  */
 export function enforcePreTool(
   directory: string,
@@ -98,8 +96,10 @@ export function enforcePreTool(
   try {
     const event = preToolPayloadSchema.parse(input);
     if (disabled(config, event.cwd)) return true;
-    const raw = event.tool_input?.command;
-    const command = typeof raw === "string" ? raw : null;
+    const command = commandFromToolInput(
+      HARNESSES[harness].id,
+      event.tool_input,
+    );
     const call: ToolCall = {
       harness: HARNESSES[harness].id,
       tool: event.tool_name,
@@ -109,20 +109,21 @@ export function enforcePreTool(
     if (decision.decision === "allow") {
       // The tool runs. When a prior session already worked on the file about to be edited,
       // one concise recall line rides this harness's informational pre-tool `context` channel
-      // (Claude/Codex `additionalContext`, Gemini `systemMessage`) — purely additive, no
-      // decision field, so the allow outcome never changes and it never reads as a caution.
-      // Reads the already-refreshed cache, never the network, and never throws (§6.2).
-      const recall = beforeEditHint(directory, harness, event);
-      if (recall) process.stdout.write(mapping.preTool.context(recall));
+      // (Claude `additionalContext`, Gemini `systemMessage`) — purely additive, no decision
+      // field, so the allow outcome never changes and it never reads as a caution. Reads the
+      // already-refreshed cache, never the network, and never throws (§6.2).
+      const recall = mapping.preTool.recall;
+      const hint = recall && beforeEditHint(directory, harness, event);
+      if (recall && hint) process.stdout.write(recall.context(hint));
       return true;
     }
     const reason =
       decision.reason ?? "Blocked by the organization tool policy.";
-    process.stdout.write(
+    const output =
       decision.decision === "deny"
-        ? denyStdout(reason)
-        : mapping.preTool.warn(reason),
-    );
+        ? mapping.preTool.deny(reason)
+        : mapping.preTool.warn?.(reason);
+    if (output) process.stdout.write(output);
     // Telemetry is deny-only, after the decision is written: best effort, never awaited,
     // never blocking. A blocked call reaches no transcript, so the hook is its only source;
     // a warn runs and the server's projection records it from the transcript, so spooling a
@@ -184,10 +185,15 @@ export function recordHook(
     (state.ackedCursor.kind === "jsonl"
       ? state.ackedCursor.offset
       : state.source.size);
+  // An event that registers a child is never throttled; one whose mapping may carry a child
+  // but did not (an Antigravity tool event other than `invoke_subagent`) is an ordinary sync.
+  const child = mapping.child
+    ? definition.child(event, state.transcriptPath ?? transcriptPath)
+    : null;
   if (
     mapping.behavior === "sync" &&
     !mapping.always &&
-    !mapping.child &&
+    !child &&
     (!config.realtime ||
       (elapsed < config.syncIntervalSeconds * 1000 &&
         unread < config.syncBytesThreshold))
@@ -217,9 +223,6 @@ export function recordHook(
           : source.signature,
     ]),
   );
-  const child = mapping.child
-    ? definition.child(event, state.transcriptPath ?? transcriptPath)
-    : null;
   const parent = process.env.AGENTCOMMONS_PARENT_SESSION_ID;
   const intent: Intent = {
     v: 1,

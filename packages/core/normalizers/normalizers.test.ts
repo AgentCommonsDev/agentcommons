@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { projectionIdentity } from "../redaction/tool-results.js";
-import { claudeCode, codex, geminiCli, NORMALIZERS, pi } from "./index.js";
+import {
+  antigravity,
+  claudeCode,
+  codex,
+  geminiCli,
+  NORMALIZERS,
+  pi,
+} from "./index.js";
 import { projectTrace } from "./projection.js";
 import { searchableMessage } from "../metadata/index.js";
 import type { NormalizedMessage, SourceRecord } from "./types.js";
@@ -692,6 +699,103 @@ describe("pi normalization", () => {
   });
 });
 
+describe("Antigravity normalization", () => {
+  const callId = (step: number) => projectionIdentity(`step-${String(step)}`);
+  it("projects the live CLI transcript, pairing each call with its result step and reading the subagent spawn @req R-HRN-10", () => {
+    const records = jsonl("antigravity/parent.jsonl");
+    const messages = antigravity.toMessages(records);
+    expect(snapshot(messages)).toMatchSnapshot();
+    const uses = messages.filter((item) => item.kind === "TOOL_USE");
+    const results = messages.filter((item) => item.kind === "TOOL_RESULT");
+    // Each call is identified by the step its result occupies (Appendix A, 2026-11-28).
+    expect(uses.map((item) => [item.toolName, item.toolUseId])).toEqual([
+      ["read_file", callId(2)],
+      ["run_command", callId(4)],
+      ["write_file", callId(6)],
+      ["invoke_subagent", callId(8)],
+      ["run_command", callId(15)],
+    ]);
+    expect(results.map((item) => [item.toolName, item.toolUseId])).toEqual(
+      uses.map((item) => [item.toolName, item.toolUseId]),
+    );
+    expect(uses.flatMap((item) => item.files ?? [])).toEqual([
+      {
+        path: "/tmp/agentcommons-live-capture/antigravity/repo/README.md",
+        ops: ["read"],
+      },
+      {
+        path: "/tmp/agentcommons-live-capture/antigravity/repo/notes.txt",
+        ops: ["write"],
+      },
+    ]);
+    // The typed request is the user's text; the harness's envelope is kept as metadata.
+    const user = messages.filter((item) => item.role === "USER");
+    expect(user.map((item) => item.content.split("\n")[0])).toEqual([
+      "Do these steps in order, using your tools: (1) read README.md; (2) run the shell command 'ls -la'; (3) create a file notes.txt containing the line 'capture note'; (4) use a subagent to read notes.txt and report its contents back to you; (5) reply with one short sentence summarizing what you did.",
+      "Run the shell command 'pwd' and reply with only its output.",
+    ]);
+    expect(
+      messages.filter((item) => item.kind === "META").map((m) => m.blockIndex),
+    ).toEqual([1, 1]);
+    // Uncached input and cache reads are both input.
+    expect(
+      messages.find((item) => item.toolUseId === callId(4))?.inputTokens,
+    ).toBe(2546n + 8095n);
+    expect(antigravity.spawns(records)).toEqual([
+      {
+        toolUseId: callId(8),
+        childNativeRef: "73f0a136-b661-49ba-9912-0fcfd3fdc706",
+      },
+    ]);
+    // The child names no parent; the hook links it from the parent's descriptor.
+    expect(antigravity.links(jsonl("antigravity/subagent.jsonl"))).toEqual([]);
+    const delta = antigravity.sessionDelta(records, {
+      transcriptMetadata: { entrypoint: "cli" },
+    });
+    expect(delta.entrypoint).toBe("cli");
+    expect(delta.startedAt?.toISOString()).toBe("2026-11-28T14:33:34.000Z");
+    expect(delta.model).toBe("gemini-4-hydrogen-high");
+    expect(delta.title?.startsWith("Do these steps in order")).toBe(true);
+    expect(antigravity.sessionDelta(records, {}).entrypoint).toBeUndefined();
+  });
+  it("pairs parallel calls of one planner step with the result steps that follow it in call order @req R-HRN-10", () => {
+    const messages = antigravity.toMessages(
+      jsonl("antigravity/parallel.jsonl"),
+    );
+    expect(
+      messages
+        .filter((item) => item.kind === "TOOL_USE")
+        .map((item) => [item.toolName, item.toolUseId]),
+    ).toEqual([
+      ["read_file", callId(2)],
+      ["read_file", callId(3)],
+      ["run_command", callId(4)],
+    ]);
+    expect(
+      messages
+        .filter((item) => item.kind === "TOOL_RESULT")
+        .map((item) => [item.toolName, item.content.split("\n").at(-1)]),
+    ).toEqual([
+      ["read_file", "1: alpha"],
+      ["read_file", "1: beta"],
+      ["run_command", ""],
+    ]);
+  });
+  it("keeps subagent reports and harness reminders as system text and failed steps as results @req R-HRN-10", () => {
+    const child = antigravity.toMessages(jsonl("antigravity/subagent.jsonl"));
+    expect(child[0]).toMatchObject({ role: "SYSTEM", kind: "TEXT" });
+    expect(child[0]?.content).toContain("sender=9507cf5f");
+    const app = antigravity.toMessages(
+      jsonl("antigravity/app-no-workspace.jsonl"),
+    );
+    const failed = app.find(
+      (item) => item.kind === "TOOL_RESULT" && item.toolUseId === callId(7),
+    );
+    expect(failed?.toolName).toBe("read_file");
+    expect(failed?.content).toContain("Encountered error in step execution");
+  });
+});
+
 it("retains missing/invalid source timestamps as null without deriving identity from receipt time @req R-ING-13", () => {
   const records = [
     source(
@@ -722,6 +826,7 @@ it("has one explicit adapter per supported harness and leaves unknown records ra
     "CODEX",
     "GEMINI_CLI",
     "PI",
+    "ANTIGRAVITY",
     "OPENCODE",
   ]);
   for (const normalizer of Object.values(NORMALIZERS))

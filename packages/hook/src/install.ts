@@ -54,10 +54,15 @@ export function instructionFiles(
   home: string,
   harnesses: readonly CliHarness[],
 ): string[] {
-  return harnesses.flatMap((name) => {
-    const path = HARNESSES[name].instructionsPath;
-    return path ? [harnessPath(home, path)] : [];
-  });
+  // Gemini CLI and Antigravity share `~/.gemini/GEMINI.md`; it is one file to the reader.
+  return [
+    ...new Set(
+      harnesses.flatMap((name) => {
+        const path = HARNESSES[name].instructionsPath;
+        return path ? [harnessPath(home, path)] : [];
+      }),
+    ),
+  ];
 }
 const shellQuote = (value: string): string =>
   `'${value.replaceAll("'", "'\\''")}'`;
@@ -90,13 +95,6 @@ function present(binary: string): boolean {
       return false;
     }
   });
-}
-/** On PATH, or one of the harness's own folders exists (the opencode desktop app has no command). */
-function installed(definition: HarnessDefinition, home: string): boolean {
-  return (
-    present(definition.binary) ||
-    definition.presence.some((path) => existsSync(harnessPath(home, path)))
-  );
 }
 /** What a harness's configuration document carries for this installation. */
 interface Wiring {
@@ -140,6 +138,17 @@ interface ConfigFormat {
   /** Throws when a document does not carry this installation. */
   verify(config: Record<string, unknown>, wiring: Wiring): void;
 }
+/** The handler this installation runs for each event. */
+const hookHandler = (wiring: Wiring) => ({
+  type: "command",
+  command: wiring.command,
+  timeout: wiring.timeout,
+});
+/** A `{ matcher, hooks }` group running the handler for every tool. */
+const hookGroup = (wiring: Wiring) => ({
+  matcher: "",
+  hooks: [hookHandler(wiring)],
+});
 function wireHooks(
   config: Record<string, unknown>,
   wiring: Wiring,
@@ -163,16 +172,7 @@ function wireHooks(
       const previous = hooks[event];
       hooks[event] = [
         ...z.array(z.unknown()).parse(previous ?? []),
-        {
-          matcher: "",
-          hooks: [
-            {
-              type: "command",
-              command: wiring.command,
-              timeout: wiring.timeout,
-            },
-          ],
-        },
+        hookGroup(wiring),
       ];
     }
   return { ...config, hooks };
@@ -219,8 +219,62 @@ function verifyExtension(
   )
     throw new Error(`The ${wiring.harness} extension is missing.`);
 }
+/**
+ * Antigravity's `hooks.json` maps a hook name to its events (Appendix A, 2026-11-28): the tool
+ * events hold `{ matcher, hooks: [handler] }` groups and the others hold handlers directly.
+ * This installation owns the hook named `MARKER`; hooks the user named are kept as they are.
+ */
+const ANTIGRAVITY_TOOL_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "PostToolUse",
+]);
+function wireNamedHooks(
+  config: Record<string, unknown>,
+  wiring: Wiring,
+  uninstall: boolean,
+): Record<string, unknown> {
+  const kept = Object.fromEntries(
+    Object.entries(config).filter(([name]) => name !== MARKER),
+  );
+  if (uninstall) return kept;
+  return {
+    ...kept,
+    [MARKER]: Object.fromEntries(
+      wiring.events.map((event) => [
+        event,
+        [
+          ANTIGRAVITY_TOOL_EVENTS.has(event)
+            ? hookGroup(wiring)
+            : hookHandler(wiring),
+        ],
+      ]),
+    ),
+  };
+}
+/** The commands an entry runs: a group's handlers', or a direct handler's own. */
+function entryCommands(entry: unknown): unknown[] {
+  const parsed = objectSchema.safeParse(entry).data;
+  if (!parsed) return [];
+  return Array.isArray(parsed.hooks)
+    ? parsed.hooks.map(
+        (handler: unknown) => objectSchema.safeParse(handler).data?.command,
+      )
+    : [parsed.command];
+}
+function verifyNamedHooks(
+  config: Record<string, unknown>,
+  wiring: Wiring,
+): void {
+  const events = objectSchema.safeParse(config[MARKER]).data ?? {};
+  for (const event of wiring.events) {
+    const entries = z.array(z.unknown()).safeParse(events[event]).data ?? [];
+    if (!entries.some((entry) => entryCommands(entry).some(marker)))
+      throw new Error(`The ${wiring.harness} ${event} hook is missing.`);
+  }
+}
 const json: ConfigFormat = {
-  parse: (text) => JSON.parse(text) as unknown,
+  // An empty file is an empty document: Antigravity creates `mcp_config.json` with no bytes.
+  parse: (text) => (text.trim() ? (JSON.parse(text) as unknown) : {}),
   stringify: (value) => `${JSON.stringify(value, null, 2)}\n`,
   mcpKey: "mcpServers",
   wire: wireHooks,
@@ -239,6 +293,7 @@ const FORMATS: Readonly<
   },
   // A JSON settings file that lists extension modules instead of shell hooks (pi).
   extension: { ...json, wire: wireExtension, verify: verifyExtension },
+  antigravity: { ...json, wire: wireNamedHooks, verify: verifyNamedHooks },
   // opencode loads the plugin file from its plugin folder; its config carries only MCP.
   // opencode reads `opencode.json` as JSONC, so comments and trailing commas are kept.
   opencode: {
@@ -344,10 +399,18 @@ function shellRc(home: string, config: HookConfig, uninstall: boolean): void {
     );
   }
 }
-/** Supported harnesses installed right now; the installer wires exactly these. */
-export function detectHarnesses(home: string = homedir()): CliHarness[] {
-  return (Object.keys(HARNESSES) as CliHarness[]).filter((name) =>
-    installed(HARNESSES[name], home),
+/**
+ * Supported harnesses installed right now; the installer wires exactly these. A harness is
+ * installed when its CLI is on PATH or one of its `homeMarkers` exists under `home` (the
+ * Antigravity and opencode desktop apps put no CLI on PATH).
+ */
+export function detectHarnesses(home: string): CliHarness[] {
+  return (Object.keys(HARNESSES) as CliHarness[]).filter(
+    (name) =>
+      present(HARNESSES[name].binary) ||
+      (HARNESSES[name].homeMarkers ?? []).some((marker) =>
+        existsSync(harnessPath(home, marker)),
+      ),
   );
 }
 const registrySchema = z.record(

@@ -671,7 +671,7 @@ describe("transactional ingest", () => {
     },
   );
 
-  // @req R-HRN-10 @req R-ING-12
+  // @req R-HRN-13 @req R-ING-12
   it.each(["1.19.6", "2.4.1"] as const)(
     "accepts a live opencode %s session document and projects its tool calls",
     async (version) => {

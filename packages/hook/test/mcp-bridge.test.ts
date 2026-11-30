@@ -172,6 +172,68 @@ describe("MCP stdio↔HTTP bridge", () => {
     expect(output).toEqual([]);
   });
 
+  // @req R-INST-09
+  it("answers every refused request with a JSON-RPC error for its id, relaying only a JSON-RPC response to that request", async () => {
+    const json = { "content-type": "application/json" };
+    const fake = await startServer((_request, body, response) => {
+      const { id } = JSON.parse(body) as { id: number };
+      if (id === 1)
+        response.writeHead(429, json).end(
+          JSON.stringify({
+            code: "RATE_LIMITED",
+            message: "Slow down.\nRetry soon.",
+          }),
+        );
+      else if (id === 2)
+        // A refusal is a refusal whatever its content type, an event stream included.
+        response
+          .writeHead(502, { "content-type": "text/event-stream" })
+          .end("data: bad gateway\n\n");
+      else if (id === 3)
+        // The SDK's own transport errors carry no request id.
+        response.writeHead(406, json).end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: null,
+            error: { code: -32000, message: "Not Acceptable" },
+          }),
+        );
+      else
+        response.writeHead(400, json).end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32602, message: "Invalid params" },
+          }),
+        );
+    });
+    const output = await run(
+      makeConfig(fake.url),
+      [1, 2, 3, 4].map((id) =>
+        JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call" }),
+      ),
+    );
+    await fake.close();
+    const refused = (id: number, message: string) => ({
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32000, message: `AgentCommons MCP bridge: ${message}` },
+    });
+    expect(output.map((line) => JSON.parse(line) as unknown)).toEqual([
+      refused(
+        1,
+        "the server answered 429 (RATE_LIMITED: Slow down. Retry soon.)",
+      ),
+      refused(2, "the server answered 502"),
+      refused(3, "the server answered 406 (Not Acceptable)"),
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        error: { code: -32602, message: "Invalid params" },
+      },
+    ]);
+  });
+
   // @req R-INST-02
   it("answers a request with a JSON-RPC error when the server connection fails", async () => {
     const fake = await startServer((_request, _body, response) => {

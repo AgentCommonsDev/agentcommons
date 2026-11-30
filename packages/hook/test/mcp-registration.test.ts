@@ -124,6 +124,9 @@ describe("MCP registration", () => {
     expect(managementEntries.GEMINI_CLI(URL_, KEY)).toEqual(
       HARNESSES.gemini.mcp(URL_, KEY),
     );
+    expect(managementEntries.ANTIGRAVITY(URL_, KEY)).toEqual(
+      HARNESSES.antigravity.mcp(URL_, KEY),
+    );
     // The installer's `agentcommons` recall server is a stdio bridge for Codex (ADR 0089),
     // but the manually pasted `agentcommons-admin` management server keeps the HTTP +
     // env-var shape: a person pasting it is at a terminal whose shell has the export, so the

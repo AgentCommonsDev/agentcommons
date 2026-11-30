@@ -1,3 +1,4 @@
+import { antigravity } from "./antigravity.js";
 import { claudeCode } from "./claude-code.js";
 import { codex } from "./codex.js";
 import { geminiCli } from "./gemini-cli.js";
@@ -10,9 +11,10 @@ export const NORMALIZERS: Readonly<Record<Harness, Normalizer>> = {
   CODEX: codex,
   GEMINI_CLI: geminiCli,
   PI: pi,
+  ANTIGRAVITY: antigravity,
   OPENCODE: opencode,
 };
-export { claudeCode, codex, geminiCli, pi, opencode };
+export { antigravity, claudeCode, codex, geminiCli, opencode, pi };
 export type {
   Harness,
   JsonValue,

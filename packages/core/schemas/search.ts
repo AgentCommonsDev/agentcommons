@@ -254,7 +254,9 @@ export function createSearchInputSchema(
       filters: searchFiltersSchema.default({}).describe(filtersDescription),
       context: context
         .default(defaults.context)
-        .describe("Neighbouring non-thinking messages either side of each hit"),
+        .describe(
+          "Neighbouring messages either side of each hit, skipping thinking and META records",
+        ),
       limit: limit
         .default(defaults.limit)
         .describe("Hit messages per page; at most 3 hits per session"),
