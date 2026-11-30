@@ -56,11 +56,12 @@ Everything in this document is required for the implementation. There is no phas
 shipping; §17 gives the dependency order, and §16 the verification each part must pass.
 Cloud deployment is explicitly deferred until operator approval (ADR 0019).
 
-- Capture Claude Code, Codex, Gemini CLI, and pi sessions automatically after a one-line
-  install. Full transcripts including subagents and tool output, near-real-time, without
-  slowing the agent. Durable: acknowledged cursors, one pending batch, spool, recovery.
-  Gemini's and pi's hook contracts are captured live during implementation before their
-  adapters are written; a harness is announced as supported when its canary is green.
+- Capture Claude Code, Codex, Gemini CLI, pi, and opencode sessions automatically after a
+  one-line install. Full transcripts including subagents and tool output, near-real-time,
+  without slowing the agent. Durable: acknowledged cursors, one pending batch, spool,
+  recovery. Gemini's and pi's hook contracts are captured live during implementation
+  before their adapters are written; a harness is announced as supported when its canary
+  is green.
 - Redaction before any persisted write, with admin-managed policies (regex and a fixed
   allowlist of preinstalled secretlint rules) and a complete rescan.
 - Sessions linked to parents (subagent, explicit fork, spawned).

@@ -4,6 +4,7 @@ import {
   BookOpen,
   Braces,
   Check,
+  Code,
   Fingerprint,
   GitFork,
   Layers,
@@ -31,6 +32,41 @@ const securityIcons: Record<
   (typeof copy.site.security.items)[number]["id"],
   typeof ShieldCheck
 > = { redaction: ShieldCheck, isolation: Fingerprint, audit: LockKeyhole };
+const sourceIcons: Record<
+  (typeof copy.site.flow.sources)[number],
+  typeof Layers
+> = {
+  "Claude Code": Layers,
+  Codex: Terminal,
+  "Gemini CLI": Network,
+  pi: Braces,
+  opencode: Code,
+};
+
+/** Where the connectors meet the history node, in the 270-unit-high connector box. */
+const historyY = 157;
+/** Distance between source card centres: a 44 px card and a 10 px gap. */
+const sourcePitch = 54;
+
+/**
+ * Lines from each source card into one line to the history node. The source column is
+ * positioned so its cards are centred on `historyY`.
+ */
+function inputConnectors(count: number): string {
+  const ys = Array.from(
+    { length: count },
+    (_, index) => historyY + sourcePitch * (index - (count - 1) / 2),
+  );
+  const first = ys[0];
+  const last = ys[ys.length - 1];
+  if (first === undefined || last === undefined)
+    throw new Error("The capture diagram needs at least one source.");
+  return [
+    `M0 ${String(first)} H46 Q64 ${String(first)} 64 ${String(first + 18)} V${String(historyY - 18)} Q64 ${String(historyY)} 82 ${String(historyY)} H150`,
+    ...ys.slice(1, -1).map((y) => `M0 ${String(y)} H64`),
+    `M0 ${String(last)} H46 Q64 ${String(last)} 64 ${String(last - 18)} V${String(historyY + 18)} Q64 ${String(historyY)} 82 ${String(historyY)}`,
+  ].join(" ");
+}
 
 function Architecture() {
   return (
@@ -41,31 +77,26 @@ function Architecture() {
     >
       <div className="architecture-sources">
         <span className="diagram-label">{copy.site.flow.capture}</span>
-        {copy.site.flow.sources.map((name, index) => (
-          <div className="source-node" key={name}>
-            <span
-              className={`source-symbol source-symbol-${String(index)}`}
-              aria-hidden
-            >
-              {index === 0 ? (
-                <Layers size={15} />
-              ) : index === 1 ? (
-                <Terminal size={15} />
-              ) : index === 2 ? (
-                <Network size={15} />
-              ) : (
-                <Braces size={15} />
-              )}
-            </span>
-            {name}
-            <span className="node-port" />
-          </div>
-        ))}
+        {copy.site.flow.sources.map((name, index) => {
+          const Icon = sourceIcons[name];
+          return (
+            <div className="source-node" key={name}>
+              <span
+                className={`source-symbol source-symbol-${String(index)}`}
+                aria-hidden
+              >
+                <Icon size={15} />
+              </span>
+              {name}
+              <span className="node-port" />
+            </div>
+          );
+        })}
       </div>
       <div className="connections connections-input" aria-hidden>
         <svg viewBox="0 0 150 270" preserveAspectRatio="none">
-          <path d="M0 56 H46 Q64 56 64 74 V139 Q64 157 82 157 H150 M0 111 H64 M0 166 H64 M0 221 H46 Q64 221 64 203 V175 Q64 157 82 157" />
-          <circle cx="149" cy="157" r="3" />
+          <path d={inputConnectors(copy.site.flow.sources.length)} />
+          <circle cx="149" cy={historyY} r="3" />
         </svg>
       </div>
       <div className="history-node">

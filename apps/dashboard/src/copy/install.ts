@@ -2,7 +2,7 @@
 export const installCopy = {
   title: "Install",
   description:
-    "One command connects the coding tools on a machine to this organization. It installs the capture hook for Claude Code, Codex, Gemini CLI and pi.",
+    "One command connects the coding tools on a machine to this organization. It installs the capture hook for Claude Code, Codex, Gemini CLI, pi and opencode.",
   command: {
     copy: "Copy install command",
     pending: "Create or choose a key first.",
@@ -58,12 +58,12 @@ export const installCopy = {
   arrivals: {
     title: "Start a coding agent",
     description:
-      "Open Claude Code, Codex, Gemini CLI or pi on that machine and send a prompt. Sessions uploaded with the key from step 1 appear here within seconds and stay under Sessions.",
+      "Open Claude Code, Codex, Gemini CLI, pi or opencode on that machine and send a prompt. Sessions uploaded with the key from step 1 appear here within seconds and stay under Sessions.",
     pending: "Create or choose a key in step 1 to see the sessions it uploads.",
     polling: "Checking for this machine's sessions every 5 seconds",
     empty: "No sessions from this machine yet",
     emptyHint:
-      "Start Claude Code, Codex, Gemini CLI or pi on the connected machine and send at least one prompt. Only sessions uploaded with the key from step 1 are listed.",
+      "Start Claude Code, Codex, Gemini CLI, pi or opencode on the connected machine and send at least one prompt. Only sessions uploaded with the key from step 1 are listed.",
     allSessions: "All sessions",
   },
 } as const;

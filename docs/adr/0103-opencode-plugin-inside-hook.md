@@ -42,4 +42,4 @@ projected after a normalizer update by a rescan.
   servers answer 400 for the unknown harness.
 - The Postgres `Harness` enum gains `OPENCODE`; an image rollback does not remove it.
 - `hook.js` grows by the plugin bundle (about 11 KB).
-- opencode is not yet in the live canary, so support is not announced (§3.1).
+- The live canary runs both engines, as `opencode` (1.x) and `opencode-cli` (2.x).

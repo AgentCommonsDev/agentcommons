@@ -25,7 +25,7 @@ export const publicCopy = {
     counting:
       "Usage counts new transcript records. Retries do not count twice; rewritten snapshots can add records. Free allowances reset each UTC calendar month. Pro allowances reset with the subscription period.",
     included: [
-      "Claude Code, Codex, Gemini CLI, and pi",
+      "Claude Code, Codex, Gemini CLI, pi, and opencode",
       "Search in the dashboard and through MCP",
       "Organization access and custom redaction policies",
     ],
@@ -223,8 +223,9 @@ export const publicCopy = {
     description:
       "Capture work where it happens, then make it available to the next person or agent. No need to move every investigation into chat.",
     capture: "Capture at the source",
-    sources: ["Claude Code", "Codex", "Gemini CLI", "pi"],
-    sourcesNote: "Capture from Claude Code, Codex, Gemini CLI, and pi.",
+    sources: ["Claude Code", "Codex", "Gemini CLI", "pi", "opencode"],
+    sourcesNote:
+      "Capture from Claude Code, Codex, Gemini CLI, pi, and opencode.",
     center: "Organization history",
     centerDetail: "Redact · index · link",
     destinations: [
@@ -324,7 +325,7 @@ export const publicCopy = {
     sections: [
       "AgentCommons gives organizations shared history, governance, and observability for coding-agent sessions. Agents access session history through MCP; people use a web dashboard with search, dashboards, and SQL. Teams and their agents get more effective because nobody repeats work, leaders see what agents are doing, and admins enforce controls once for everyone.",
       "Agents use search to find prior work, get to read a session, and sql to query the data they can access. They can also save personal dashboard definitions through MCP. The example on the public homepage uses illustrative data and does not connect to an organization's sessions.",
-      "Versioned AGENTS.md, CLAUDE.md, and skills contain team instructions. Session history records prior investigations, failed approaches, tool outputs, and decisions. Capture adapters record sessions from Claude Code, Codex, Gemini CLI, and pi.",
+      "Versioned AGENTS.md, CLAUDE.md, and skills contain team instructions. Session history records prior investigations, failed approaches, tool outputs, and decisions. Capture adapters record sessions from Claude Code, Codex, Gemini CLI, pi, and opencode.",
       "Organizations have separate data, membership, and scoped API keys. Redaction runs before server storage. Administrators manage visibility, purge, redaction policies, and audit records.",
       "Customer instances disable public discoverability by default. Login and authenticated workspace pages are not intended for indexing. Public discovery files contain only this guide and repository documentation, never organization session data.",
     ],
