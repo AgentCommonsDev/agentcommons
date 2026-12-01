@@ -40,7 +40,7 @@ const auditDetail = {
  */
 export async function nativeToolStage(
   context: CanaryContext,
-  { definition, environment, sessionId }: CapturedHarness,
+  { definition, environment, sessionId, ran }: CapturedHarness,
 ) {
   const { database, organizationId } = context;
   console.log(`Running ${definition.cli} native MCP tool stage.`);
@@ -90,7 +90,9 @@ export async function nativeToolStage(
         candidate !== undefined &&
         calls.some(
           (call) =>
-            call.tool === tool && resultOf(candidate, call.use) !== undefined,
+            call.tool === tool &&
+            !call.failed &&
+            resultOf(candidate, call.use) !== undefined,
         );
       return candidate?.status === "ENDED" &&
         requiredNativeTools.every((tool) => completed(tool)) &&
@@ -147,7 +149,7 @@ export async function nativeToolStage(
   });
   const required = Object.fromEntries(
     requiredNativeTools.map((tool) => {
-      const call = calls.find((item) => item.tool === tool);
+      const call = calls.find((item) => item.tool === tool && !item.failed);
       assert.ok(call, `${definition.cli} never called ${names[tool]}.`);
       const result = resultOf(toolSession, call.use);
       assert.ok(result, `${definition.cli} has no result for ${names[tool]}.`);
@@ -223,15 +225,19 @@ export async function nativeToolStage(
   const auditErrors = auditCalls.filter(
     (row) => row.action !== "mcp.protocol" && row.status_code >= 400,
   );
-  const listedAt = auditRows.find(
-    (row) => row.action === "mcp.tools.list" && row.statusCode < 400,
+  // A harness that cached its catalog in an earlier process negotiates and then calls tools.
+  const readyAt = auditRows.find(
+    (row) =>
+      (row.action === "mcp.tools.list" ||
+        (definition.cachesCatalog && row.action === "mcp.call")) &&
+      row.statusCode < 400,
   )?.ts;
   const protocolRejections = auditRows
     .filter((row) => row.action === "mcp.protocol" && row.statusCode >= 400)
     .map((row) => ({
       method: auditDetail.protocol.parse(row.detail).method,
       status_code: row.statusCode,
-      before_catalog: listedAt !== undefined && row.ts < listedAt,
+      before_catalog: readyAt !== undefined && row.ts < readyAt,
     }));
   assert.ok(
     protocolRejections.every((row) => row.before_catalog),
@@ -256,6 +262,8 @@ export async function nativeToolStage(
           transport: "mcp",
           action: "mcp.tools.list",
           statusCode: { lt: 400 },
+          // Every harness in a run uses this key; only this harness's own capture counts.
+          ts: { gte: ran.from, lte: ran.to },
         },
       })) > 0);
   assert.ok(

@@ -320,6 +320,24 @@ it("settles once for a corrected child path even while an earlier end is retaine
 });
 
 // @req R-CAP-09
+it("starts no uploader for a child whose file changed with no new event", async () => {
+  const f = childFixture();
+  writeFileSync(f.transcript, record);
+  const parent = f.hook(f.event);
+  await f.run(parent);
+  expect(intents(f.childPath, loadState(f.childPath))).toEqual([]);
+  // A half-written last line: the file changes, no hook records it, the reader reads nothing.
+  writeFileSync(f.transcript, `${record}{"uuid":"partial`);
+  processes.spawn.mockClear();
+  await f.run(parent);
+  expect(processes.spawn).not.toHaveBeenCalledWith(
+    f.config.node,
+    [SHIM, "upload", parent],
+    expect.anything(),
+  );
+});
+
+// @req R-CAP-09
 it("starts the next uploader when a child it skipped as busy still has work", async () => {
   const f = childFixture();
   writeFileSync(f.transcript, record);

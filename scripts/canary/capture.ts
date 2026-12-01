@@ -31,6 +31,8 @@ export interface CapturedHarness {
   environment: CanaryEnvironment;
   marker: string;
   sessionId: string;
+  /** When its capture stage ran; harnesses run one at a time, so its own audit rows fall here. */
+  ran: { from: Date; to: Date };
 }
 const digest = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -53,6 +55,7 @@ export async function captureHarness(
 ): Promise<CapturedHarness> {
   const { database, organizationId, publicUrl, page, browserErrors } = context;
   console.log(`Running ${definition.cli} live canary.`);
+  const from = new Date();
   const workspace = join(context.directory, definition.cli);
   const repository = join(workspace, "repo");
   const configHome = join(workspace, "native-config");
@@ -469,5 +472,11 @@ export async function captureHarness(
   console.log(
     `${definition.cli}: uploaded, searched, read through MCP, visible in the mobile dashboard, and self-updated its hook to ${manifest.version}.`,
   );
-  return { definition, environment, marker, sessionId: session.id };
+  return {
+    definition,
+    environment,
+    marker,
+    sessionId: session.id,
+    ran: { from, to: new Date() },
+  };
 }

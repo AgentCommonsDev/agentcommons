@@ -160,7 +160,9 @@ export async function organicRecallStage(
   const uses = toolUses(task);
   const calls = agentcommonsCalls(task, definition);
   const agentcommonsUses = new Set(calls.map((call) => call.use));
-  const searches = calls.filter((call) => call.tool === "search");
+  const searches = calls.filter(
+    (call) => call.tool === "search" && !call.failed,
+  );
   const firstSearch = uses.findIndex((use) =>
     searches.some((call) => call.use === use),
   );

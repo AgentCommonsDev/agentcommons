@@ -142,7 +142,8 @@ export const toolUses = (session: NativeSession) =>
 /**
  * The AgentCommons tool calls a session made, in transcript order, with the bare tool name
  * and its input: calls under the harness's MCP tool names, and calls a code-mode tool ran
- * (opencode 2.x `execute`, whose recorded input lists them as `toolCalls`).
+ * (opencode 2.x `execute`, whose recorded input lists them as `toolCalls` with a status).
+ * A code-mode call's `use` is the script's call, so its result is the script's whole output.
  */
 export function agentcommonsCalls(
   session: NativeSession,
@@ -158,13 +159,20 @@ export function agentcommonsCalls(
           use,
           tool: use.tool_name.slice(prefix.length),
           input: input(use.tool_input),
+          failed: false,
         },
       ];
     const mode = definition.codeMode;
     if (mode === null || use.tool_name !== mode.tool) return [];
     const inner = z
       .object({
-        toolCalls: z.array(z.object({ tool: z.string(), input: z.unknown() })),
+        toolCalls: z.array(
+          z.object({
+            tool: z.string(),
+            status: z.string(),
+            input: z.unknown(),
+          }),
+        ),
       })
       .safeParse(use.tool_input);
     return (inner.data?.toolCalls ?? [])
@@ -173,6 +181,7 @@ export function agentcommonsCalls(
         use,
         tool: call.tool.slice(mode.prefix.length),
         input: input(call.input),
+        failed: call.status !== "completed",
       }));
   });
 }

@@ -1,6 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentInstructions } from "@agentcommons/core/format/install";
 import {
@@ -403,6 +405,76 @@ describe("opencode plugin", () => {
       argv: ["opencode"],
       input: JSON.stringify({ hook_event_name: "session.end" }),
     });
+  });
+
+  // @req R-HRN-12
+  it("through the default export, a reloaded copy carries on and the process exit sends one end", async () => {
+    const directory = installation();
+    writeFileSync(
+      join(directory, "config.json"),
+      JSON.stringify({ node: process.execPath }),
+    );
+    const log = join(directory, "events.jsonl");
+    writeFileSync(
+      join(directory, "hook.js"),
+      `require("node:fs").appendFileSync(${JSON.stringify(log)}, require("node:fs").readFileSync(0, "utf8") + "\\n");`,
+    );
+    const plugin = new URL("./index.ts", import.meta.url).href;
+    // Two module instances share one process, as when opencode 2.x reloads a changed plugin.
+    const script = `
+      const hooks = [];
+      const context = () => {
+        const registered = new Map();
+        hooks.push(registered);
+        return {
+          app: { version: "2.4.1" },
+          event: { subscribe: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }) },
+          session: {
+            get: () => Promise.resolve({ id: "s1", title: "t", time: { created: 0 } }),
+            context: () => Promise.resolve([{ id: "m1", type: "user", text: "hi" }]),
+            hook: (name, callback) => { registered.set(name, callback); return Promise.resolve({}); },
+          },
+          tool: { hook: (name, callback) => { registered.set(name, callback); return Promise.resolve({}); } },
+        };
+      };
+      const first = (await import(${JSON.stringify(`${plugin}?copy=1`)})).default;
+      const cleanup = await first.setup(context());
+      hooks[0].get("prompt")({ sessionID: "s1" });
+      await cleanup();
+      const second = (await import(${JSON.stringify(`${plugin}?copy=2`)})).default;
+      await second.setup(context());
+      hooks[1].get("execute.after")({ sessionID: "s1", tool: "read" });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      process.exit(0);
+    `;
+    const result = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", script],
+      {
+        cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+        env: { ...process.env, AGENTCOMMONS_DIR: directory },
+        encoding: "utf8",
+      },
+    );
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    // Events before the exit run detached; wait for their writes.
+    const events = await vi.waitFor(
+      () => {
+        const names = readFileSync(log, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map(
+            (line) =>
+              (JSON.parse(line) as { hook_event_name: string }).hook_event_name,
+          );
+        expect(names).toContain("tool.after");
+        return names;
+      },
+      { timeout: 10_000 },
+    );
+    expect(events.filter((name) => name === "session.start")).toHaveLength(1);
+    expect(events.filter((name) => name === "session.end")).toHaveLength(1);
   });
 
   // @req R-HRN-12

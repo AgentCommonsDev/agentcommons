@@ -959,8 +959,13 @@ export async function upload(
 function childWaiting(path: string): boolean {
   try {
     const state = loadState(path);
+    // Unprocessed intents, as for the parent: a source change no hook recorded (a half-written
+    // last line) leaves `hasWork` true after a drain that reads nothing.
     return (
-      !state.suspended && !liveOwner(ownerPath(path)) && hasWork(path, state)
+      !state.suspended &&
+      !liveOwner(ownerPath(path)) &&
+      journalEntries(path, state.processed).length > 0 &&
+      hasWork(path, state)
     );
   } catch {
     return false;
