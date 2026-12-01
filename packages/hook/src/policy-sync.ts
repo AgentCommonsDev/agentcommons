@@ -31,6 +31,7 @@ const HARNESS = z.enum([
   "GEMINI_CLI",
   "PI",
   "ANTIGRAVITY",
+  "OPENCODE",
 ]);
 const SEVERITY = z.enum(["low", "medium", "high", "critical"]);
 

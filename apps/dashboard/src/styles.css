@@ -714,6 +714,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* Centres the cards on the connectors' meeting point (historyY in landing.tsx). */
+  margin-top: 13px;
 }
 .diagram-label {
   font-size: 9px;
@@ -1328,6 +1330,13 @@
     grid-template-columns: 1fr 1fr;
     width: 100%;
     gap: 9px;
+    margin-top: 0;
+  }
+  /* An odd last card (the label is the first child) sits centred under the pairs. */
+  .source-node:last-child:nth-child(even) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: calc(50% - 4.5px);
   }
   .diagram-label {
     grid-column: 1 / -1;

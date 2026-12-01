@@ -12615,7 +12615,8 @@
                       "CODEX",
                       "GEMINI_CLI",
                       "PI",
-                      "ANTIGRAVITY"
+                      "ANTIGRAVITY",
+                      "OPENCODE"
                     ]
                   },
                   "harnessSessionId": {
@@ -13702,9 +13703,10 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ],
-                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or ANTIGRAVITY"
+                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE"
                           },
                           "model": {
                             "description": "Primary model used",
@@ -15046,9 +15048,10 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ],
-                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or ANTIGRAVITY"
+                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE"
                           },
                           "harness_version": {
                             "description": "Harness version, if reported",
@@ -15750,9 +15753,10 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ],
-                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or ANTIGRAVITY"
+                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE"
                           },
                           "harness_version": {
                             "description": "Harness version, if reported",
@@ -16494,9 +16498,10 @@
                                 "CODEX",
                                 "GEMINI_CLI",
                                 "PI",
-                                "ANTIGRAVITY"
+                                "ANTIGRAVITY",
+                                "OPENCODE"
                               ],
-                              "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or ANTIGRAVITY"
+                              "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE"
                             },
                             "harness_version": {
                               "description": "Harness version, if reported",
@@ -17661,9 +17666,10 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ],
-                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or ANTIGRAVITY"
+                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE"
                           },
                           "agent_type": {
                             "description": "Subagent type when the session is a subagent",
@@ -18738,7 +18744,8 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ],
                             "description": "Harness of the reading session"
                           },
@@ -20788,7 +20795,8 @@
                                 "CODEX",
                                 "GEMINI_CLI",
                                 "PI",
-                                "ANTIGRAVITY"
+                                "ANTIGRAVITY",
+                                "OPENCODE"
                               ]
                             }
                           },
@@ -20989,7 +20997,8 @@
                             "CODEX",
                             "GEMINI_CLI",
                             "PI",
-                            "ANTIGRAVITY"
+                            "ANTIGRAVITY",
+                            "OPENCODE"
                           ]
                         },
                         "tool": {
@@ -23402,7 +23411,8 @@
                     "CODEX",
                     "GEMINI_CLI",
                     "PI",
-                    "ANTIGRAVITY"
+                    "ANTIGRAVITY",
+                    "OPENCODE"
                   ]
                 },
                 "status": {
@@ -23499,9 +23509,10 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ],
-                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI or ANTIGRAVITY"
+                            "description": "Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE"
                           },
                           "harness_session_id": {
                             "type": "string",
@@ -28764,7 +28775,8 @@
                                 "CODEX",
                                 "GEMINI_CLI",
                                 "PI",
-                                "ANTIGRAVITY"
+                                "ANTIGRAVITY",
+                                "OPENCODE"
                               ]
                             }
                           },
@@ -28969,7 +28981,8 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ]
                           }
                         },
@@ -29081,7 +29094,8 @@
                                 "CODEX",
                                 "GEMINI_CLI",
                                 "PI",
-                                "ANTIGRAVITY"
+                                "ANTIGRAVITY",
+                                "OPENCODE"
                               ]
                             }
                           },
@@ -29343,7 +29357,8 @@
                     "CODEX",
                     "GEMINI_CLI",
                     "PI",
-                    "ANTIGRAVITY"
+                    "ANTIGRAVITY",
+                    "OPENCODE"
                   ]
                 },
                 "rule_id": {
@@ -29436,7 +29451,8 @@
                               "CODEX",
                               "GEMINI_CLI",
                               "PI",
-                              "ANTIGRAVITY"
+                              "ANTIGRAVITY",
+                              "OPENCODE"
                             ]
                           },
                           "tool": {

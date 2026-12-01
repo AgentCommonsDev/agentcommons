@@ -2,8 +2,9 @@ import type { Harness } from "../schemas/common.js";
 
 /**
  * The field each harness's shell tool keeps its command in: Claude Code's `Bash`, Codex and
- * Gemini CLI's `run_shell_command` and pi's shell use `command`; Antigravity's `run_command`
- * uses `CommandLine` (Appendix A, 2026-11-28). Data, not a per-harness branch.
+ * Gemini CLI's `run_shell_command`, pi's shell and opencode's `bash` and `shell` use
+ * `command`; Antigravity's `run_command` uses `CommandLine` (Appendix A, 2026-11-28). Data,
+ * not a per-harness branch.
  */
 const COMMAND_FIELD: Readonly<Record<Harness, string>> = {
   CLAUDE_CODE: "command",
@@ -11,6 +12,7 @@ const COMMAND_FIELD: Readonly<Record<Harness, string>> = {
   GEMINI_CLI: "command",
   PI: "command",
   ANTIGRAVITY: "CommandLine",
+  OPENCODE: "command",
 };
 /**
  * The shell command a captured tool call carries, for policy evaluation, or null when it

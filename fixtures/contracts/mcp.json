@@ -1292,7 +1292,8 @@
                   "CODEX",
                   "GEMINI_CLI",
                   "PI",
-                  "ANTIGRAVITY"
+                  "ANTIGRAVITY",
+                  "OPENCODE"
                 ]
               },
               "status": {
@@ -2276,7 +2277,8 @@
                       "CODEX",
                       "GEMINI_CLI",
                       "PI",
-                      "ANTIGRAVITY"
+                      "ANTIGRAVITY",
+                      "OPENCODE"
                     ]
                   }
                 },
@@ -2409,7 +2411,8 @@
                   "CODEX",
                   "GEMINI_CLI",
                   "PI",
-                  "ANTIGRAVITY"
+                  "ANTIGRAVITY",
+                  "OPENCODE"
                 ]
               },
               "rule_id": {

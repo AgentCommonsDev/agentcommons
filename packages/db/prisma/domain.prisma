@@ -4,6 +4,7 @@ enum Harness {
   GEMINI_CLI
   PI
   ANTIGRAVITY
+  OPENCODE
 }
 
 enum SessionStatus {

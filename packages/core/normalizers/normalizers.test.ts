@@ -827,6 +827,7 @@ it("has one explicit adapter per supported harness and leaves unknown records ra
     "GEMINI_CLI",
     "PI",
     "ANTIGRAVITY",
+    "OPENCODE",
   ]);
   for (const normalizer of Object.values(NORMALIZERS))
     expect(

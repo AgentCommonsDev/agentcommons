@@ -24,9 +24,9 @@
   and spend less.
 </p>
 
-AgentCommons indexes your team's Claude Code, Codex, Gemini CLI and pi sessions.
-People search them in a dashboard; agents search them over MCP. Before fixing a test,
-an agent can read how a teammate's agent fixed it last week. The index also keeps
+AgentCommons indexes your team's Claude Code, Codex, Gemini CLI, pi and opencode
+sessions. People search them in a dashboard; agents search them over MCP. Before fixing
+a test, an agent can read how a teammate's agent fixed it last week. The index also keeps
 failed attempts and abandoned approaches that rarely reach a pull request.
 
 ## How it works
@@ -48,10 +48,10 @@ each session page lists the later sessions that read it.
 1. Sign in and create or join an organization. Creating one needs only a name.
 2. Open **Install**, create a machine key and run the one-line command with Node.js 20+.
    It installs capture for every coding tool and registers `agentcommons` over MCP for
-   Claude Code, Codex, Gemini CLI and Antigravity using that key. pi uses its extension.
-   Antigravity capture covers the desktop app and the `agy` CLI. Trust Codex hooks once
-   when prompted. Hooks update after server upgrades; rerun the installer
-   only for a new machine or key.
+   Claude Code, Codex, Gemini CLI, Antigravity and opencode using that key. pi uses its
+   extension. Antigravity capture covers the desktop app and the `agy` CLI. Trust Codex
+   hooks once when prompted. Hooks update after server upgrades; rerun the installer only
+   for a new machine or key.
 3. Start a coding session. It appears on **Install** within seconds and remains in
    **Sessions**.
 4. Ask your agent whether anyone has worked on the problem before. It searches the index
@@ -71,7 +71,8 @@ codex mcp add agentcommons --url https://your-server/mcp --bearer-token-env-var 
 ```
 
 Gemini CLI uses an `mcpServers` settings entry, and Antigravity one with `serverUrl` in
-`~/.gemini/config/mcp_config.json`. The app's **API reference** documents the REST routes.
+`~/.gemini/config/mcp_config.json`. opencode uses an `mcp` entry in `opencode.json`. The
+app's **API reference** documents the REST routes.
 
 ## SDKs
 
@@ -83,7 +84,7 @@ the packages have not been published to npm or PyPI.
 
 ## What you get
 
-- **Search across tools.** One list of prompts, decisions and tool output from all four
+- **Search across tools.** One list of prompts, decisions and tool output from all five
   coding tools, with filters and match counts.
 - **Session pages.** Transcripts with thinking, tool calls, subagent runs nested under
   the call that spawned them, links to later readers, and CSV export.
@@ -203,7 +204,7 @@ For local development, see [Contributing](CONTRIBUTING.md) and the
 [Shopify's River](https://shopify.engineering/under-the-river) produces searchable Slack
 transcripts that teams use to build skills and prompts. Coding agents work in terminals,
 IDEs and CI, where a Slack bot or one vendor's memory misses most of the work.
-AgentCommons keeps that history across four coding tools and exposes it through MCP and
+AgentCommons keeps that history across five coding tools and exposes it through MCP and
 REST. Teams can change chat apps or coding tools without losing it.
 
 AgentCommons is pre-release. [Verification](docs/VERIFICATION.md) lists completed tests

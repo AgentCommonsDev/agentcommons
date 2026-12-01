@@ -261,15 +261,32 @@ it("collects end observations in a detached worktree with committed and dirty fi
   );
 });
 // @req R-HRN-07 @req R-ARCH-06
-it("all five captured harness entries choose their reader, timeout, MCP shape, and a dependency-free artifact", () => {
+it("every captured harness entry chooses its reader, timeout, MCP shape, and a dependency-free artifact", () => {
   expect(Object.keys(HARNESSES)).toEqual([
     "claude",
     "codex",
     "gemini",
     "pi",
     "antigravity",
+    "opencode",
   ]);
   expect(HARNESSES.gemini.reader).toBe("json-document");
+  expect(HARNESSES.opencode.reader).toBe("json-document");
+  expect(HARNESSES.opencode.plugin?.path).toEqual([
+    ".config",
+    "opencode",
+    "plugin",
+    "agentcommons.js",
+  ]);
+  expect(HARNESSES.opencode.mcp("https://example.test/mcp", "ac_test")).toEqual(
+    {
+      type: "remote",
+      url: "https://example.test/mcp",
+      headers: { Authorization: "Bearer ac_test" },
+      oauth: false,
+      enabled: true,
+    },
+  );
   expect(HARNESSES.gemini.timeout).toBe(3000);
   expect(HARNESSES.pi.events.session_tree?.behavior).toBe("sync");
   expect(

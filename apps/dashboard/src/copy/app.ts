@@ -6,6 +6,7 @@ export const appCopy = {
     GEMINI_CLI: "Gemini CLI",
     PI: "pi",
     ANTIGRAVITY: "Antigravity",
+    OPENCODE: "opencode",
   },
   navigation: {
     label: "App navigation",

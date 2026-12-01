@@ -244,7 +244,7 @@ const terms: LegalDocument = {
     {
       heading: "The service",
       paragraphs: [
-        "AgentCommons captures coding-agent sessions from hooks installed in Claude Code, Codex, Gemini CLI, and pi, stores them per organization, redacts them before storage, and makes them searchable for people in a dashboard and for agents through MCP. Plans differ in the number of transcript records included each period, as described under Plans and billing.",
+        "AgentCommons captures coding-agent sessions from hooks installed in Claude Code, Codex, Gemini CLI, pi, and opencode, stores them per organization, redacts them before storage, and makes them searchable for people in a dashboard and for agents through MCP. Plans differ in the number of transcript records included each period, as described under Plans and billing.",
       ],
     },
     {

@@ -1,8 +1,10 @@
 import { statSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import * as z from "zod";
 import type { Harness } from "@agentcommons/core/schemas/common";
 import { isCode, jsonFiles, readJson } from "./files.js";
+import { opencodePlugin } from "./opencode-plugin.js";
 
 export const nativeHookSchema = z.looseObject({
   session_id: z.string().min(1),
@@ -48,6 +50,7 @@ export const cliHarnessSchema = z.enum([
   "gemini",
   "pi",
   "antigravity",
+  "opencode",
 ]);
 export type CliHarness = z.infer<typeof cliHarnessSchema>;
 export type ReaderKind = "jsonl-append" | "json-document";
@@ -174,7 +177,8 @@ export interface HarnessDefinition {
   binary: string;
   /**
    * Home-relative directories that mean the harness is installed even without `binary` on
-   * PATH: the Antigravity desktop app ships no CLI, and `agy` is optional.
+   * PATH: the Antigravity desktop app ships no CLI, and `agy` is optional; the opencode
+   * desktop app bundles its own engine and puts no `opencode` command on PATH.
    */
   homeMarkers?: readonly (readonly string[])[];
   processMarkers: readonly string[];
@@ -184,7 +188,17 @@ export interface HarnessDefinition {
   /** Instructions file this harness reads from a repository root; `hook.js guidance --repo` writes the §8.3 block there. */
   repositoryInstructionsFile: string;
   mcpConfigPath: readonly string[] | null;
-  configFormat: "json" | "toml" | "extension" | "antigravity";
+  configFormat: "json" | "toml" | "extension" | "antigravity" | "opencode";
+  /**
+   * A plugin file the installer writes (opencode): its home-relative `path`, its text for an
+   * installation directory, and the data-directory folder it keeps session documents in,
+   * which uninstall removes.
+   */
+  plugin?: {
+    path: readonly string[];
+    source(directory: string): string;
+    documents: readonly string[];
+  };
   /**
    * The MCP entry the installer writes. `key` is written literally where the client's IDE
    * host cannot expand `${VAR}` (Claude Code's `~/.claude.json`, Gemini's `settings.json`,
@@ -616,4 +630,77 @@ export const HARNESSES: Readonly<Record<CliHarness, HarnessDefinition>> = {
     },
     child: antigravitySubagent,
   },
+  opencode: {
+    id: "OPENCODE",
+    // One JSON document per session, written by the plugin from opencode's own store
+    // (SQLite); messages change in place while a turn runs.
+    reader: "json-document",
+    recordKeyFields: ["id"],
+    hookInput: (payload) => payload,
+    binary: "opencode",
+    homeMarkers: [[".config", "opencode"]],
+    processMarkers: ["opencode", "opencode-cli"],
+    configPath: [".config", "opencode", "opencode.json"],
+    // The plugin adds the guidance to the system prompt. A global AGENTS.md would stop
+    // opencode from reading ~/.claude/CLAUDE.md.
+    instructionsPath: null,
+    repositoryInstructionsFile: "AGENTS.md",
+    mcpConfigPath: [".config", "opencode", "opencode.json"],
+    mcpCommand: () => null,
+    mcp: (url, key) => ({
+      type: "remote",
+      url,
+      headers: { Authorization: `Bearer ${key}` },
+      oauth: false,
+      enabled: true,
+    }),
+    configFormat: "opencode",
+    // Both opencode generations load every plugin file in this folder.
+    plugin: {
+      path: [".config", "opencode", "plugin", "agentcommons.js"],
+      source: opencodePlugin,
+      documents: ["opencode"],
+    },
+    timeout: 3,
+    events: {
+      "session.start": { behavior: "start", always: true },
+      prompt: { behavior: "sync", always: true },
+      "tool.after": { behavior: "sync" },
+      idle: { behavior: "sync", always: true, settle: true },
+      "session.end": { behavior: "end", always: true },
+      "subagent.start": {
+        behavior: "sync",
+        always: true,
+        child: true,
+        childBehavior: "start",
+      },
+      "subagent.sync": { behavior: "sync", always: true, child: true },
+      "subagent.end": {
+        behavior: "sync",
+        always: true,
+        child: true,
+        childBehavior: "end",
+      },
+    },
+    // The plugin sends a child session's events on its parent and names the child.
+    child(event) {
+      return event.agent_id && event.agent_transcript_path
+        ? {
+            sessionId: event.agent_id,
+            transcriptPath: event.agent_transcript_path,
+            ...(event.agent_type ? { agentType: event.agent_type } : {}),
+          }
+        : null;
+    },
+  },
 };
+/**
+ * A harness path under the user's home. A path in `.config` follows `XDG_CONFIG_HOME`, as
+ * opencode does, unless the installer was pointed at another home (`--config-home`).
+ */
+export function harnessPath(home: string, path: readonly string[]): string {
+  const xdg = process.env.XDG_CONFIG_HOME;
+  return path[0] === ".config" && xdg && isAbsolute(xdg) && home === homedir()
+    ? join(xdg, ...path.slice(1))
+    : join(home, ...path);
+}

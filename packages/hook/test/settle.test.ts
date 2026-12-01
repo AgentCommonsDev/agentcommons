@@ -205,6 +205,7 @@ describe("post-turn settle", () => {
       gemini: ["AfterAgent"],
       pi: ["agent_end"],
       antigravity: ["Stop"],
+      opencode: ["idle"],
     });
   });
 });
