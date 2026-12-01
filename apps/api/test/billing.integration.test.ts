@@ -310,27 +310,31 @@ it("resets only the UTC-month interval while lifetime identities stay charged on
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     vi.setSystemTime(new Date(current.period_end));
-    expect(await usage(org.owner)).toMatchObject({
+    // Requests made after the jump start then; reusing the earlier contexts would audit a
+    // month-long request duration.
+    const later = { ...org.context, startedAt: Date.now() };
+    const owner = { ...org.owner, startedAt: Date.now() };
+    expect(await usage(owner)).toMatchObject({
       records_used: 0,
       remaining: 2,
       period_start: current.period_end,
     });
-    await capture(org.context, {
+    await capture(later, {
       ...input,
       batchId: randomUUID(),
       sentAt: new Date().toISOString(),
     });
-    expect(await ledger(org.context)).toBe(2);
-    await capture(org.context);
-    await capture(org.context);
-    await expect(capture(org.context)).rejects.toMatchObject({
+    expect(await ledger(later)).toBe(2);
+    await capture(later);
+    await capture(later);
+    await expect(capture(later)).rejects.toMatchObject({
       statusCode: 402,
     });
-    expect(await usage(org.owner)).toMatchObject({
+    expect(await usage(owner)).toMatchObject({
       records_used: 2,
       remaining: 0,
     });
-    expect(await ledger(org.context)).toBe(4);
+    expect(await ledger(later)).toBe(4);
   } finally {
     vi.useRealTimers();
   }
