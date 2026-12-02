@@ -108,7 +108,7 @@ export const traceViewCatalog: Readonly<
       role: "USER, ASSISTANT, TOOL_RESULT or SYSTEM",
       kind: "TEXT, THINKING, TOOL_USE, TOOL_RESULT or META",
       content:
-        "Redacted text of the block; tool results and metadata are stored as text",
+        "Redacted text of the block; tool results and metadata as text; TOOL_USE arguments are in tool_input",
       tool_name: "Tool called or answered, for TOOL_USE and TOOL_RESULT",
       tool_use_id: "Harness id pairing a tool call with its result",
       tool_input: "JSON input of a TOOL_USE block",

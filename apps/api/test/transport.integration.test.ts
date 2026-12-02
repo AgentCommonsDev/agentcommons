@@ -1028,7 +1028,7 @@ it("uses the official stateless MCP client with permission-filtered tools, struc
   expect(
     tools.tools.every((tool) =>
       tool.description?.startsWith(
-        "Use this to check prior work before changing code",
+        "Use this to check whether earlier sessions already worked on what your task names",
       ),
     ),
   ).toBe(true);

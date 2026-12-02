@@ -2,7 +2,7 @@
 
 Date: 2026-09-09
 Status: Accepted. Replaces the governing sentence of §8.2 and the §8.3 snippet as they
-stood since ADR 0053; the catalog budget of ADR 0053 stands.
+stood since ADR 0053; the catalog budget of ADR 0053 stands. The guidance text was amended by ADR 0108.
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 Date: 2026-09-11
 Status: Accepted. Amends ADR 0057 decision 3 ("Teams add nothing to repositories") and
-extends §6.2 with the only stdout a hook writes.
+extends §6.2 with the only stdout a hook writes. The hint wording was amended by ADR 0108.
 
 ## Context
 

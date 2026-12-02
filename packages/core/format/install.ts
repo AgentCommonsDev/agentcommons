@@ -72,23 +72,30 @@ const INDEXED: Record<GuidanceScope, string> = {
   repository:
     "Past agent sessions on this repository and across its organization are indexed in AgentCommons (MCP server `agentcommons`: search, get, sql). Sessions on machines with the AgentCommons hook are recorded automatically.",
 };
-const SEARCH_FIRST =
-  "Before you change code, search it for the test, file or error you were given: an earlier session often holds the root cause, the library the team chose or the exact value. Use it too when the user asks about prior work; anything beyond a quick lookup runs in a subagent that brings back only findings and session ids.";
+/**
+ * When to look, in the words every surface shares: the global and repository blocks (§8.3)
+ * and the server instructions (ADR 0108).
+ */
+export const recallGuidance =
+  "Before you start, consider checking whether earlier sessions already worked on what your task names: the environment, feature, customer, PR, ticket or decision. Search for it in plain words (filter by `user_email` or `since` when you know them), or use `sql` on `sessions` to see who worked on it and when. Skip this for self-contained tasks.";
+const ALSO_WHEN_ASKED =
+  "Use AgentCommons too when the user asks about prior work; anything beyond a quick lookup runs in a subagent that brings back only findings and session ids.";
 const WITHOUT_SERVER =
   "If this machine has no `agentcommons` MCP server, tell the user once that the AgentCommons install is missing and continue without it.";
 /**
- * The guidance in the two files an agent reads before its first edit. The machine text is
+ * The guidance in the two files an agent reads before it starts. The machine text is
  * what the installer writes into each harness's global instructions file (`~/.claude/CLAUDE.md`,
  * `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`) and the pi extension adds to pi's system
  * prompt; the repository text is the same guidance framed for a project's `AGENTS.md`
  * (`CLAUDE.md` and `GEMINI.md` as symlinks or copies), where a teammate's machine may not
  * have the install. The MCP server instructions and the `search` description carry the same
- * guidance (spec §8.2, §8.3, ADR 0057, ADR 0069).
+ * guidance (spec §8.2, §8.3, ADR 0057, ADR 0069, ADR 0108).
  */
 export function agentInstructionsFor(scope: GuidanceScope): string {
   const sentences = [
     INDEXED[scope],
-    SEARCH_FIRST,
+    recallGuidance,
+    ALSO_WHEN_ASKED,
     ...(scope === "repository" ? [WITHOUT_SERVER] : []),
   ];
   // A blank line after the heading: well-formed markdown that prettier leaves as it is.

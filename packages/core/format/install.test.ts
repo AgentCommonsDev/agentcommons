@@ -11,6 +11,7 @@ import {
   guidanceBlock,
   guidanceMarkers,
   markedBlock,
+  recallGuidance,
   repositoryInstructions,
 } from "./install.js";
 
@@ -42,9 +43,8 @@ describe("installation command", () => {
 describe("agent guidance", () => {
   // @req R-INST-07
   it("frames one search-first text for a machine and for a repository inside the same markers", () => {
-    const shared =
-      "Before you\nchange code, search it for the test, file or error you were given: an earlier session";
-    expect(agentInstructions).toContain(shared);
+    // ADR 0108: both blocks carry the one sentence the server instructions carry too.
+    expect(agentInstructions.replaceAll("\n", " ")).toContain(recallGuidance);
     expect(agentInstructionsFor("machine")).toBe(agentInstructions);
     // A blank line after the heading, as prettier prints a heading followed by a paragraph.
     expect(
@@ -54,9 +54,9 @@ describe("agent guidance", () => {
     ).toBe(true);
     expect(agentInstructions.startsWith("## AgentCommons\n\nPast")).toBe(true);
     expect(repositoryInstructions.replaceAll("\n", " ")).toContain(
-      shared.replaceAll("\n", " "),
+      recallGuidance,
     );
-    expect(repositoryInstructions).toContain(
+    expect(repositoryInstructions.replaceAll("\n", " ")).toContain(
       "If this machine has no `agentcommons` MCP server",
     );
     for (const line of repositoryInstructions.split("\n"))

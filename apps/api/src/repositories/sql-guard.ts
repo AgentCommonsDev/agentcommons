@@ -1,4 +1,8 @@
-import { guardTraceSql, TraceSqlError } from "@agentcommons/core/sql";
+import {
+  columnsQuery,
+  guardTraceSql,
+  TraceSqlError,
+} from "@agentcommons/core/sql";
 import { ClickHouseError } from "@agentcommons/traces";
 import {
   embeddingsDisabledMessage,
@@ -6,6 +10,9 @@ import {
 } from "../embeddings/settings.js";
 import { ServiceError } from "../services/context.js";
 import { traceQueryUnavailable, traceReadFailure } from "./read-failure.js";
+
+/** Ends every invalid or rejected query error (§7.4): the query that lists a view's columns. */
+const listColumns = `List a view's columns with ${columnsQuery("sessions")}, naming the view you query.`;
 
 /** A SQL tool failure; the REST mapper reads `position`, null when no source location applies. */
 export function sqlError(
@@ -36,7 +43,7 @@ export function guardSql(
     throw sqlError(
       400,
       "SQL_REJECTED",
-      `${error.message} Query schema_columns for available columns.`,
+      `${error.message} ${listColumns}`,
       error.position,
     );
   }
@@ -123,9 +130,5 @@ export function queryFailure(error: unknown): ServiceError {
     failure.cause = error;
     return failure;
   }
-  return sqlError(
-    400,
-    "QUERY_INVALID",
-    `${message} Query schema_columns for available columns.`,
-  );
+  return sqlError(400, "QUERY_INVALID", `${message} ${listColumns}`);
 }

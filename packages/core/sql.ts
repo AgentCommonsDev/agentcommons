@@ -59,14 +59,21 @@ export {
   type TraceViewDescription,
 } from "./schema-catalog.js";
 
+/** Lists one view's columns: the query invalid-query errors and the `sql` description name (ADR 0108). */
+export const columnsQuery = (view: string) =>
+  `SELECT column_name, data_type FROM schema_columns WHERE view_name = '${view}'`;
+
 /** Reviewed scalar/aggregate functions; never table, network or file functions. */
 export const traceSqlFunctions = [
   "count",
+  "countDistinct",
   "countIf",
   "sum",
   "sumIf",
   "min",
+  "minIf",
   "max",
+  "maxIf",
   "avg",
   "avgIf",
   "uniq",
@@ -182,10 +189,13 @@ export const traceSqlFunctions = [
   "toDayOfMonth",
   "toDayOfWeek",
   "toHour",
+  "toIntervalSecond",
+  "toIntervalMinute",
+  "toIntervalHour",
   "toIntervalDay",
   "toIntervalWeek",
   "toIntervalMonth",
-  "toIntervalSecond",
+  "toIntervalYear",
   "parseDateTimeBestEffort",
   "toString",
   "toUUID",

@@ -4785,7 +4785,7 @@ export interface operations {
         kinds?: ("TEXT" | "THINKING" | "TOOL_USE" | "TOOL_RESULT" | "META")[];
         /** @description Response format: json, or csv for a text/csv export */
         format?: "json" | "csv";
-        /** @description Response budget of one page in bytes, 32768 to 262144; each message slice is bounded to one eighth of it */
+        /** @description Response budget of one page in bytes, 32768 to 262144; each message slice is bounded to 1/4 of it */
         page_bytes?: number;
         /** @description Compute and return the session header; false answers header: null for a reader that already holds it, so a later page costs only its messages */
         header?: boolean;
@@ -4992,7 +4992,7 @@ export interface operations {
                * @enum {string}
                */
               kind: "TEXT" | "THINKING" | "TOOL_USE" | "TOOL_RESULT" | "META";
-              /** @description Redacted text of the block; tool results and metadata are stored as text */
+              /** @description Redacted text of the block; tool results and metadata as text; TOOL_USE arguments are in tool_input */
               content: string;
               /** @description Set when this message's content is bounded here; to read the rest, call get with from and to set to this seq and cursor set to this value */
               content_cursor: {

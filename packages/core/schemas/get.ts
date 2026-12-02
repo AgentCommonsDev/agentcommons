@@ -72,20 +72,6 @@ const rangeSchema = z
       });
   });
 /**
- * The byte budget of one `get` page (§7.3): the 32 KB agent default, or up to the 256 KB
- * REST page cap for a reader that pages a whole transcript, such as the dashboard. Each
- * message slice within a page is bounded to one eighth of the budget.
- */
-export const pageBytesSchema = z
-  .number()
-  .int()
-  .min(responseBytes.read)
-  .max(responseBytes.page)
-  .default(responseBytes.read)
-  .describe(
-    `Response budget of one page in bytes, ${String(responseBytes.read)} to ${String(responseBytes.page)}; each message slice is bounded to one eighth of it`,
-  );
-/**
  * Share of the page one message's `content` may take: a quarter (8 KB at the 32 KB agent
  * page, 64 KB at the 256 KB dashboard page), so a tool result reads whole far more often
  * than at the old eighth while a page still holds several messages. Harness housekeeping
@@ -96,6 +82,20 @@ const sliceShare: Record<"default" | "META", number> = {
   default: 1 / 4,
   META: 1 / 32,
 };
+/**
+ * The byte budget of one `get` page (§7.3): the 32 KB agent default, or up to the 256 KB
+ * REST page cap for a reader that pages a whole transcript, such as the dashboard. Each
+ * message slice within a page is bounded by `contentSliceBytes`.
+ */
+export const pageBytesSchema = z
+  .number()
+  .int()
+  .min(responseBytes.read)
+  .max(responseBytes.page)
+  .default(responseBytes.read)
+  .describe(
+    `Response budget of one page in bytes, ${String(responseBytes.read)} to ${String(responseBytes.page)}; each message slice is bounded to 1/${String(1 / sliceShare.default)} of it`,
+  );
 /** The longest `content` slice one page carries for a message of `kind` under `pageBytes`. */
 export const contentSliceBytes = (pageBytes: number, kind?: MessageKind) =>
   pageBytes * (kind === "META" ? sliceShare.META : sliceShare.default);
