@@ -36,9 +36,9 @@ failed attempts and abandoned approaches that rarely reach a pull request.
 2. **Search.** Find prompts, decisions and tool output across coding tools, open the
    source session, or query the index with SQL and dashboards.
 3. **Recall.** Agents get `search`, `get` and `sql` over MCP, plus a global instruction
-   to search before changing code. Claude Code, Codex and Gemini CLI hooks name earlier
-   sessions when a prompt matches work in the same repository. Claude Code and Gemini
-   CLI also get an overview of recent sessions at startup.
+   to check earlier sessions on the work a task names. Claude Code, Codex and Gemini CLI
+   hooks name earlier sessions when a prompt matches work in the same repository. Claude
+   Code and Gemini CLI also get an overview of recent sessions at startup.
 
 Session links track which earlier work an agent reads. Home shows the reuse rate;
 each session page lists the later sessions that read it.

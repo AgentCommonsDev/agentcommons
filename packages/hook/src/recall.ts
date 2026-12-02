@@ -257,7 +257,7 @@ export function rankRecent(recent: readonly RecentSession[]): RecentSession[] {
 }
 /** The generic nudge: a count and the repository name the hook already knows. */
 export function recallHintText(repoName: string, sessions: number): string {
-  return `${String(sessions)} prior AgentCommons session${sessions === 1 ? "" : "s"} touch ${repoName}; search them before changing code (search, get, sql over MCP).`;
+  return `${String(sessions)} prior AgentCommons session${sessions === 1 ? "" : "s"} touch ${repoName}; search them for what your task names (search, get, sql over MCP).`;
 }
 /** The session overview given once, at session start, distilled and ranked by what is worth opening. */
 export function startHintText(
@@ -269,7 +269,7 @@ export function startHintText(
   const listed = rankRecent(recent)
     .slice(0, HINT_SESSIONS)
     .map((s) => distill(s, now));
-  return `AgentCommons has ${plural(sessions, "indexed session")} on ${repoName}${listed.length ? `; worth opening: ${listed.join("; ")}` : ""}. Before changing code, search them for the test, file or error you were given (search over MCP), then read a hit with get and cite its session_id.`;
+  return `AgentCommons has ${plural(sessions, "indexed session")} on ${repoName}${listed.length ? `; worth opening: ${listed.join("; ")}` : ""}. Before you start, consider searching them for what your task names (search over MCP), then read a hit with get and cite its session_id.`;
 }
 /** The prompt-specific hint: the cached sessions whose titles match this prompt, distilled. */
 export function matchedHintText(
@@ -277,7 +277,7 @@ export function matchedHintText(
   matches: readonly RecentSession[],
   now: Date,
 ): string {
-  return `AgentCommons: ${plural(matches.length, "prior session")} on ${repoName} match this prompt: ${matches.map((s) => distill(s, now)).join("; ")}. Read them with get before changing code; search finds more.`;
+  return `AgentCommons: ${plural(matches.length, "prior session")} on ${repoName} match this prompt: ${matches.map((s) => distill(s, now)).join("; ")}. Open one with get if it covers the same work; search finds more.`;
 }
 /** Said once per session instead of any search hint when the harness cannot reach the server. */
 export function repairHintText(

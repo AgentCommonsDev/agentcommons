@@ -74,7 +74,8 @@ const rangeSchema = z
 /**
  * The byte budget of one `get` page (§7.3): the 32 KB agent default, or up to the 256 KB
  * REST page cap for a reader that pages a whole transcript, such as the dashboard. Each
- * message slice within a page is bounded to one eighth of the budget.
+ * message slice within a page is bounded to a quarter of the budget (a META slice to one
+ * thirty-second, `contentSliceBytes`).
  */
 export const pageBytesSchema = z
   .number()
@@ -83,7 +84,7 @@ export const pageBytesSchema = z
   .max(responseBytes.page)
   .default(responseBytes.read)
   .describe(
-    `Response budget of one page in bytes, ${String(responseBytes.read)} to ${String(responseBytes.page)}; each message slice is bounded to one eighth of it`,
+    `Response budget of one page in bytes, ${String(responseBytes.read)} to ${String(responseBytes.page)}; each message slice is bounded to a quarter of it`,
   );
 /**
  * Share of the page one message's `content` may take: a quarter (8 KB at the 32 KB agent

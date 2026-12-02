@@ -1018,7 +1018,7 @@ context that session receives is one repair notice naming the file, the cause an
   or path, with the prompt; stopwords ignored; prompt bounded to 4 KB), the **matched
   hint** names them with title, age and `get <session_id>`, each session once per
   session; otherwise the count-and-repository nudge "<N> prior AgentCommons sessions
-  touch <repo_name>; search them before changing code (search, get, sql over MCP)." on
+  touch <repo_name>; search them for what your task names (search, get, sql over MCP)." on
   the first prompt of a session that had no overview and then every 25 prompts
   (R-CAP-20).
 
@@ -2024,22 +2024,25 @@ questions it answers ("has anyone…", "why does…", "how did we…"), tells th
 to 4 specific words from its task in `query` because every word must match, names the
 accepted `repo_name` forms and points at `get`; `get` opens the best hit; `sql` answers
 what search cannot. Each description with the governing sentence stays under 1,200 bytes
-(measured 2026-09-11: 1,086, 871 and 1,160; the default catalog is 9,398 bytes). Claude Code 2.1.266 hands the model a tool
+(measured 2026-12-01: 1,119, 903 and 1,156; the default catalog was 9,398 bytes on 2026-09-11). Claude Code 2.1.266 hands the model a tool
 result's `structuredContent` JSON, not its text rendering (Appendix A), so the text form
 serves other clients and people; guidance for the agent belongs in the descriptions and
 the hint, not in result text.
 
 Search, get, SQL and administrative history descriptions open with this governing sentence:
-_"Use this to check prior work before changing code, and whenever the user asks about
-earlier sessions; run long investigations in a subagent that returns only findings with
-session ids."_ The `search` description then names the trigger concretely (start with the
-test name, file path or error you were given; an earlier session often holds the root
-cause, the library the team chose or the exact value). `initialize` returns the same
-guidance as the server `instructions` field, which Claude Code places in its system
-prompt; the transport contract test asserts both. Recall has to be organic: an agent given
-an ordinary task ("the auth test is flaky again") must decide to look on its own, so no
-description says "only when the user asks" (the previous wording, which stopped every
-harness from searching; §16.2 organic recall stage).
+_"Use this to check whether earlier sessions already worked on what your task names, and
+whenever the user asks about earlier sessions; run long investigations in a subagent that
+returns only findings with session ids."_ The `search` description then names what to look
+for (the environment, feature, customer, PR, ticket or decision the task names, in 2 to 4
+plain words, narrowed by `user_email` and `since` when the agent knows who or when).
+`initialize` returns the same guidance as the server `instructions` field, which Claude Code
+places in its system prompt; the transport contract test asserts both. Recall has to be
+organic: an agent given an ordinary task must decide to look on its own, so no description
+says "only when the user asks" (the previous wording, which stopped every harness from
+searching; §16.2 organic recall stage). The guidance asks the agent to consider looking and
+to skip self-contained tasks, because measured use showed look-ups by test name, file path
+or error rarely paid off while recalling what earlier sessions did on the same work did
+(ADR 0108).
 
 Dashboard tools instead open with "Use this when the user asks to view, build or change
 dashboards." They retain the same current-organization authorization; `dashboard_save`
@@ -2087,10 +2090,12 @@ agent reads at different moments (global instructions, `initialize`, `tools/list
 
 Past agent sessions for this organization are indexed in AgentCommons (MCP server
 `agentcommons`: search, get, sql). This session is recorded automatically. Before you
-change code, search it for the test, file or error you were given: an earlier session
-often holds the root cause, the library the team chose or the exact value. Use it too
-when the user asks about prior work; anything beyond a quick lookup runs in a subagent
-that brings back only findings and session ids.
+start, consider checking whether earlier sessions already worked on what your task
+names: the environment, feature, customer, PR, ticket or decision. Search for it in
+plain words (filter by `user_email` or `since` when you know them), or use `sql` on
+`sessions` to see who worked on it and when. Skip this for self-contained tasks. Use
+AgentCommons too when the user asks about prior work; anything beyond a quick lookup
+runs in a subagent that brings back only findings and session ids.
 ```
 
 **Repository block.** The same guidance framed for a project (`repositoryInstructions`,
@@ -2107,12 +2112,15 @@ It tells an agent without the `agentcommons` server to say so once:
 
 Past agent sessions on this repository and across its organization are indexed in
 AgentCommons (MCP server `agentcommons`: search, get, sql). Sessions on machines with
-the AgentCommons hook are recorded automatically. Before you change code, search it for
-the test, file or error you were given: an earlier session often holds the root cause,
-the library the team chose or the exact value. Use it too when the user asks about prior
-work; anything beyond a quick lookup runs in a subagent that brings back only findings
-and session ids. If this machine has no `agentcommons` MCP server, tell the user once
-that the AgentCommons install is missing and continue without it.
+the AgentCommons hook are recorded automatically. Before you start, consider checking
+whether earlier sessions already worked on what your task names: the environment,
+feature, customer, PR, ticket or decision. Search for it in plain words (filter by
+`user_email` or `since` when you know them), or use `sql` on `sessions` to see who
+worked on it and when. Skip this for self-contained tasks. Use AgentCommons too when the
+user asks about prior work; anything beyond a quick lookup runs in a subagent that
+brings back only findings and session ids. If this machine has no `agentcommons` MCP
+server, tell the user once that the AgentCommons install is missing and continue without
+it.
 ```
 
 The recall hint (§6.2) is the fourth surface, from the capture hook: a distilled session overview
@@ -4101,7 +4109,7 @@ the byte budgets of §8.2.
 [
   {
     "name": "search",
-    "description": "Use this to check prior work before changing code, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions about a test, file, error, library or value: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions and before any change. Put 2 to 4 specific words from your task in query (a test name, file path, identifier, error text or component); every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions about what your task names (an environment, feature, customer, PR, ticket or decision): the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4405,7 +4413,7 @@ the byte budgets of §8.2.
   },
   {
     "name": "get",
-    "description": "Use this to check prior work before changing code, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit: a header (who ran it, harness, model, repository, branch, start, end, status, message, tool call, token, file, commit and reuse counts, tools_used, root_session_id, parent and child sessions) and its messages in seq order with role, kind, tool_name, tool_use_id and content. Each child ref carries parent_tool_use_id, the tool_use_id of the TOOL_USE message here that spawned it (null when unrecorded), so a subagent run reads in place under its call. Bound a range with from/to; when next is not null, pass it as cursor. Example, the first 40 messages: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"from\":0,\"to\":40}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit: a header (who ran it, harness, model, repository, branch, start, end, status, message, tool call, token, file, commit and reuse counts, tools_used, root_session_id, parent and child sessions) and its messages in seq order with role, kind, tool_name, tool_use_id and content. Each child ref carries parent_tool_use_id, the tool_use_id of the TOOL_USE message here that spawned it (null when unrecorded), so a subagent run reads in place under its call. Bound a range with from/to; when next is not null, pass it as cursor. Example, the first 40 messages: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"from\":0,\"to\":40}.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4475,7 +4483,7 @@ the byte budgets of §8.2.
   },
   {
     "name": "sql",
-    "description": "Use this to check prior work before changing code, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Answer questions search cannot, with one read-only ClickHouse SELECT over api_ro: who worked on a repository, which sessions touched a file, counts over time. Views: sessions (session metadata); messages (normalized messages); session_files (observed files: path, ops); session_observed_commits (commit observations); session_observed_branches; session_tools (tool counts); users (visible contributors); installations (visible devices); repos (visible repository counts); schema_columns (column descriptions); schema_functions (function descriptions). search_messages(q='words') returns uncapped session_id,seq,rank. Discover columns with SELECT * FROM schema_columns WHERE view_name = 'sessions' and every table function this organization can use with SELECT * FROM schema_functions. Limits: 500 rows, 5 seconds. Example, the newest sessions of one repository: {\"sql\":\"SELECT session_id,title,started_at FROM sessions WHERE repo_name = 'github.com/acme/orders-api' ORDER BY started_at DESC LIMIT 20\"}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Answer questions search cannot, with one read-only ClickHouse SELECT over api_ro: who worked on a repository, which sessions touched a file, counts over time. Views: sessions, messages, session_files, session_observed_commits, session_observed_branches, session_tools, users, installations, repos, schema_columns, schema_functions. search_messages(q='words') returns uncapped session_id,seq,rank. Read message text only for literal session_id values or search_messages rows; scanning messages.content across sessions exceeds the memory limit. A TOOL_USE's arguments are in tool_input. Discover columns with SELECT * FROM schema_columns WHERE view_name = 'sessions' and table functions with SELECT * FROM schema_functions. Limits: 500 rows, 5 seconds. Example, the newest sessions of one repository: {\"sql\":\"SELECT session_id,title,started_at FROM sessions WHERE repo_name = 'github.com/acme/orders-api' ORDER BY started_at DESC LIMIT 20\"}.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4690,7 +4698,7 @@ the byte budgets of §8.2.
   },
   {
     "name": "set_visibility",
-    "description": "Use this to check prior work before changing code, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Change session visibility between PUBLIC and PRIVATE with a reason. Private sessions are visible to organization admins only.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Change session visibility between PUBLIC and PRIVATE with a reason. Private sessions are visible to organization admins only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4718,7 +4726,7 @@ the byte budgets of §8.2.
   },
   {
     "name": "purge",
-    "description": "Use this to check prior work before changing code, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Permanently remove session contents and retain its tombstone. Supply a reason.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Permanently remove session contents and retain its tombstone. Supply a reason.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4742,7 +4750,7 @@ the byte budgets of §8.2.
   },
   {
     "name": "audit",
-    "description": "Use this to check prior work before changing code, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Read this organization's audit events using exact identifiers and UTC time bounds.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Read this organization's audit events using exact identifiers and UTC time bounds.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4823,7 +4831,7 @@ the byte budgets of §8.2.
   },
   {
     "name": "status",
-    "description": "Use this to check prior work before changing code, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Read this organization's ingestion, redaction, and background job status.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Read this organization's ingestion, redaction, and background job status.",
     "inputSchema": {
       "type": "object",
       "properties": {},

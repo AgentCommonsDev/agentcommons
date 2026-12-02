@@ -37,7 +37,8 @@ class GetSessionsIdResponse200MessagesItem:
             out shows gaps
         role (GetSessionsIdResponse200MessagesItemRole): USER, ASSISTANT, TOOL_RESULT or SYSTEM
         kind (GetSessionsIdResponse200MessagesItemKind): TEXT, THINKING, TOOL_USE, TOOL_RESULT or META
-        content (str): Redacted text of the block; tool results and metadata are stored as text
+        content (str): Redacted text of the block; tool results and metadata as text; TOOL_USE arguments are in
+            tool_input
         content_cursor (GetSessionsIdResponse200MessagesItemContentCursorType0 | None): Set when this message's content
             is bounded here; to read the rest, call get with from and to set to this seq and cursor set to this value
         tool_name (None | str): Tool called or answered, for TOOL_USE and TOOL_RESULT

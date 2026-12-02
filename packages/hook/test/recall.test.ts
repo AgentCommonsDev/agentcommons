@@ -207,7 +207,7 @@ describe("recall hint", () => {
       },
     });
     expect(recallHintText(REPO, 1)).toBe(
-      "1 prior AgentCommons session touch github.com/acme/widgets; search them before changing code (search, get, sql over MCP).",
+      "1 prior AgentCommons session touch github.com/acme/widgets; search them for what your task names (search, get, sql over MCP).",
     );
   });
 
@@ -245,7 +245,7 @@ describe("recall hint", () => {
     const expected = startHintText(REPO, 14, recent, NOW);
     expect(overview).toBe(hookContextOutput("SessionStart", expected));
     expect(expected).toBe(
-      'AgentCommons has 14 indexed sessions on github.com/acme/widgets; worth opening: "Fix the inventory timeout in src/inventory.js" (1 day ago, get 01a08fd7-9907-72a3-9135-80162670d93a); "Retry payments the way the provider requires" (2 days ago, get 01a08fd7-9667-7163-a987-86201f0e0eb3); "Fake clock for the TTL cache test" (3 days ago, get 01a08fd7-93e7-7257-84df-b7f4f8ba44dd). Before changing code, search them for the test, file or error you were given (search over MCP), then read a hit with get and cite its session_id.',
+      'AgentCommons has 14 indexed sessions on github.com/acme/widgets; worth opening: "Fix the inventory timeout in src/inventory.js" (1 day ago, get 01a08fd7-9907-72a3-9135-80162670d93a); "Retry payments the way the provider requires" (2 days ago, get 01a08fd7-9667-7163-a987-86201f0e0eb3); "Fake clock for the TTL cache test" (3 days ago, get 01a08fd7-93e7-7257-84df-b7f4f8ba44dd). Before you start, consider searching them for what your task names (search over MCP), then read a hit with get and cite its session_id.',
     );
     // Once per session: a resume's SessionStart is silent.
     expect(
@@ -311,7 +311,7 @@ describe("recall hint", () => {
       ),
     );
     expect(matchedHintText(REPO, [recent[0] as RecentSession], NOW)).toBe(
-      'AgentCommons: 1 prior session on github.com/acme/widgets match this prompt: "Fix the inventory timeout in src/inventory.js" (1 day ago, get 01a08fd7-9907-72a3-9135-80162670d93a). Read them with get before changing code; search finds more.',
+      'AgentCommons: 1 prior session on github.com/acme/widgets match this prompt: "Fix the inventory timeout in src/inventory.js" (1 day ago, get 01a08fd7-9907-72a3-9135-80162670d93a). Open one with get if it covers the same work; search finds more.',
     );
     // The same session is never named twice; a prompt on another topic is a plain nudge only when due.
     expect(prompt("The inventory timeout again, please.")).toBeNull();

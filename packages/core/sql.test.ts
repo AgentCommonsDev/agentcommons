@@ -20,6 +20,25 @@ it("validates native ClickHouse SELECT, CTE, JSON, aggregate and window syntax a
     expect(parseTraceSql(guardTraceSql(sql))).toHaveLength(1);
 });
 
+// @req R-SQL-02
+it("admits the counting and interval forms agents write, as the functions they name (ADR 0108)", () => {
+  for (const [sql, functions] of [
+    ["SELECT count(DISTINCT user_id) FROM sessions", ["countDistinct("]],
+    [
+      "SELECT maxIf(started_at, harness = 'CODEX') AS a, minIf(started_at, harness = 'CODEX') AS b FROM sessions",
+      ["maxIf(", "minIf("],
+    ],
+    [
+      "SELECT count() FROM sessions WHERE started_at > now() - INTERVAL 6 HOUR AND started_at < now() - INTERVAL 30 MINUTE AND started_at > now() - INTERVAL 1 YEAR",
+      ["toIntervalHour(6)", "toIntervalMinute(30)", "toIntervalYear(1)"],
+    ],
+  ] as const) {
+    const executed = guardTraceSql(sql);
+    for (const name of functions) expect(executed, sql).toContain(name);
+    expect(guardTraceSql(executed), sql).toBe(executed);
+  }
+});
+
 // @req R-SQL-01 @req R-SQL-02
 it("rejects settings, caller parameters, network and file access, hidden tables and nested escapes", () => {
   for (const sql of [

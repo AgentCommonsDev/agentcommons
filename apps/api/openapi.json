@@ -16429,7 +16429,7 @@
             "in": "query",
             "name": "page_bytes",
             "required": false,
-            "description": "Response budget of one page in bytes, 32768 to 262144; each message slice is bounded to one eighth of it"
+            "description": "Response budget of one page in bytes, 32768 to 262144; each message slice is bounded to a quarter of it"
           },
           {
             "schema": {
@@ -17056,7 +17056,7 @@
                           },
                           "content": {
                             "type": "string",
-                            "description": "Redacted text of the block; tool results and metadata are stored as text"
+                            "description": "Redacted text of the block; tool results and metadata as text; TOOL_USE arguments are in tool_input"
                           },
                           "content_cursor": {
                             "anyOf": [

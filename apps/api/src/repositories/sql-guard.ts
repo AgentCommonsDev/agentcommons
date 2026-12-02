@@ -36,7 +36,7 @@ export function guardSql(
     throw sqlError(
       400,
       "SQL_REJECTED",
-      `${error.message} Query schema_columns for available columns.`,
+      `${error.message} List a view's columns with SELECT column_name, data_type FROM schema_columns WHERE view_name = '<view>'.`,
       error.position,
     );
   }
@@ -126,6 +126,6 @@ export function queryFailure(error: unknown): ServiceError {
   return sqlError(
     400,
     "QUERY_INVALID",
-    `${message} Query schema_columns for available columns.`,
+    `${message} List a view's columns with SELECT column_name, data_type FROM schema_columns WHERE view_name = '<view>'.`,
   );
 }

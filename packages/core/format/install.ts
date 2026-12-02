@@ -73,7 +73,7 @@ const INDEXED: Record<GuidanceScope, string> = {
     "Past agent sessions on this repository and across its organization are indexed in AgentCommons (MCP server `agentcommons`: search, get, sql). Sessions on machines with the AgentCommons hook are recorded automatically.",
 };
 const SEARCH_FIRST =
-  "Before you change code, search it for the test, file or error you were given: an earlier session often holds the root cause, the library the team chose or the exact value. Use it too when the user asks about prior work; anything beyond a quick lookup runs in a subagent that brings back only findings and session ids.";
+  "Before you start, consider checking whether earlier sessions already worked on what your task names: the environment, feature, customer, PR, ticket or decision. Search for it in plain words (filter by `user_email` or `since` when you know them), or use `sql` on `sessions` to see who worked on it and when. Skip this for self-contained tasks. Use AgentCommons too when the user asks about prior work; anything beyond a quick lookup runs in a subagent that brings back only findings and session ids.";
 const WITHOUT_SERVER =
   "If this machine has no `agentcommons` MCP server, tell the user once that the AgentCommons install is missing and continue without it.";
 /**

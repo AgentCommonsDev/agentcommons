@@ -43,8 +43,10 @@ describe("agent guidance", () => {
   // @req R-INST-07
   it("frames one search-first text for a machine and for a repository inside the same markers", () => {
     const shared =
-      "Before you\nchange code, search it for the test, file or error you were given: an earlier session";
-    expect(agentInstructions).toContain(shared);
+      "Before you start, consider checking whether earlier sessions already worked on what your task names: the environment, feature, customer, PR, ticket or decision.";
+    expect(agentInstructions.replaceAll("\n", " ")).toContain(shared);
+    // ADR 0108: the guidance names what to look for, not a test, file or error.
+    expect(agentInstructions).not.toMatch(/test, file or error/);
     expect(agentInstructionsFor("machine")).toBe(agentInstructions);
     // A blank line after the heading, as prettier prints a heading followed by a paragraph.
     expect(
@@ -56,7 +58,7 @@ describe("agent guidance", () => {
     expect(repositoryInstructions.replaceAll("\n", " ")).toContain(
       shared.replaceAll("\n", " "),
     );
-    expect(repositoryInstructions).toContain(
+    expect(repositoryInstructions.replaceAll("\n", " ")).toContain(
       "If this machine has no `agentcommons` MCP server",
     );
     for (const line of repositoryInstructions.split("\n"))
