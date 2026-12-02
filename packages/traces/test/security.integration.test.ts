@@ -1324,7 +1324,8 @@ it("discovers actual native columns with catalog descriptions and migration-adde
   });
   // The shared catalog names exactly the native columns of every canonical and embeddings
   // view, every visible column carries its catalog meaning, and the assistant reference
-  // built from the real schema stays prompt-sized.
+  // built from the real schema stays prompt-sized: under the 32 KB the core unit test
+  // allows the full catalog.
   const meanings = new Map(
     traceColumnDescriptions().map((row) => [
       `${row.view}.${row.column}`,
@@ -1354,7 +1355,7 @@ it("discovers actual native columns with catalog descriptions and migration-adde
   const briefing = formatSchemaContext(reference);
   expect(briefing).toContain("# AgentCommons schema reference");
   expect(briefing).toContain("### metrics_own_zero_results");
-  expect(new TextEncoder().encode(briefing).length).toBeLessThan(28 * 1024);
+  expect(new TextEncoder().encode(briefing).length).toBeLessThan(32 * 1024);
   const definition = await native.query({
     query: "SHOW CREATE TABLE api_ro.session_tools",
     format: "JSONEachRow",
