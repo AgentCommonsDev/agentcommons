@@ -16429,7 +16429,7 @@
             "in": "query",
             "name": "page_bytes",
             "required": false,
-            "description": "Response budget of one page in bytes, 32768 to 262144; each message slice is bounded to a quarter of it"
+            "description": "Response budget of one page in bytes, 32768 to 262144; each message slice is bounded to 1/4 of it"
           },
           {
             "schema": {

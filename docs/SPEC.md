@@ -2020,11 +2020,12 @@ so cached tool catalogs cannot bypass a disabled installation.
 The read tools' descriptions are data in `packages/core/format/tool-descriptions.ts`,
 action-first, and each ends with one worked example that a core unit test parses with the
 schema the call is validated against (R-MCP-12, ADR 0070): `search` opens with the
-questions it answers ("has anyone…", "why does…", "how did we…"), tells the agent to put 2
-to 4 specific words from its task in `query` because every word must match, names the
-accepted `repo_name` forms and points at `get`; `get` opens the best hit; `sql` answers
-what search cannot. Each description with the governing sentence stays under 1,200 bytes
-(measured 2026-12-01: 1,119, 903 and 1,156; the default catalog was 9,398 bytes on 2026-09-11). Claude Code 2.1.266 hands the model a tool
+questions it answers ("has anyone…", "why does…", "how did we…") and what they are about
+(an environment, feature, customer, PR, ticket or decision), tells the agent to put 2 to 4
+plain words from its task in `query` because every word must match, names the `user_email`
+and `since` filters and the accepted `repo_name` forms and points at `get`; `get` opens the
+best hit; `sql` answers what search cannot. Each description with the governing sentence
+stays under 1,200 bytes. Claude Code 2.1.266 hands the model a tool
 result's `structuredContent` JSON, not its text rendering (Appendix A), so the text form
 serves other clients and people; guidance for the agent belongs in the descriptions and
 the hint, not in result text.
@@ -2032,17 +2033,12 @@ the hint, not in result text.
 Search, get, SQL and administrative history descriptions open with this governing sentence:
 _"Use this to check whether earlier sessions already worked on what your task names, and
 whenever the user asks about earlier sessions; run long investigations in a subagent that
-returns only findings with session ids."_ The `search` description then names what to look
-for (the environment, feature, customer, PR, ticket or decision the task names, in 2 to 4
-plain words, narrowed by `user_email` and `since` when the agent knows who or when).
-`initialize` returns the same guidance as the server `instructions` field, which Claude Code
+returns only findings with session ids."_ `initialize` returns the same guidance as the server `instructions` field, which Claude Code
 places in its system prompt; the transport contract test asserts both. Recall has to be
 organic: an agent given an ordinary task must decide to look on its own, so no description
 says "only when the user asks" (the previous wording, which stopped every harness from
 searching; §16.2 organic recall stage). The guidance asks the agent to consider looking and
-to skip self-contained tasks, because measured use showed look-ups by test name, file path
-or error rarely paid off while recalling what earlier sessions did on the same work did
-(ADR 0108).
+to skip self-contained tasks (ADR 0108).
 
 Dashboard tools instead open with "Use this when the user asks to view, build or change
 dashboards." They retain the same current-organization authorization; `dashboard_save`
@@ -4109,7 +4105,7 @@ the byte budgets of §8.2.
 [
   {
     "name": "search",
-    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions about what your task names (an environment, feature, customer, PR, ticket or decision): the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4483,7 +4479,7 @@ the byte budgets of §8.2.
   },
   {
     "name": "sql",
-    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Answer questions search cannot, with one read-only ClickHouse SELECT over api_ro: who worked on a repository, which sessions touched a file, counts over time. Views: sessions, messages, session_files, session_observed_commits, session_observed_branches, session_tools, users, installations, repos, schema_columns, schema_functions. search_messages(q='words') returns uncapped session_id,seq,rank. Read message text only for literal session_id values or search_messages rows; scanning messages.content across sessions exceeds the memory limit. A TOOL_USE's arguments are in tool_input. Discover columns with SELECT * FROM schema_columns WHERE view_name = 'sessions' and table functions with SELECT * FROM schema_functions. Limits: 500 rows, 5 seconds. Example, the newest sessions of one repository: {\"sql\":\"SELECT session_id,title,started_at FROM sessions WHERE repo_name = 'github.com/acme/orders-api' ORDER BY started_at DESC LIMIT 20\"}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Answer questions search cannot, with one read-only ClickHouse SELECT over api_ro: who worked on a repository, which sessions touched a file, counts over time. Views: sessions, messages, session_files, session_observed_commits, session_observed_branches, session_tools, users, installations, repos, schema_columns, schema_functions. search_messages(q='words') returns uncapped session_id,seq,rank. Read message text only for literal session_id values or search_messages rows; scanning messages.content across sessions exceeds the memory limit. A TOOL_USE's arguments are in tool_input. Discover columns with SELECT column_name, data_type FROM schema_columns WHERE view_name = 'sessions' and table functions with SELECT * FROM schema_functions. Limits: 500 rows, 5 seconds. Example, the newest sessions of one repository: {\"sql\":\"SELECT session_id,title,started_at FROM sessions WHERE repo_name = 'github.com/acme/orders-api' ORDER BY started_at DESC LIMIT 20\"}.",
     "inputSchema": {
       "type": "object",
       "properties": {
