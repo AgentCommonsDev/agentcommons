@@ -12,7 +12,7 @@ import { ServiceError } from "../services/context.js";
 import { traceQueryUnavailable, traceReadFailure } from "./read-failure.js";
 
 /** Ends every invalid or rejected query error (§7.4): the query that lists a view's columns. */
-const listColumns = `List a view's columns with ${columnsQuery("<view>")}.`;
+const listColumns = `List a view's columns with ${columnsQuery("sessions")}, naming the view you query.`;
 
 /** A SQL tool failure; the REST mapper reads `position`, null when no source location applies. */
 export function sqlError(
