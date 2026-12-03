@@ -39,14 +39,27 @@ export const configSchema = z.looseObject({
 export type HookConfig = z.infer<typeof configSchema>;
 export function loadConfig(directory: string): HookConfig {
   return configSchema.parse({
+    // The stored key wins; an exported key is only a fallback for a config.json without
+    // one. After a rotation, shells and long-running agent daemons keep exporting the
+    // revoked key for hours, and it must not override the key the installer stored
+    // (ADR 0109).
+    key: process.env.AGENTCOMMONS_API_KEY || undefined,
     ...readJson(join(directory, "config.json"), objectSchema),
     ...(process.env.AGENTCOMMONS_SERVER
       ? { server: process.env.AGENTCOMMONS_SERVER }
       : {}),
-    ...(process.env.AGENTCOMMONS_API_KEY
-      ? { key: process.env.AGENTCOMMONS_API_KEY }
-      : {}),
   });
+}
+/**
+ * The warning `doctor` prints when this process exports a key other than the stored one: a
+ * shell or a long-running agent started before a rotation. Not an error, since the hook,
+ * the installer and the MCP entries all use the stored key.
+ */
+export function staleKeyNotice(config: HookConfig): string | null {
+  const exported = process.env.AGENTCOMMONS_API_KEY;
+  return exported && exported !== config.key
+    ? "AGENTCOMMONS_API_KEY in this environment is not the key in config.json. AgentCommons uses config.json; the exported key is probably left over from before a key rotation. Open a new terminal, and restart agents that keep running in the background (for Claude Code, run claude daemon stop) so they stop carrying the old key."
+    : null;
 }
 export function disabled(config: HookConfig, cwd: string): boolean {
   if (process.env.AGENTCOMMONS_DISABLE === "1") return true;

@@ -163,7 +163,7 @@ it("recovers after actual SIGKILL before send, after acceptance, and after local
       expect(before.ackedCursor).toEqual({ kind: "jsonl", offset: 0 });
   }
 });
-// @req R-INST-01 @req R-INST-02 @req R-INST-03 @req R-INST-04 @req R-INST-05 @req R-INST-06
+// @req R-INST-01 @req R-INST-02 @req R-INST-03 @req R-INST-04 @req R-INST-05 @req R-INST-06 @req R-INST-10
 it("installs verified artifacts, preserves identity, rejects bad checksums, and uninstalls offline", async () => {
   let corrupt = false;
   let requests = 0;
@@ -214,6 +214,8 @@ it("installs verified artifacts, preserves identity, rejects bad checksums, and 
     // otherwise edit real harness settings. The fixture directory stands in for HOME.
     HOME: directory,
     AGENTCOMMONS_DIR: join(directory, "data"),
+    // A key the developer exports must not reach the shims under test.
+    AGENTCOMMONS_API_KEY: undefined,
     PATH: `${bin}:${process.env.PATH ?? ""}`,
     SHELL: "/bin/bash",
   };
@@ -226,8 +228,17 @@ it("installs verified artifacts, preserves identity, rejects bad checksums, and 
     "--config-home",
     home,
   ];
-  const installed = await run("sh", args, env);
+  // The installing shell still exports a revoked key, as one does right after a key
+  // rotation: the key passed to install.sh is stored and written everywhere, and doctor
+  // only warns about the stale export (ADR 0109).
+  const installed = await run("sh", args, {
+    ...env,
+    AGENTCOMMONS_API_KEY: "revoked-credential",
+  });
   expect(installed, installed.output).toMatchObject({ code: 0 });
+  expect(installed.output).toContain(
+    "AGENTCOMMONS_API_KEY in this environment is not the key in config.json",
+  );
   expect(installed.output).toContain("trust hooks");
   // Every configured harness's global instructions file carries the guidance block; the
   // installer names the files instead of asking the user to paste anything.
@@ -259,10 +270,22 @@ it("installs verified artifacts, preserves identity, rejects bad checksums, and 
     expect(readFileSync(fishConfig, "utf8")).toContain(
       "set -gx AGENTCOMMONS_API_KEY 'test-credential'",
     );
+  for (const rc of [".bashrc", ".zshrc"])
+    expect(readFileSync(join(home, rc), "utf8")).not.toContain(
+      "revoked-credential",
+    );
+  expect(readFileSync(join(home, ".claude.json"), "utf8")).not.toContain(
+    "revoked-credential",
+  );
   const configFile = join(env.AGENTCOMMONS_DIR, "config.json");
   const first = readFileSync(configFile, "utf8");
+  expect(first).toContain('"key":"test-credential"');
   expect(statSync(configFile).mode & 0o777).toBe(0o600);
-  expect((await run("sh", args, env)).code).toBe(0);
+  const rerun = await run("sh", args, env);
+  expect(rerun.code).toBe(0);
+  expect(rerun.output).not.toContain(
+    "AGENTCOMMONS_API_KEY in this environment",
+  );
   expect(readFileSync(configFile, "utf8")).toBe(first);
   const bytes = readFileSync(join(env.AGENTCOMMONS_DIR, "hook.js"));
   corrupt = true;
@@ -290,12 +313,15 @@ it("installs verified artifacts, preserves identity, rejects bad checksums, and 
       expect(readFileSync(rc, "utf8")).not.toContain("AGENTCOMMONS_API_KEY");
   // Uninstall removes the guidance block; a file that held only the block is removed.
   for (const file of instructionFiles) expect(existsSync(file)).toBe(false);
+  // doctor checks the stored key, so a wrong key in config.json fails it.
+  writeFileSync(configFile, first.replace("test-credential", "wrong"));
   const invalid = await run(
     process.execPath,
     [join(env.AGENTCOMMONS_DIR, "hook.js"), "doctor", "--config-home", home],
-    { ...env, AGENTCOMMONS_API_KEY: "wrong" },
+    env,
   );
   expect(invalid.code).not.toBe(0);
+  expect(invalid.output).toContain("401");
 });
 
 // @req R-CAP-04

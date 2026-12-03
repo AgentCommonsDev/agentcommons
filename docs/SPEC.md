@@ -1299,6 +1299,10 @@ the plugin's session documents.
 `AGENTCOMMONS_DISABLE=1`, `AGENTCOMMONS_DIR` (optional private config/state directory;
 default `~/.agentcommons`). Installer `--config-home` selects an isolated native settings
 root for canaries without changing the user home; `--no-shell-rc` suppresses exports.
+The key in `config.json` takes precedence over `AGENTCOMMONS_API_KEY`, which is read only when
+`config.json` has no key, so a revoked key still exported by an old shell or a long-running
+agent daemon after a rotation never overrides the stored one; `doctor` warns on stderr,
+without failing, when the exported key differs from the stored key (ADR 0109).
 
 ### 6.5 Pre-tool policy enforcement
 

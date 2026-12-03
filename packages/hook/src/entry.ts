@@ -3,7 +3,7 @@ z.config({ jitless: true });
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { loadConfig, type HookConfig } from "./config.js";
+import { loadConfig, staleKeyNotice, type HookConfig } from "./config.js";
 import { HARNESSES, cliHarnessSchema } from "./harnesses.js";
 import { enforcePreTool, recordHook, recoverUpload } from "./hook.js";
 import type { InstallOptions } from "./install.js";
@@ -172,6 +172,8 @@ async function main(): Promise<void> {
   if (mode === "doctor") {
     const { doctor } = await import("./install.js");
     await doctor(directory, config, options);
+    const notice = staleKeyNotice(config);
+    if (notice) process.stderr.write(`${notice}\n`);
     process.stdout.write(
       "AgentCommons configuration and credential checked.\n",
     );
