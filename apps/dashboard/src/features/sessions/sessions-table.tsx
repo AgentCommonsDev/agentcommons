@@ -13,6 +13,7 @@ import {
   harnessLabel,
   number,
   relativeTime,
+  statusLabel,
   textValue,
 } from "../../lib/display";
 import { usePagination } from "../../lib/pagination";
@@ -22,7 +23,7 @@ import { useWorkspace } from "../../components/app/workspace";
 import { DataTable } from "../../components/app/data-table";
 import { Button } from "../../components/ui/button";
 import { Skeleton } from "../../components/ui/feedback";
-import { usageQuery, type ApiFilters, type UsageFilters } from "./search-state";
+import { listQuery, type ApiFilters, type ListFilters } from "./search-state";
 import { SessionStatusBadge } from "./session-header";
 
 const fields = copy.app.fields;
@@ -217,6 +218,15 @@ function sessionColumns(): ColumnDef<SessionItem>[] {
         <span className="tabular-nums">{number(getValue<number>())}</span>
       ),
     },
+    {
+      id: "automation",
+      // The reason as people read it, so the CSV export says the same as the cell.
+      accessorFn: (row) => (row.automation ? statusLabel(row.automation) : ""),
+      header: copy.sessions.list.automation,
+      enableSorting: false,
+      size: 170,
+      cell: ({ getValue }) => textValue(getValue() || null),
+    },
   ];
 }
 /**
@@ -237,6 +247,7 @@ const hiddenColumns = [
   "agentcommons_search_calls",
   "reuses_made",
   "child_count",
+  "automation",
 ] as const;
 
 /**
@@ -263,16 +274,19 @@ function ListTotal({
   );
 }
 
-/** Root sessions only: subagent, fork and spawned runs appear inside their parent's page. */
+/**
+ * Root sessions only: subagent, fork and spawned runs appear inside their parent's page.
+ * Automated sessions are left out unless the reader's list choice asks for them.
+ */
 export function SessionsTable({
   filters,
-  usage,
+  list: choices,
   filtered,
   hide = [],
 }: {
   filters: ApiFilters;
-  /** The searched / used-prior-work selects; list parameters beside `filters`. */
-  usage: UsageFilters;
+  /** The searched, used-prior-work and automated selects; list parameters beside `filters`. */
+  list: ListFilters;
   /** Whether the reader narrowed the list; picks the empty state wording. */
   filtered: boolean;
   /** Columns the page starts hidden besides the defaults: the person page hides User. */
@@ -282,7 +296,7 @@ export function SessionsTable({
   const navigate = useNavigate();
   const pagination = usePagination("started_at", sessionSortKeys);
   const columns = useMemo(sessionColumns, []);
-  const usageParams = usageQuery(usage);
+  const listParams = listQuery(choices);
   const fetchPage = async (
     cursor: string | null,
     limit: number,
@@ -293,7 +307,7 @@ export function SessionsTable({
         params: {
           query: {
             filters,
-            ...usageParams,
+            ...listParams,
             roots_only: true,
             cursor,
             sort: pagination.sort,
@@ -310,7 +324,7 @@ export function SessionsTable({
       organization.id,
       "sessions",
       filters,
-      usageParams,
+      listParams,
       pagination.cursor,
       pagination.sort,
       pagination.direction,
@@ -351,7 +365,9 @@ export function SessionsTable({
         }
         emptyDescription={
           filtered
-            ? copy.sessions.list.noMatchHint
+            ? choices.automated === null
+              ? copy.sessions.list.noMatchHiddenHint
+              : copy.sessions.list.noMatchHint
             : copy.sessions.list.emptyHint
         }
         emptyAction={

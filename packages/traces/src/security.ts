@@ -30,6 +30,7 @@ export const sessionScopeControlColumns = {
   parent_relation: "Nullable(String)",
   parent_native_ref: "Nullable(String)",
   parent_tool_use_id: "Nullable(String)",
+  automated: "Int32",
   status: "String",
   ended_at: "Nullable(DateTime64(6,'UTC'))",
   last_activity_at: "DateTime64(6,'UTC')",
@@ -86,7 +87,7 @@ export function securityStatements(config: TraceMigrationConfig): string[] {
     `CREATE ROW POLICY OR REPLACE trace_internal ON ${db}.${sqlIdentifier(table)} USING 1 TO ${internal.join(",")}`,
   ];
   const statements = [
-    `CREATE OR REPLACE DICTIONARY ${db}.session_scope (organization_id String,session_id UUID,published_revision Int64 DEFAULT 0,visible Int32 DEFAULT 0,purged Int32 DEFAULT 1,embedding_revision Int64 DEFAULT 0,embeddings_enabled Int32 DEFAULT 0,paid_embeddings Int32 DEFAULT 0,redaction_generation Int64 DEFAULT -1,embedding_source_revision Int64 DEFAULT 0,parent_session_id Nullable(UUID),parent_relation Nullable(String),parent_native_ref Nullable(String),parent_tool_use_id Nullable(String),status String,ended_at Nullable(DateTime64(6,'UTC')),last_activity_at DateTime64(6,'UTC'),visibility String,purged_at Nullable(DateTime64(6,'UTC')),user_id String,harness String,harness_session_id String,ingest_api_key_id String,installation_id UUID,started_at DateTime64(6,'UTC')) PRIMARY KEY organization_id,session_id ${source("session_scope")} LAYOUT(COMPLEX_KEY_DIRECT())`,
+    `CREATE OR REPLACE DICTIONARY ${db}.session_scope (organization_id String,session_id UUID,published_revision Int64 DEFAULT 0,visible Int32 DEFAULT 0,purged Int32 DEFAULT 1,embedding_revision Int64 DEFAULT 0,embeddings_enabled Int32 DEFAULT 0,paid_embeddings Int32 DEFAULT 0,redaction_generation Int64 DEFAULT -1,embedding_source_revision Int64 DEFAULT 0,parent_session_id Nullable(UUID),parent_relation Nullable(String),parent_native_ref Nullable(String),parent_tool_use_id Nullable(String),automated Int32 DEFAULT 0,status String,ended_at Nullable(DateTime64(6,'UTC')),last_activity_at DateTime64(6,'UTC'),visibility String,purged_at Nullable(DateTime64(6,'UTC')),user_id String,harness String,harness_session_id String,ingest_api_key_id String,installation_id UUID,started_at DateTime64(6,'UTC')) PRIMARY KEY organization_id,session_id ${source("session_scope")} LAYOUT(COMPLEX_KEY_DIRECT())`,
     `GRANT dictGet ON ${db}.session_scope TO ${owner}`,
     // Admins read the purge skeleton of published sessions from the identity relation.
     ...policies(

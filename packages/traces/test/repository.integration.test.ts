@@ -90,6 +90,7 @@ function header(sessionId: string, messageCount: number): TraceSession {
     parent_native_ref: null,
     agent_type: null,
     message_count: messageCount,
+    assistant_message_count: 0,
     tool_call_count: 0,
     input_tokens: 0n,
     output_tokens: 0n,

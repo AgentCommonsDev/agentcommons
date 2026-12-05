@@ -12827,6 +12827,12 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "automated": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
                       }
                     },
                     "required": [
@@ -14975,6 +14981,21 @@
           },
           {
             "schema": {
+              "default": "include",
+              "type": "string",
+              "enum": [
+                "include",
+                "exclude",
+                "only"
+              ]
+            },
+            "in": "query",
+            "name": "automated",
+            "required": false,
+            "description": "include: every session; exclude: only sessions whose automation is NULL; only: only sessions whose automation is set"
+          },
+          {
+            "schema": {
               "default": false,
               "type": "boolean"
             },
@@ -15293,6 +15314,22 @@
                               "null"
                             ]
                           },
+                          "automation": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "marked",
+                                  "spawned",
+                                  "no_turn"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Why it counts as automated: marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL"
+                          },
                           "parent_session_id": {
                             "anyOf": [
                               {
@@ -15535,6 +15572,7 @@
                           "agentcommons_search_calls",
                           "reuses_made",
                           "agent_type",
+                          "automation",
                           "parent_session_id",
                           "parent_relation",
                           "parent_tool_use_id",
@@ -15583,7 +15621,7 @@
                         "messages"
                       ],
                       "additionalProperties": false,
-                      "description": "Totals over every matching session, computed with the same filters and roots_only as the page"
+                      "description": "Totals over every matching session, computed with the same filters, roots_only and automated as the page"
                     }
                   },
                   "required": [
@@ -15998,6 +16036,22 @@
                               "null"
                             ]
                           },
+                          "automation": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "marked",
+                                  "spawned",
+                                  "no_turn"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Why it counts as automated: marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL"
+                          },
                           "parent_session_id": {
                             "anyOf": [
                               {
@@ -16221,6 +16275,7 @@
                           "agentcommons_search_calls",
                           "reuses_made",
                           "agent_type",
+                          "automation",
                           "parent_session_id",
                           "parent_relation",
                           "parent_tool_use_id",
@@ -16743,6 +16798,22 @@
                                 "null"
                               ]
                             },
+                            "automation": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "marked",
+                                    "spawned",
+                                    "no_turn"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Why it counts as automated: marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL"
+                            },
                             "parent_session_id": {
                               "anyOf": [
                                 {
@@ -16966,6 +17037,7 @@
                             "agentcommons_search_calls",
                             "reuses_made",
                             "agent_type",
+                            "automation",
                             "parent_session_id",
                             "parent_relation",
                             "parent_tool_use_id",

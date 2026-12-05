@@ -91,7 +91,25 @@ const controlOwned = new Set([
   "last_activity_at",
 ]);
 /** Control columns the session relations expose beyond the projection header. */
-const controlExtra = ["parent_tool_use_id", "visibility", "purged_at"];
+const controlExtra = [
+  "parent_tool_use_id",
+  "automated",
+  "visibility",
+  "purged_at",
+];
+/** A session with no model reply counts as automated once it ended or sat idle this long. */
+const NO_TURN_IDLE_MINUTES = 10;
+/**
+ * `sessions.automation` over a session relation `s` (ADR 0109): why the session counts as
+ * automated, strongest evidence first, or NULL. `marked` and `spawned` are facts of the
+ * session's own control row: its launcher set the mark, or its launcher or transcript
+ * named a parent, whether or not that parent is indexed or visible to the caller.
+ * `no_turn` is a live, unpurged session with no ASSISTANT message that has ended or been
+ * idle for `NO_TURN_IDLE_MINUTES`, so a session someone just started is not classified
+ * before the model answers. A row projected before `assistant_message_count` existed has
+ * NULL there unless the migration counted it; NULL is "not judged", never `no_turn`.
+ */
+const automationSql = `multiIf(s.automated=1,'marked',coalesce(s.parent_relation,'')='SPAWNED','spawned',s.purged_at IS NULL AND ifNull(s.assistant_message_count=0,0) AND (s.status!='ACTIVE' OR s.last_activity_at<now()-INTERVAL ${String(NO_TURN_IDLE_MINUTES)} MINUTE),'no_turn',NULL)`;
 /** Header columns the purge skeleton retains; every other column shows its empty value. */
 const retained = new Set([
   "session_id",
@@ -263,11 +281,15 @@ const allMetadata: readonly SessionMetadata[] = ["users", "installations"];
  */
 export function sessionDetailsSql(database: string): string {
   const org = traceScopeSql.organization;
+  // Columns this view replaces: the parent link with its caller-visible form, and the two
+  // inputs of `automation` with the one derived column.
   const hidden = new Set([
     "parent_session_id",
     "parent_relation",
     "parent_native_ref",
     "parent_tool_use_id",
+    "automated",
+    "assistant_message_count",
   ]);
   const publicFields = columnList(
     baseNames.filter((name) => !hidden.has(name)),
@@ -279,7 +301,7 @@ export function sessionDetailsSql(database: string): string {
     title: sessionColumns.title,
   });
   const parents = `SELECT session_id,title FROM (${titles}) UNION ALL SELECT session_id,NULL AS title FROM ${sqlIdentifier(database)}.session_identities FINAL WHERE organization_id=${org}`;
-  return `SELECT ${publicFields},p.session_id AS parent_session_id,if(p.session_id IS NOT NULL,s.parent_relation,NULL) AS parent_relation,s.parent_native_ref AS parent_native_ref,if(p.session_id IS NOT NULL,s.parent_tool_use_id,NULL) AS parent_tool_use_id,p.title AS parent_title,s.child_count AS child_count,coalesce(f.file_count,0) AS file_count,dateDiff('microsecond',s.started_at,coalesce(s.ended_at,s.last_activity_at))/1000000.0 AS duration_seconds,JSONLength(s.observed_commits) AS observed_commit_count,length(s.observed_branches) AS observed_branch_count FROM (${sessionRelationSql(database, { skeleton: true, childCount: true, metadata: allMetadata })}) s LEFT ANY JOIN (${parents}) p ON p.session_id=s.parent_session_id LEFT ANY JOIN (SELECT session_id,count() AS file_count FROM (${latestRowsSql(database, "session_files")}) GROUP BY session_id) f ON f.session_id=s.session_id`;
+  return `SELECT ${publicFields},p.session_id AS parent_session_id,if(p.session_id IS NOT NULL,s.parent_relation,NULL) AS parent_relation,s.parent_native_ref AS parent_native_ref,if(p.session_id IS NOT NULL,s.parent_tool_use_id,NULL) AS parent_tool_use_id,${automationSql} AS automation,p.title AS parent_title,s.child_count AS child_count,coalesce(f.file_count,0) AS file_count,dateDiff('microsecond',s.started_at,coalesce(s.ended_at,s.last_activity_at))/1000000.0 AS duration_seconds,JSONLength(s.observed_commits) AS observed_commit_count,length(s.observed_branches) AS observed_branch_count FROM (${sessionRelationSql(database, { skeleton: true, childCount: true, metadata: allMetadata })}) s LEFT ANY JOIN (${parents}) p ON p.session_id=s.parent_session_id LEFT ANY JOIN (SELECT session_id,count() AS file_count FROM (${latestRowsSql(database, "session_files")}) GROUP BY session_id) f ON f.session_id=s.session_id`;
 }
 
 export function baseViews(database: string): TraceViewDefinition[] {

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  automatedFilterSchema,
   catalogDescription,
   createListInputSchema,
   decimalIntegerSchema,
@@ -47,6 +48,15 @@ export const sessionsInputSchema = createListInputSchema([
   filters: searchFiltersSchema.default({}),
   /** Only sessions without a caller-visible parent: subagent, fork and spawned runs stay inside their parent. */
   roots_only: z.boolean().default(false),
+  /**
+   * Automated sessions (`automation IS NOT NULL`, ADR 0109) with the rest, left out, or
+   * alone. The API default keeps every session; the Sessions page asks for `exclude`.
+   */
+  automated: automatedFilterSchema
+    .default("include")
+    .describe(
+      "include: every session; exclude: only sessions whose automation is NULL; only: only sessions whose automation is set",
+    ),
   /**
    * Recall ranking for the install hook's cache (§7.6): orders the page by proven value —
    * `reuse_count` descending, then `started_at` descending — instead of `sort`/`order`, and
@@ -106,7 +116,7 @@ export const sessionsOutputSchema = paginatedOutput(
   sessionListItemSchema,
 ).extend({
   total: sessionsTotalSchema.describe(
-    "Totals over every matching session, computed with the same filters and roots_only as the page",
+    "Totals over every matching session, computed with the same filters, roots_only and automated as the page",
   ),
 });
 export const rawRecordSchema = z.strictObject({

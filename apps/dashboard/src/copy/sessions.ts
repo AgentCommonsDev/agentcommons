@@ -59,6 +59,13 @@ export const sessionsCopy = {
         off: "Did not use prior work",
       },
     },
+    /** What the session list does with automated sessions; `hidden` is the default. */
+    automated: {
+      label: "Automated sessions",
+      hidden: "Automated sessions hidden",
+      include: "Automated sessions shown",
+      only: "Only automated sessions",
+    },
     /** Filter headings that differ from the shared field labels. */
     fields: {
       date: "Active between",
@@ -105,13 +112,17 @@ export const sessionsCopy = {
     csvName: "sessions.csv",
     empty: "No sessions yet",
     emptyHint:
-      "Install the capture hook on a workstation. The first session appears here within a minute of its first message.",
+      "Install the capture hook on a workstation. The first session appears here within a minute of its first message. Sessions a launcher marked as automated, sessions another session started and sessions with no model reply stay hidden until you choose Automated sessions shown.",
     install: "Set up capture",
     noMatch: "No sessions match",
     noMatchHint:
       "Remove a filter or widen the date range. Subagent runs appear inside their parent session.",
+    /** The same advice while the list hides automated sessions. */
+    noMatchHiddenHint:
+      "Remove a filter or widen the date range. Subagent runs appear inside their parent session. Automated sessions stay hidden until you choose Automated sessions shown.",
     repoBranch: "Repository / branch",
     subagentCount: "Subagents",
+    automation: "Automated",
     duration: "Duration",
     /** Column headers for the read aggregates; the cell shows the count behind a check mark. */
     searched: "Searched",
@@ -162,6 +173,8 @@ export const sessionsCopy = {
     openRoot: "Open the root session",
     openParent: "Open the parent session",
     rootSession: "Root session",
+    /** Badge on a session the list hides by default; its tooltip gives the reason. */
+    automated: "Automated",
     messages: "messages",
     toolCalls: "tool calls",
     tokens: "tokens",

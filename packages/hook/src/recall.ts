@@ -605,6 +605,9 @@ export async function refreshRecallHint(
     const url = new URL("/api/v1/sessions", config.server);
     url.searchParams.set("limit", String(RECALL_RECENT_LIMIT));
     url.searchParams.set("roots_only", "true");
+    // Automated runs (scripts, probes, sessions another session launched) are not what a
+    // person opens for prior work, so neither the count nor the list includes them.
+    url.searchParams.set("automated", "exclude");
     // Recall ranking (§7.6): the page is ordered by proven value (reuse_count desc, then
     // recency) and each item carries the distilled fields and a files preview the hint reads.
     url.searchParams.set("recall", "true");

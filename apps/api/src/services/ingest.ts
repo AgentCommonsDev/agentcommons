@@ -474,6 +474,10 @@ export class IngestService {
             ...(newerObservation(current) ? normalizerContext.value : {}),
           });
         const hint = safe.context.parentHint;
+        // The launcher's automated mark (ADR 0109) is a fact of the session, not of one
+        // batch: any batch that carries it sets it, and none clears it. The session views
+        // read it live from control, so it needs no revision of its own.
+        const marked = safe.context.automated ? { automated: true } : {};
         const parentUnchanged = (current: TraceSessionControl) =>
           !hint ||
           (current.parentNativeRef !== null &&
@@ -516,6 +520,7 @@ export class IngestService {
               },
               data: {
                 lastActivityAt: receivedAt,
+                ...marked,
                 ...(newerObservation(session)
                   ? { contextPos: position, contextAt: sentAt }
                   : {}),
@@ -607,6 +612,7 @@ export class IngestService {
             projectionState: "queued",
             normalizerContext: contextData,
             lastActivityAt: receivedAt,
+            ...marked,
             ...(contextObserved
               ? { contextPos: position, contextAt: sentAt }
               : {}),

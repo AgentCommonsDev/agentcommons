@@ -224,6 +224,8 @@ export function recordHook(
     ]),
   );
   const parent = process.env.AGENTCOMMONS_PARENT_SESSION_ID;
+  // The launcher's own statement that no person drives this session (§6.4, ADR 0109).
+  const automated = process.env.AGENTCOMMONS_AUTOMATED === "1";
   const intent: Intent = {
     v: 1,
     id,
@@ -249,6 +251,7 @@ export function recordHook(
       ...(parent
         ? { parentHint: { harnessSessionId: parent, relation: "SPAWNED" } }
         : {}),
+      ...(automated ? { automated: true as const } : {}),
     },
     source,
     launch: identity,

@@ -569,10 +569,13 @@ export class TraceProjectionService {
       for (const path of oldFiles.keys())
         files.push({ path, ops: null, fingerprint: fingerprint(null) });
       let toolCalls = 0;
+      // What the model itself wrote; a session with none never got a reply (ADR 0109).
+      let assistantMessages = 0;
       const tools = new Set<string>();
       let inputTokens = 0n;
       let outputTokens = 0n;
       for (const message of projection.messages) {
+        if (message.role === "ASSISTANT") assistantMessages++;
         if (message.kind === "TOOL_USE") toolCalls++;
         if (message.tool_name) tools.add(message.tool_name);
         inputTokens += message.input_tokens ?? 0n;
@@ -609,6 +612,7 @@ export class TraceProjectionService {
         agent_type: delta.agentType ?? header.agent_type,
         start_commit: header.start_commit ?? delta.startCommit ?? null,
         message_count: projection.messages.length,
+        assistant_message_count: assistantMessages,
         tool_call_count: toolCalls,
         tools_used: [...tools].sort(),
         input_tokens: inputTokens,
@@ -1327,6 +1331,7 @@ function initialHeader(
     parent_native_ref: control.parentNativeRef,
     agent_type: envelope.context.parentHint?.agentType ?? null,
     message_count: 0,
+    assistant_message_count: 0,
     tool_call_count: 0,
     input_tokens: 0n,
     output_tokens: 0n,

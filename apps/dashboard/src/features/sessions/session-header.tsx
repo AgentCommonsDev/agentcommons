@@ -56,7 +56,7 @@ const numberKeys = new Set([
   "reuses_made",
   "child_count",
 ]);
-const badgeKeys = new Set(["visibility", "parent_relation"]);
+const badgeKeys = new Set(["visibility", "parent_relation", "automation"]);
 /** The event stream's state as the page sees it; absent once a session is no longer live. */
 export type StreamState = "connecting" | "streaming" | "reconnecting";
 type SessionRef = SessionHeader["children"][number];
@@ -372,6 +372,15 @@ export function SessionHeaderView({
             {header.agent_type && (
               <Badge variant="outline" className="font-mono">
                 {header.agent_type}
+              </Badge>
+            )}
+            {header.automation && (
+              <Badge
+                variant="outline"
+                title={statusLabel(header.automation)}
+                data-testid="session-automated"
+              >
+                {labels.automated}
               </Badge>
             )}
             {stream && <StreamIndicator state={stream} />}

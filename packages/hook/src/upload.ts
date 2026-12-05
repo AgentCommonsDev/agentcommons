@@ -317,13 +317,24 @@ function observeContext(state: HookState, intent: Intent): boolean {
   // A parent link describes the session, not one callback: a callback that names no parent is
   // no evidence there is none, and the server never unlinks. An Antigravity subagent's own
   // hooks race the parent's registration of it in either order, so an older registration
-  // still supplies a parent the state lacks, and a newer parentless callback keeps it.
+  // still supplies a parent the state lacks, and a newer parentless callback keeps it. The
+  // launcher's automated mark is kept the same way: once seen it stays, and the server
+  // never withdraws it.
   if (Date.parse(intent.sentAt) < Date.parse(state.contextSentAt)) {
-    if (state.context.parentHint || !intent.context.parentHint) return false;
-    state.context = { ...state.context, parentHint: intent.context.parentHint };
+    const parentHint = state.context.parentHint
+      ? undefined
+      : intent.context.parentHint;
+    const marks = !state.context.automated && intent.context.automated === true;
+    if (!parentHint && !marks) return false;
+    state.context = {
+      ...state.context,
+      ...(parentHint ? { parentHint } : {}),
+      ...(marks ? { automated: true as const } : {}),
+    };
     return true;
   }
   const held = JSON.stringify(state.context);
+  // An intent without the mark has no `automated` key, so the held one survives the spread.
   const context = {
     ...state.context,
     ...intent.context,

@@ -687,6 +687,13 @@ export class SessionService {
                     ]
                   : []),
                 ...(request.roots_only ? ["s.parent_session_id IS NULL"] : []),
+                // Automated sessions (ADR 0109) stay stored and readable; a list leaves
+                // them out, or shows only them, by the row's own `automation` column.
+                ...(request.automated === "exclude"
+                  ? ["s.automation IS NULL"]
+                  : request.automated === "only"
+                    ? ["s.automation IS NOT NULL"]
+                    : []),
                 // The usage filters test the read aggregates of the same row.
                 ...usagePredicates(request),
               ]);

@@ -387,6 +387,8 @@ model TraceSessionControl {
   parentRelation             ParentRelation?       @map("parent_relation")
   parentNativeRef            String?               @map("parent_native_ref")
   parentToolUseId            String?               @map("parent_tool_use_id") @db.VarChar(73)
+  /// The launcher marked the session automated (`AGENTCOMMONS_AUTOMATED=1`); never unset.
+  automated                  Boolean               @default(false)
   purgedAt                   DateTime?             @map("purged_at") @db.Timestamptz
   purgedByUserId             String?               @map("purged_by_user_id")
   purgeReason                String?               @map("purge_reason")

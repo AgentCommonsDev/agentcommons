@@ -3648,6 +3648,8 @@ export interface operations {
               agentId?: string;
               agentType?: string;
             } | null;
+            /** @enum {boolean} */
+            automated?: true;
           };
           records: {
             pos: number;
@@ -4330,6 +4332,8 @@ export interface operations {
           )[];
         };
         roots_only?: boolean;
+        /** @description include: every session; exclude: only sessions whose automation is NULL; only: only sessions whose automation is set */
+        automated?: "include" | "exclude" | "only";
         /** @description Recall ranking: order by reuse_count desc then started_at desc (overriding sort and order) and attach up to 3 representative files per session */
         recall?: boolean;
         /** @description true: only sessions whose agent made a search or sql call while active; false: only sessions that made none */
@@ -4455,6 +4459,8 @@ export interface operations {
               reuses_made: number;
               /** @description Subagent type when the session is a subagent */
               agent_type: string | null;
+              /** @description Why it counts as automated: marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL */
+              automation: ("marked" | "spawned" | "no_turn") | null;
               /** @description Parent session of a subagent, fork or spawned session */
               parent_session_id: string | null;
               /** @description SUBAGENT, FORK or SPAWNED */
@@ -4515,7 +4521,7 @@ export interface operations {
             }[];
             /** @default null */
             cursor: string | null;
-            /** @description Totals over every matching session, computed with the same filters and roots_only as the page */
+            /** @description Totals over every matching session, computed with the same filters, roots_only and automated as the page */
             total: {
               /** @description Sessions the filters match under the caller's visibility, across every page */
               sessions: number;
@@ -4681,6 +4687,8 @@ export interface operations {
               reuses_made: number;
               /** @description Subagent type when the session is a subagent */
               agent_type: string | null;
+              /** @description Why it counts as automated: marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL */
+              automation: ("marked" | "spawned" | "no_turn") | null;
               /** @description Parent session of a subagent, fork or spawned session */
               parent_session_id: string | null;
               /** @description SUBAGENT, FORK or SPAWNED */
@@ -4911,6 +4919,8 @@ export interface operations {
               reuses_made: number;
               /** @description Subagent type when the session is a subagent */
               agent_type: string | null;
+              /** @description Why it counts as automated: marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL */
+              automation: ("marked" | "spawned" | "no_turn") | null;
               /** @description Parent session of a subagent, fork or spawned session */
               parent_session_id: string | null;
               /** @description SUBAGENT, FORK or SPAWNED */

@@ -373,6 +373,71 @@ it("transports the explicit parent environment as a SPAWNED hint for every harne
   ).toBe(true);
 });
 
+// @req R-CAP-33
+it("transports AGENTCOMMONS_AUTOMATED=1 as the automated mark for every harness, sends none otherwise and keeps a mark once seen", async () => {
+  const f = fixture();
+  const { cliHarnessSchema } = await import("../src/harnesses.js");
+  const startEvery = async () => {
+    const from = f.received.length;
+    for (const [name, definition] of Object.entries(HARNESSES)) {
+      const nativeEvent = Object.entries(definition.events).find(
+        ([, event]) => event.behavior === "start",
+      )?.[0];
+      if (!nativeEvent) throw new Error("Missing native start event.");
+      const path = recordHook(
+        f.directory,
+        "/none",
+        f.config,
+        cliHarnessSchema.parse(name),
+        {
+          session_id: randomUUID(),
+          cwd: f.directory,
+          hook_event_name: nativeEvent,
+        },
+      );
+      if (!path) throw new Error("Missing state.");
+      await upload(f.directory, "/none", path, f.config, {
+        fetch: f.fetcher,
+        sweep: false,
+      });
+    }
+    const bodies = f.received.slice(from);
+    expect(bodies).toHaveLength(Object.keys(HARNESSES).length);
+    return bodies;
+  };
+  // Unset, or set to anything but "1", the context carries no key at all.
+  for (const value of [undefined, "0", "true"]) {
+    if (value !== undefined) vi.stubEnv("AGENTCOMMONS_AUTOMATED", value);
+    expect(
+      (await startEvery()).every((body) => !("automated" in body.context)),
+    ).toBe(true);
+  }
+  vi.stubEnv("AGENTCOMMONS_AUTOMATED", "1");
+  expect(
+    (await startEvery()).every((body) => body.context.automated === true),
+  ).toBe(true);
+  // A later callback of a marked session whose environment lost the variable still
+  // uploads the mark: it describes the session, and the state keeps it.
+  const path = f.hook();
+  await upload(f.directory, "/none", path, f.config, {
+    fetch: f.fetcher,
+    sweep: false,
+  });
+  expect(loadState(path).context.automated).toBe(true);
+  vi.stubEnv("AGENTCOMMONS_AUTOMATED", "");
+  appendFileSync(f.transcript, '\n{"uuid":"after-the-mark"}\n');
+  f.hook({ ...f.event, hook_event_name: "UserPromptSubmit" });
+  await upload(f.directory, "/none", path, f.config, {
+    fetch: f.fetcher,
+    sweep: false,
+  });
+  expect(loadState(path).context.automated).toBe(true);
+  expect(f.received.at(-1)).toMatchObject({
+    harnessSessionId: f.event.session_id,
+    context: { automated: true },
+  });
+});
+
 it("keeps parallel child starts distinct when their parent source and prompt are identical", async () => {
   const f = fixture();
   const path = f.hook();

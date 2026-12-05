@@ -159,6 +159,7 @@ export const appCopy = {
     observed_commit_count: "Commits during session",
     observed_branch_count: "Branches during session",
     agent_type: "Subagent type",
+    automation: "Automated",
     parent: "Parent session",
     children: "Child sessions",
     root_session_id: "Root session ID",
@@ -259,5 +260,9 @@ export const appCopy = {
     SUBAGENT: "Subagent",
     FORK: "Fork",
     SPAWNED: "Spawned",
+    /** Why a session counts as automated (`sessions.automation`). */
+    marked: "Marked by its launcher",
+    spawned: "Started by another session",
+    no_turn: "No model reply",
   },
 } as const;

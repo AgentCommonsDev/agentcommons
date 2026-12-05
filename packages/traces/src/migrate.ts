@@ -92,6 +92,8 @@ const SEARCH_TERMS_INDEX = "message_terms";
 /** Ledger name of the one-time rebuild of the published-only search corpus (ADR 0092). */
 const MESSAGES_CURRENT_BACKFILL = "messages_current_v1";
 const MESSAGE_PAYLOAD_BYTES_BACKFILL = "message_payload_bytes_v1";
+/** Ledger name of the one-time reply count for session rows older than the column (ADR 0109). */
+const ASSISTANT_MESSAGE_COUNT_BACKFILL = "session_assistant_message_count_v1";
 const countSchema = z.array(z.object({ n: z.coerce.number() }));
 /**
  * The normalized search terms of every message as a stored column plus its text index.
@@ -167,6 +169,40 @@ async function messagePayloadBytesStatements(
     query: `INSERT INTO ${db}.backfills VALUES (${sqlString(MESSAGE_PAYLOAD_BYTES_BACKFILL)},now64(6))`,
   });
 }
+/**
+ * `sessions.automation` asks whether the model ever replied (ADR 0109). A row written
+ * before `assistant_message_count` existed holds NULL, and nothing else in the header
+ * answers for it: a harness that reports no usage leaves `output_tokens` at zero and
+ * `models_used` empty on a session with hundreds of replies. So the messages decide, once.
+ * Every uncounted row of a session with no ASSISTANT message gets 0, which is its exact
+ * count. A session that has one keeps NULL, which the views read as "not judged", until
+ * its next projection writes the real count. The ledger entry is written only after the
+ * mutation finished, so an interrupted run repeats it.
+ */
+async function assistantMessageCountStatements(
+  client: ReturnType<typeof createTraceClient>,
+  database: string,
+): Promise<void> {
+  const db = sqlIdentifier(database);
+  const count = async (query: string) => {
+    const result = await client.query({ query, format: "JSONEachRow" });
+    return countSchema.parse(await result.json())[0]?.n ?? 0;
+  };
+  const done = await count(
+    `SELECT count() AS n FROM ${db}.backfills WHERE name=${sqlString(ASSISTANT_MESSAGE_COUNT_BACKFILL)}`,
+  );
+  if (done > 0) return;
+  const uncounted = await count(
+    `SELECT count() AS n FROM ${db}.sessions WHERE assistant_message_count IS NULL`,
+  );
+  if (uncounted > 0)
+    await client.command({
+      query: `ALTER TABLE ${db}.sessions UPDATE assistant_message_count=0 WHERE assistant_message_count IS NULL AND (organization_id,session_id) NOT IN (SELECT organization_id,session_id FROM ${db}.messages WHERE role='ASSISTANT') SETTINGS mutations_sync=1`,
+    });
+  await client.command({
+    query: `INSERT INTO ${db}.backfills VALUES (${sqlString(ASSISTANT_MESSAGE_COUNT_BACKFILL)},now64(6))`,
+  });
+}
 export async function migrateTraces(
   config: TraceMigrationConfig,
 ): Promise<void> {
@@ -218,6 +254,11 @@ export async function migrateTraces(
     await command(
       `ALTER TABLE ${db}.sessions ADD COLUMN IF NOT EXISTS observed_branches Array(String) AFTER branch`,
     );
+    // Null on existing rows: "not counted yet" must stay distinct from "no model reply".
+    // `assistantMessageCountStatements` below counts the rows it can decide exactly.
+    await command(
+      `ALTER TABLE ${db}.sessions ADD COLUMN IF NOT EXISTS assistant_message_count Nullable(UInt32) AFTER message_count`,
+    );
     await command(
       `CREATE TABLE IF NOT EXISTS ${db}.session_identities (organization_id String,session_id UUID) ENGINE=ReplacingMergeTree ORDER BY(organization_id,session_id)`,
     );
@@ -259,6 +300,7 @@ export async function migrateTraces(
       `CREATE TABLE IF NOT EXISTS ${db}.backfills (name String,completed_at DateTime64(6,'UTC')) ENGINE=ReplacingMergeTree ORDER BY name`,
     );
     await messagePayloadBytesStatements(client, config.database);
+    await assistantMessageCountStatements(client, config.database);
     for (const [name, fields] of Object.entries(controlTables))
       await command(
         `CREATE OR REPLACE TABLE ${db}.${sqlIdentifier(`control_${name}`)} (${columns(fields)}) ${postgresSourceSql(config.postgresControlUrl, name, "engine")}`,

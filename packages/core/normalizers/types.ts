@@ -57,8 +57,12 @@ export interface SessionDelta {
   startedAt?: Date;
   agentType?: string;
 }
+/**
+ * A parent the transcript itself names. `SPAWNED` is a session another session launched as
+ * its own process, as the child's transcript records it.
+ */
 export interface NativeLink {
-  relation: "SUBAGENT" | "FORK";
+  relation: "SUBAGENT" | "FORK" | "SPAWNED";
   parentNativeRef: string;
 }
 /** A parent transcript's record of the tool call that started one child session. */

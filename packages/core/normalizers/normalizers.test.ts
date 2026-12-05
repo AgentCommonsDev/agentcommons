@@ -160,6 +160,69 @@ describe("Claude Code normalization", () => {
     ).toBe(469n);
   });
 
+  // Captured live 2026-12-04 on Claude Code 2.1.334: a `claude -p` run started by another
+  // session's Bash tool opens its transcript with a `derived-from` record.
+  it("links a session another session started as its own process from the transcript's derived-from record @req R-LNK-08", () => {
+    const records = jsonl("claude-code/spawned-child.jsonl");
+    const spawned = [
+      {
+        relation: "SPAWNED",
+        parentNativeRef: "710a6816-e18e-4352-9751-b2e3f4c87b0e",
+      },
+    ];
+    expect(claudeCode.links(records)).toEqual(spawned);
+    // A resumed run appends the record again; the session still has one parent.
+    expect(claudeCode.links([...records, ...records])).toEqual(spawned);
+    expect(claudeCode.sessionDelta(records)).toMatchObject({
+      harnessSessionId: "ba5040ba-842d-4500-a8ce-10d80afd8de3",
+      entrypoint: "sdk-cli",
+    });
+    // The record is metadata: it projects no message and both session ids are identities.
+    const derived = records.find(
+      (record) => record.payload.type === "derived-from",
+    );
+    expect(derived && claudeCode.toMessages([derived])).toEqual([]);
+    expect(
+      derived &&
+        claudeCode
+          .nativeIdentities(derived)
+          .map((identity) => identity.path.join(".")),
+    ).toEqual(["sessionId", "sessions.0.id", "sessions.0.started"]);
+    // `compact` and `resume` entries name the session itself, an entry that started another
+    // session is not this one's parent, and a launch whose environment kept Claude Code's
+    // markers but lost the session id records `unknown` with no id: none of them links.
+    const rewritten = (entry: Record<string, unknown>) =>
+      records.map((record) =>
+        record.payload.type === "derived-from"
+          ? {
+              ...record,
+              payload: {
+                ...record.payload,
+                sessions: [
+                  {
+                    type: "claude_code_session",
+                    id: "710a6816-e18e-4352-9751-b2e3f4c87b0e",
+                    via: "subprocess",
+                    started: "ba5040ba-842d-4500-a8ce-10d80afd8de3",
+                    ...entry,
+                  },
+                ],
+              },
+            }
+          : record,
+      );
+    for (const entry of [
+      { via: "compact", id: "ba5040ba-842d-4500-a8ce-10d80afd8de3" },
+      { via: "resume", id: "ba5040ba-842d-4500-a8ce-10d80afd8de3" },
+      { id: "ba5040ba-842d-4500-a8ce-10d80afd8de3" },
+      { started: "11111111-1111-4111-8111-111111111111" },
+      { type: "future_session" },
+      { type: "unknown", id: null },
+    ])
+      expect(claudeCode.links(rewritten(entry))).toEqual([]);
+    expect(claudeCode.links(jsonl("claude-code/parent.jsonl"))).toEqual([]);
+  });
+
   it("keeps compaction summary text and title metadata without inventing unknown messages @req R-ING-12", () => {
     const unknown = { type: "future_record", newField: { retained: true } };
     const records = [

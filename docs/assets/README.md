@@ -43,7 +43,9 @@ on arrival, so the script sets display names, the organization name and each ses
 the fixture's own control session. Captured on 2026-09-26, Install again on 2026-11-30 in
 the `mcr.microsoft.com/playwright:v1.63.0-noble` container on linux/amd64, with Playwright
 Chromium at 1440 × 900 and a device scale factor of 2, once with `agentcommons-theme=dark`
-and once with `light`. Home and Sessions are captured as the admin; the session page, SQL
+and once with `light`. Sessions was captured again on 2026-12-04 for the automated-sessions
+select (ADR 0109), with the same Playwright 1.63.0 Chromium on a linux/amd64 host instead
+of the container. Home and Sessions are captured as the admin; the session page, SQL
 and Install as a member. Every image is a viewport capture cut at the last element
 boundary that fits (a tile row, a table row, an install step) except the session
 transcript, which is a full-page capture cut after the expanded subagent run. Images are

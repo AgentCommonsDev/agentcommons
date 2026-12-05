@@ -11,13 +11,14 @@ import {
   TabsList,
   TabsTrigger,
 } from "../../components/ui/tabs";
-import { BooleanFilterSelect } from "../admin/filters";
+import { BooleanFilterSelect, EnumFilterSelect } from "../admin/filters";
 import { FilterChips } from "./filter-chips";
 import { FilterPopover } from "./filter-popover";
 import { MessageResults } from "./search-results";
 import {
   apiFilters,
   effectiveView,
+  automatedChoices,
   hasFilters,
   usageFilterKeys,
   type ApiFilters,
@@ -87,11 +88,13 @@ function SearchForm({
   );
 }
 /**
- * The two usage selects of the session list: sessions whose agent searched AgentCommons and
- * sessions whose agent read an earlier session, either, only or none. They are `GET /sessions`
- * parameters, so they sit with the filters while the Sessions view is showing.
+ * The selects of the session list. Two are about usage: sessions whose agent searched
+ * AgentCommons and sessions whose agent read an earlier session, either, only or none. The
+ * third decides what happens to automated sessions, which the list hides until asked. They
+ * are `GET /sessions` parameters, so they sit with the filters while the Sessions view is
+ * showing.
  */
-function UsageFilterSelects({
+function ListFilterSelects({
   state,
   onChange,
 }: {
@@ -100,6 +103,7 @@ function UsageFilterSelects({
 }) {
   const id = useId();
   const labels = copy.sessions.filters.usage;
+  const automated = copy.sessions.filters.automated;
   return (
     <>
       {usageFilterKeys.map((key) => (
@@ -115,6 +119,18 @@ function UsageFilterSelects({
           }}
         />
       ))}
+      <EnumFilterSelect
+        id={`${id}-automated`}
+        aria-label={automated.label}
+        className="w-auto"
+        value={state.automated ?? undefined}
+        options={automatedChoices}
+        optionLabel={(choice) => automated[choice]}
+        allLabel={automated.hidden}
+        onChange={(next) => {
+          onChange({ automated: next ?? null });
+        }}
+      />
     </>
   );
 }
@@ -166,7 +182,7 @@ export function SessionSearch({
         <div className="flex flex-wrap items-center gap-2">
           <FilterPopover state={state} onChange={update} exclude={exclude} />
           {view === "sessions" && (
-            <UsageFilterSelects state={state} onChange={update} />
+            <ListFilterSelects state={state} onChange={update} />
           )}
           <FilterChips state={state} onChange={update} />
         </div>
@@ -233,7 +249,7 @@ export function SessionSearch({
               )}
               <SessionsTable
                 filters={filters}
-                usage={state}
+                list={state}
                 filtered={filtered}
                 hide={hideColumns}
               />

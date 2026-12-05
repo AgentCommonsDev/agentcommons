@@ -30,4 +30,9 @@ export const ingestContextSchema = z.strictObject({
   ...normalizerContextSchema.shape,
   git: gitContextSchema.nullable(),
   parentHint: parentHintSchema.nullable(),
+  /**
+   * The launcher marked this session automated (`AGENTCOMMONS_AUTOMATED=1`, §6.4). Present
+   * only when set: the server records it once and no later event withdraws it.
+   */
+  automated: z.literal(true).optional(),
 });
