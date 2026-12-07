@@ -222,10 +222,10 @@ function sessionColumns(): ColumnDef<SessionItem>[] {
       id: "automation",
       // The reason as people read it, so the CSV export says the same as the cell.
       accessorFn: (row) => (row.automation ? statusLabel(row.automation) : ""),
-      header: copy.sessions.list.automation,
+      header: fields.automation,
       enableSorting: false,
       size: 170,
-      cell: ({ getValue }) => textValue(getValue() || null),
+      cell: ({ getValue }) => textValue(getValue()),
     },
   ];
 }

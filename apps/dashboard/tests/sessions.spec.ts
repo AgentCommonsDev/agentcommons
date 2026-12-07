@@ -256,7 +256,7 @@ test("the list shows root sessions only, toggles subagent runs, sorts on the ser
     labels.list.usedPriorWork,
     fields.status,
     labels.list.subagentCount,
-    labels.list.automation,
+    fields.automation,
   ]);
   expect(exported.rows).toHaveLength(roots);
   expect(csv).not.toContain(childTitle);
@@ -605,9 +605,9 @@ test("the list leaves automated sessions out until the reader asks for them, and
   await expect(page).toHaveURL(/automated=include/);
   await expect(rows(page)).toHaveCount(3);
   await expect(page.getByTestId("sessions-total")).toContainText(total(3));
-  await showColumn(page, labels.list.automation);
+  await showColumn(page, fields.automation);
   const reason = (id: string) =>
-    row(id).locator(`td[data-label="${labels.list.automation}"]`);
+    row(id).locator(`td[data-label="${fields.automation}"]`);
   await expect(reason(marked)).toHaveText(statuses.marked ?? "");
   await expect(reason(probe)).toHaveText(statuses.no_turn ?? "");
   await expect(reason(person)).toHaveText(copy.app.common.unavailable);

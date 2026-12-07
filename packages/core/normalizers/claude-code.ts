@@ -60,16 +60,9 @@ function subagentOf(
     ? { parent, agent }
     : null;
 }
-/** The `sessions` entries of a `derived-from` record, each with its index in the record. */
-function derivations(
-  data: Record<string, unknown>,
-): { entry: Record<string, unknown>; index: number }[] {
-  return data.type === "derived-from"
-    ? array(data.sessions).map((value, index) => ({
-        entry: object(value),
-        index,
-      }))
-    : [];
+/** The `sessions` entries of a `derived-from` record, in the record's order. */
+function derivations(data: Record<string, unknown>): Record<string, unknown>[] {
+  return data.type === "derived-from" ? array(data.sessions).map(object) : [];
 }
 /**
  * The session whose tool call started this one as its own `claude` process. A `claude`
@@ -80,7 +73,7 @@ function derivations(
  */
 function spawnedBy(data: Record<string, unknown>): string | null {
   const child = string(data.sessionId);
-  for (const { entry } of derivations(data)) {
+  for (const entry of derivations(data)) {
     const parent = string(entry.id);
     if (
       entry.type === "claude_code_session" &&
@@ -180,7 +173,7 @@ export const claudeCode = createNormalizer({
       ["agentId"],
       ["message", "id"],
       // Both ends of a `derived-from` entry are session ids, so a redacted id still links.
-      ...derivations(record.payload).flatMap(({ index }) => [
+      ...derivations(record.payload).flatMap((_, index) => [
         ["sessions", index, "id"],
         ["sessions", index, "started"],
       ]),

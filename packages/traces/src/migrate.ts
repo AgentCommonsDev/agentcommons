@@ -95,6 +95,14 @@ const MESSAGE_PAYLOAD_BYTES_BACKFILL = "message_payload_bytes_v1";
 /** Ledger name of the one-time reply count for session rows older than the column (ADR 0109). */
 const ASSISTANT_MESSAGE_COUNT_BACKFILL = "session_assistant_message_count_v1";
 const countSchema = z.array(z.object({ n: z.coerce.number() }));
+/** The `n` of a one-row `SELECT count() AS n` query. */
+async function count(
+  client: ReturnType<typeof createTraceClient>,
+  query: string,
+): Promise<number> {
+  const result = await client.query({ query, format: "JSONEachRow" });
+  return countSchema.parse(await result.json())[0]?.n ?? 0;
+}
 /**
  * The normalized search terms of every message as a stored column plus its text index.
  * The normalizer (`searchTermsSql`, eight regex replacements per token) used to be the
@@ -109,13 +117,10 @@ async function searchTermsStatements(
   database: string,
 ): Promise<void> {
   const db = sqlIdentifier(database);
-  const count = async (sql: string) => {
-    const result = await client.query({ query: sql, format: "JSONEachRow" });
-    return countSchema.parse(await result.json())[0]?.n ?? 0;
-  };
   const expression = searchTermsSql("search_text");
   const column = sqlIdentifier(SEARCH_TERMS_COLUMN);
   const hadColumn = await count(
+    client,
     `SELECT count() AS n FROM system.columns WHERE database=${sqlString(database)} AND table='messages' AND name=${sqlString(SEARCH_TERMS_COLUMN)}`,
   );
   await client.command({
@@ -127,6 +132,7 @@ async function searchTermsStatements(
     });
   // An index over the old expression (earlier releases) is replaced by one over the column.
   const staleIndex = await count(
+    client,
     `SELECT count() AS n FROM system.data_skipping_indices WHERE database=${sqlString(database)} AND table='messages' AND name=${sqlString(SEARCH_TERMS_INDEX)} AND expr!=${sqlString(SEARCH_TERMS_COLUMN)}`,
   );
   if (staleIndex)
@@ -134,6 +140,7 @@ async function searchTermsStatements(
       query: `ALTER TABLE ${db}.messages DROP INDEX IF EXISTS ${SEARCH_TERMS_INDEX}`,
     });
   const hadIndex = await count(
+    client,
     `SELECT count() AS n FROM system.data_skipping_indices WHERE database=${sqlString(database)} AND table='messages' AND name=${sqlString(SEARCH_TERMS_INDEX)}`,
   );
   await client.command({
@@ -154,11 +161,11 @@ async function messagePayloadBytesStatements(
   database: string,
 ): Promise<void> {
   const db = sqlIdentifier(database);
-  const result = await client.query({
-    query: `SELECT count() AS n FROM ${db}.backfills WHERE name=${sqlString(MESSAGE_PAYLOAD_BYTES_BACKFILL)}`,
-    format: "JSONEachRow",
-  });
-  if ((countSchema.parse(await result.json())[0]?.n ?? 0) > 0) return;
+  const done = await count(
+    client,
+    `SELECT count() AS n FROM ${db}.backfills WHERE name=${sqlString(MESSAGE_PAYLOAD_BYTES_BACKFILL)}`,
+  );
+  if (done > 0) return;
   await client.command({
     query: `ALTER TABLE ${db}.messages ADD COLUMN IF NOT EXISTS payload_bytes UInt64 MATERIALIZED length(content)+length(tool_input)`,
   });
@@ -184,15 +191,13 @@ async function assistantMessageCountStatements(
   database: string,
 ): Promise<void> {
   const db = sqlIdentifier(database);
-  const count = async (query: string) => {
-    const result = await client.query({ query, format: "JSONEachRow" });
-    return countSchema.parse(await result.json())[0]?.n ?? 0;
-  };
   const done = await count(
+    client,
     `SELECT count() AS n FROM ${db}.backfills WHERE name=${sqlString(ASSISTANT_MESSAGE_COUNT_BACKFILL)}`,
   );
   if (done > 0) return;
   const uncounted = await count(
+    client,
     `SELECT count() AS n FROM ${db}.sessions WHERE assistant_message_count IS NULL`,
   );
   if (uncounted > 0)

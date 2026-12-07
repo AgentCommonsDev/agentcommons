@@ -122,7 +122,6 @@ export const sessionsCopy = {
       "Remove a filter or widen the date range. Subagent runs appear inside their parent session. Automated sessions stay hidden until you choose Automated sessions shown.",
     repoBranch: "Repository / branch",
     subagentCount: "Subagents",
-    automation: "Automated",
     duration: "Duration",
     /** Column headers for the read aggregates; the cell shows the count behind a check mark. */
     searched: "Searched",

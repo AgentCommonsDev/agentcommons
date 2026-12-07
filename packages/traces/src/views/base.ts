@@ -281,18 +281,18 @@ const allMetadata: readonly SessionMetadata[] = ["users", "installations"];
  */
 export function sessionDetailsSql(database: string): string {
   const org = traceScopeSql.organization;
-  // Columns this view replaces: the parent link with its caller-visible form, and the two
-  // inputs of `automation` with the one derived column.
-  const hidden = new Set([
+  // The parent link is replaced by its caller-visible form below. A relation column the
+  // catalog does not publish (the two inputs of `automation`) stays out of the view.
+  const replaced = new Set([
     "parent_session_id",
     "parent_relation",
     "parent_native_ref",
     "parent_tool_use_id",
-    "automated",
-    "assistant_message_count",
   ]);
   const publicFields = columnList(
-    baseNames.filter((name) => !hidden.has(name)),
+    baseNames.filter(
+      (name) => sessionDetailColumns.includes(name) && !replaced.has(name),
+    ),
     "s",
   );
   const titles = latestRowsSql(database, "sessions", {
