@@ -35,6 +35,10 @@ export const sessionColumns = {
   parent_native_ref: "Nullable(String)",
   agent_type: "Nullable(String)",
   message_count: "UInt32",
+  // Messages the model wrote (role ASSISTANT). Null on a row projected before the column
+  // existed, unless the migration found no such message and wrote 0 (ADR 0109); readers
+  // do not judge a null.
+  assistant_message_count: "Nullable(UInt32)",
   tool_call_count: "UInt32",
   input_tokens: "Int64",
   output_tokens: "Int64",

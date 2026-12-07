@@ -57,6 +57,7 @@ const header: SessionHeader = {
   agentcommons_search_calls: 3,
   reuses_made: 1,
   agent_type: null,
+  automation: null,
   parent_session_id: null,
   parent_relation: null,
   parent_tool_use_id: null,

@@ -10,7 +10,7 @@ T = TypeVar("T", bound="GetSessionsResponse200Total")
 
 @_attrs_define
 class GetSessionsResponse200Total:
-    """Totals over every matching session, computed with the same filters and roots_only as the page
+    """Totals over every matching session, computed with the same filters, roots_only and automated as the page
 
     Attributes:
         sessions (int): Sessions the filters match under the caller's visibility, across every page

@@ -7,6 +7,10 @@ from uuid import UUID
 
 from attrs import define as _attrs_define
 
+from ..models.get_sessions_id_similar_response_200_sessions_item_automation_type_0 import (
+    GetSessionsIdSimilarResponse200SessionsItemAutomationType0,
+    check_get_sessions_id_similar_response_200_sessions_item_automation_type_0,
+)
 from ..models.get_sessions_id_similar_response_200_sessions_item_harness import (
     GetSessionsIdSimilarResponse200SessionsItemHarness,
     check_get_sessions_id_similar_response_200_sessions_item_harness,
@@ -79,6 +83,8 @@ class GetSessionsIdSimilarResponse200SessionsItem:
         agentcommons_search_calls (int): search and sql calls credited to the session while active
         reuses_made (int): Distinct earlier sessions this one read through get; see reuse_edges
         agent_type (None | str): Subagent type when the session is a subagent
+        automation (GetSessionsIdSimilarResponse200SessionsItemAutomationType0 | None): Why it counts as automated:
+            marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL
         parent_session_id (None | UUID): Parent session of a subagent, fork or spawned session
         parent_relation (GetSessionsIdSimilarResponse200SessionsItemParentRelationType0 | None): SUBAGENT, FORK or
             SPAWNED
@@ -129,6 +135,7 @@ class GetSessionsIdSimilarResponse200SessionsItem:
     agentcommons_search_calls: int
     reuses_made: int
     agent_type: None | str
+    automation: GetSessionsIdSimilarResponse200SessionsItemAutomationType0 | None
     parent_session_id: None | UUID
     parent_relation: (
         GetSessionsIdSimilarResponse200SessionsItemParentRelationType0 | None
@@ -243,6 +250,12 @@ class GetSessionsIdSimilarResponse200SessionsItem:
         agent_type: None | str
         agent_type = self.agent_type
 
+        automation: None | str
+        if isinstance(self.automation, str):
+            automation = self.automation
+        else:
+            automation = self.automation
+
         parent_session_id: None | str
         if isinstance(self.parent_session_id, UUID):
             parent_session_id = str(self.parent_session_id)
@@ -320,6 +333,7 @@ class GetSessionsIdSimilarResponse200SessionsItem:
                 "agentcommons_search_calls": agentcommons_search_calls,
                 "reuses_made": reuses_made,
                 "agent_type": agent_type,
+                "automation": automation,
                 "parent_session_id": parent_session_id,
                 "parent_relation": parent_relation,
                 "parent_tool_use_id": parent_tool_use_id,
@@ -522,6 +536,27 @@ class GetSessionsIdSimilarResponse200SessionsItem:
 
         agent_type = _parse_agent_type(d.pop("agent_type"))
 
+        def _parse_automation(
+            data: object,
+        ) -> GetSessionsIdSimilarResponse200SessionsItemAutomationType0 | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                automation_type_0 = check_get_sessions_id_similar_response_200_sessions_item_automation_type_0(
+                    data
+                )
+
+                return automation_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(
+                GetSessionsIdSimilarResponse200SessionsItemAutomationType0 | None, data
+            )
+
+        automation = _parse_automation(d.pop("automation"))
+
         def _parse_parent_session_id(data: object) -> None | UUID:
             if data is None:
                 return data
@@ -646,6 +681,7 @@ class GetSessionsIdSimilarResponse200SessionsItem:
             agentcommons_search_calls=agentcommons_search_calls,
             reuses_made=reuses_made,
             agent_type=agent_type,
+            automation=automation,
             parent_session_id=parent_session_id,
             parent_relation=parent_relation,
             parent_tool_use_id=parent_tool_use_id,

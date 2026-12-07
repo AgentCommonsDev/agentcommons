@@ -47,8 +47,11 @@ export function FilterChips({
   if (!hasFilters(state)) return null;
   const separator = " ";
   return (
+    // The basis sends the chips to a line of their own when the selects leave less than
+    // that beside them; with a zero basis they were squeezed into whatever was left and
+    // the Clear filters button ran off a 320 px screen.
     <div
-      className="flex min-w-0 max-w-full flex-1 flex-wrap items-center gap-1.5"
+      className="flex min-w-0 max-w-full flex-1 basis-56 flex-wrap items-center gap-1.5"
       aria-label={labels.label}
     >
       {valueFilterKeys.flatMap((key) =>

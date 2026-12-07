@@ -59,6 +59,7 @@ export const traceSessionSchema = z.object({
   parent_native_ref: z.string().nullable(),
   agent_type: z.string().nullable(),
   message_count: z.number().int().nonnegative(),
+  assistant_message_count: z.number().int().nonnegative().nullable(),
   tool_call_count: z.number().int().nonnegative(),
   input_tokens: z.bigint(),
   output_tokens: z.bigint(),

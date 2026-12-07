@@ -21,8 +21,8 @@ class GetSessionsResponse200:
     Attributes:
         items (list[GetSessionsResponse200ItemsItem]):
         cursor (None | str):
-        total (GetSessionsResponse200Total): Totals over every matching session, computed with the same filters and
-            roots_only as the page
+        total (GetSessionsResponse200Total): Totals over every matching session, computed with the same filters,
+            roots_only and automated as the page
     """
 
     items: list[GetSessionsResponse200ItemsItem]

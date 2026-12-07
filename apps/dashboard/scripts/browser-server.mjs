@@ -152,6 +152,18 @@ try {
         uuid: "oversized-browser",
         text: "Long raw record browser verification. ".repeat(4000),
       });
+    // A person's session has a model reply; one without is listed as automated once it
+    // goes idle (ADR 0109). The tree session gets its reply with its later batch.
+    if (index > 1)
+      records.push({
+        type: "assistant",
+        uuid: `assistant-${String(index)}`,
+        timestamp: new Date().toISOString(),
+        message: {
+          model: "captured-browser-model",
+          content: [{ type: "text", text: "Acknowledged." }],
+        },
+      });
     const envelope = testEnvelope({
       harnessSessionId,
       installationId,
@@ -541,9 +553,25 @@ try {
           },
         }),
       },
+      {
+        pos: 1,
+        sourceVersion: 0,
+        key: "reuse-reader-reply",
+        line: JSON.stringify({
+          type: "assistant",
+          uuid: "reuse-reader-reply",
+          timestamp: new Date().toISOString(),
+          message: {
+            model: "captured-browser-model",
+            content: [
+              { type: "text", text: "Reading the earlier decision first." },
+            ],
+          },
+        }),
+      },
     ],
-    sourcePos: 0,
-    cursor: "1:0",
+    sourcePos: 1,
+    cursor: "2:0",
   };
   const readerHeaders = { authorization: `Bearer ${reader.key}` };
   const captured = await app.inject({

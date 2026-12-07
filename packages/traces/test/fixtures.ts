@@ -153,6 +153,9 @@ export class TraceFixtures {
       status: "ACTIVE",
       observed_commits: "null",
       observed_diff_stat: "null",
+      // An ordinary session a person drove: the model answered. A test of the automated
+      // classification (ADR 0109) names its own count, or null for a row older than the column.
+      assistant_message_count: 1,
       ...options.fields,
     });
     return id;

@@ -15,3 +15,7 @@ delete process.env.AGENTCOMMONS_SERVER;
 delete process.env.AGENTCOMMONS_API_KEY;
 delete process.env.AGENTCOMMONS_DIR;
 delete process.env.AGENTCOMMONS_DISABLE;
+// A launcher marks the agent sessions it starts (§6.4), and such a session may be the one
+// running these tests: the shim under test would forward the mark and the parent as its own.
+delete process.env.AGENTCOMMONS_AUTOMATED;
+delete process.env.AGENTCOMMONS_PARENT_SESSION_ID;

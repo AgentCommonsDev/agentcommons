@@ -40,6 +40,7 @@ const knownRecordTypes = new Set([
   "last-prompt",
   "queue-operation",
   "atis-latch",
+  "derived-from",
 ]);
 /** Record types that carry conversation turns; every other known type is metadata. */
 const recordRoles: NativeRoles = { user: "USER", assistant: "ASSISTANT" };
@@ -58,6 +59,33 @@ function subagentOf(
   return parent && agent && data.isSidechain === true
     ? { parent, agent }
     : null;
+}
+/** The `sessions` entries of a `derived-from` record, in the record's order. */
+function derivations(data: Record<string, unknown>): Record<string, unknown>[] {
+  return data.type === "derived-from" ? array(data.sessions).map(object) : [];
+}
+/**
+ * The session whose tool call started this one as its own `claude` process. A `claude`
+ * (2.1.334) that inherits a session's tool environment opens its transcript with a
+ * `derived-from` record whose `subprocess` entry names the launching session as `id` and
+ * this one as `started`. An entry of type `unknown` has no id, and `compact` and `resume`
+ * entries name the session itself: those link nothing (Appendix A).
+ */
+function spawnedBy(data: Record<string, unknown>): string | null {
+  const child = string(data.sessionId);
+  for (const entry of derivations(data)) {
+    const parent = string(entry.id);
+    if (
+      entry.type === "claude_code_session" &&
+      entry.via === "subprocess" &&
+      parent &&
+      child &&
+      parent !== child &&
+      string(entry.started) === child
+    )
+      return parent;
+  }
+  return null;
 }
 /** `gitBranch` is `git rev-parse --abbrev-ref HEAD`, which prints `HEAD` when detached. */
 function branchName(value: unknown): string | null {
@@ -91,10 +119,17 @@ export const claudeCode = createNormalizer({
       "content",
       "attachment",
       "toolUseResult",
+      "v",
     ],
     {
       timestamp: protocolTimestamp,
       type: protocolLiterals(...knownRecordTypes),
+      sessions: protocolArray(
+        protocolObject(["id", "started"], {
+          type: protocolLiterals("claude_code_session", "unknown"),
+          via: protocolLiterals("subprocess", "compact", "resume"),
+        }),
+      ),
       message: protocolObject(["id", "model"], {
         role: protocolLiterals("user", "assistant", "system"),
         usage: protocolObject([
@@ -137,6 +172,11 @@ export const claudeCode = createNormalizer({
       ["sessionId"],
       ["agentId"],
       ["message", "id"],
+      // Both ends of a `derived-from` entry are session ids, so a redacted id still links.
+      ...derivations(record.payload).flatMap((_, index) => [
+        ["sessions", index, "id"],
+        ["sessions", index, "started"],
+      ]),
     ]),
   toolIdentities(record) {
     return array(object(record.payload.message).content).flatMap(
@@ -284,6 +324,11 @@ export const claudeCode = createNormalizer({
       const subagent = subagentOf(data);
       if (subagent) {
         links.push({ relation: "SUBAGENT", parentNativeRef: subagent.parent });
+        break;
+      }
+      const launcher = spawnedBy(data);
+      if (launcher) {
+        links.push({ relation: "SPAWNED", parentNativeRef: launcher });
         break;
       }
     }

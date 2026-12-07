@@ -70,6 +70,8 @@ export const traceViewCatalog: Readonly<
       parent_tool_use_id:
         "Parent tool_use_id of the call that spawned this child; NULL when unrecorded",
       agent_type: "Subagent type when the session is a subagent",
+      automation:
+        "Why it counts as automated: marked (by its launcher), spawned (by a session) or no_turn (no model reply); else NULL",
       message_count: "Rows in messages for this session",
       tool_call_count: "Tool calls made",
       input_tokens: "Input tokens consumed",

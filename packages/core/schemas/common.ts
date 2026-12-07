@@ -33,6 +33,23 @@ export const parentRelationSchema = /* @__PURE__ */ z.enum([
   "SPAWNED",
 ]);
 export const visibilitySchema = /* @__PURE__ */ z.enum(["PUBLIC", "PRIVATE"]);
+/**
+ * Why a session counts as automated (ADR 0109), strongest evidence first: its launcher set
+ * `AGENTCOMMONS_AUTOMATED=1`, another session launched it, or it ended (or went idle)
+ * without one model reply. The `api_ro.sessions.automation` column holds one of these or
+ * null for a session a person drove.
+ */
+export const automationSchema = /* @__PURE__ */ z.enum([
+  "marked",
+  "spawned",
+  "no_turn",
+]);
+/** How a session list treats automated sessions: with the rest, left out, or alone. */
+export const automatedFilterSchema = /* @__PURE__ */ z.enum([
+  "include",
+  "exclude",
+  "only",
+]);
 /** What a tool call did to a file, as normalizers record it in `session_files.ops`. */
 export const fileOperationSchema = /* @__PURE__ */ z.enum([
   "read",

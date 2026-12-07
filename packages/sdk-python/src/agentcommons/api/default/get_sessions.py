@@ -5,6 +5,9 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.get_sessions_automated import (
+    GetSessionsAutomated,
+)
 from ...models.get_sessions_filters import GetSessionsFilters
 from ...models.get_sessions_format import GetSessionsFormat
 from ...models.get_sessions_order import GetSessionsOrder
@@ -25,6 +28,7 @@ def _get_kwargs(
     format_: GetSessionsFormat | Unset = "json",
     filters: GetSessionsFilters | Unset = UNSET,
     roots_only: bool | Unset = False,
+    automated: GetSessionsAutomated | Unset = "include",
     recall: bool | Unset = False,
     searched: bool | Unset = UNSET,
     used_prior_work: bool | Unset = UNSET,
@@ -65,6 +69,12 @@ def _get_kwargs(
     params["filters"] = json_filters
 
     params["roots_only"] = roots_only
+
+    json_automated: str | Unset = UNSET
+    if not isinstance(automated, Unset):
+        json_automated = automated
+
+    params["automated"] = json_automated
 
     params["recall"] = recall
 
@@ -133,6 +143,7 @@ def sync_detailed(
     format_: GetSessionsFormat | Unset = "json",
     filters: GetSessionsFilters | Unset = UNSET,
     roots_only: bool | Unset = False,
+    automated: GetSessionsAutomated | Unset = "include",
     recall: bool | Unset = False,
     searched: bool | Unset = UNSET,
     used_prior_work: bool | Unset = UNSET,
@@ -147,6 +158,7 @@ def sync_detailed(
         format_ (GetSessionsFormat | Unset):  Default: 'json'.
         filters (GetSessionsFilters | Unset):
         roots_only (bool | Unset):  Default: False.
+        automated (GetSessionsAutomated | Unset):  Default: 'include'.
         recall (bool | Unset):  Default: False.
         searched (bool | Unset):
         used_prior_work (bool | Unset):
@@ -167,6 +179,7 @@ def sync_detailed(
         format_=format_,
         filters=filters,
         roots_only=roots_only,
+        automated=automated,
         recall=recall,
         searched=searched,
         used_prior_work=used_prior_work,
@@ -189,6 +202,7 @@ def sync(
     format_: GetSessionsFormat | Unset = "json",
     filters: GetSessionsFilters | Unset = UNSET,
     roots_only: bool | Unset = False,
+    automated: GetSessionsAutomated | Unset = "include",
     recall: bool | Unset = False,
     searched: bool | Unset = UNSET,
     used_prior_work: bool | Unset = UNSET,
@@ -203,6 +217,7 @@ def sync(
         format_ (GetSessionsFormat | Unset):  Default: 'json'.
         filters (GetSessionsFilters | Unset):
         roots_only (bool | Unset):  Default: False.
+        automated (GetSessionsAutomated | Unset):  Default: 'include'.
         recall (bool | Unset):  Default: False.
         searched (bool | Unset):
         used_prior_work (bool | Unset):
@@ -224,6 +239,7 @@ def sync(
         format_=format_,
         filters=filters,
         roots_only=roots_only,
+        automated=automated,
         recall=recall,
         searched=searched,
         used_prior_work=used_prior_work,
@@ -240,6 +256,7 @@ async def asyncio_detailed(
     format_: GetSessionsFormat | Unset = "json",
     filters: GetSessionsFilters | Unset = UNSET,
     roots_only: bool | Unset = False,
+    automated: GetSessionsAutomated | Unset = "include",
     recall: bool | Unset = False,
     searched: bool | Unset = UNSET,
     used_prior_work: bool | Unset = UNSET,
@@ -254,6 +271,7 @@ async def asyncio_detailed(
         format_ (GetSessionsFormat | Unset):  Default: 'json'.
         filters (GetSessionsFilters | Unset):
         roots_only (bool | Unset):  Default: False.
+        automated (GetSessionsAutomated | Unset):  Default: 'include'.
         recall (bool | Unset):  Default: False.
         searched (bool | Unset):
         used_prior_work (bool | Unset):
@@ -274,6 +292,7 @@ async def asyncio_detailed(
         format_=format_,
         filters=filters,
         roots_only=roots_only,
+        automated=automated,
         recall=recall,
         searched=searched,
         used_prior_work=used_prior_work,
@@ -294,6 +313,7 @@ async def asyncio(
     format_: GetSessionsFormat | Unset = "json",
     filters: GetSessionsFilters | Unset = UNSET,
     roots_only: bool | Unset = False,
+    automated: GetSessionsAutomated | Unset = "include",
     recall: bool | Unset = False,
     searched: bool | Unset = UNSET,
     used_prior_work: bool | Unset = UNSET,
@@ -308,6 +328,7 @@ async def asyncio(
         format_ (GetSessionsFormat | Unset):  Default: 'json'.
         filters (GetSessionsFilters | Unset):
         roots_only (bool | Unset):  Default: False.
+        automated (GetSessionsAutomated | Unset):  Default: 'include'.
         recall (bool | Unset):  Default: False.
         searched (bool | Unset):
         used_prior_work (bool | Unset):
@@ -330,6 +351,7 @@ async def asyncio(
             format_=format_,
             filters=filters,
             roots_only=roots_only,
+            automated=automated,
             recall=recall,
             searched=searched,
             used_prior_work=used_prior_work,

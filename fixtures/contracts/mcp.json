@@ -2536,6 +2536,7 @@
       "agentcommons_search_calls": 0,
       "reuses_made": 0,
       "agent_type": null,
+      "automation": null,
       "parent_session_id": null,
       "parent_relation": null,
       "parent_tool_use_id": null,

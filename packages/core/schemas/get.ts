@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  automationSchema,
   byteBoundedString,
   catalogDescription,
   decimalIntegerSchema,
@@ -217,6 +218,7 @@ export const sessionHeaderSchema = z.strictObject({
   ),
   reuses_made: nonnegativeIntegerSchema.describe(session("reuses_made")),
   agent_type: nullableTextSchema.describe(session("agent_type")),
+  automation: automationSchema.nullable().describe(session("automation")),
   parent_session_id: sessionIdSchema
     .nullable()
     .describe(session("parent_session_id")),

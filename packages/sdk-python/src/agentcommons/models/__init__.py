@@ -963,6 +963,7 @@ from .get_schema_response_5xx import GetSchemaResponse5XX
 from .get_schema_response_200 import GetSchemaResponse200
 from .get_schema_response_200_columns_item import GetSchemaResponse200ColumnsItem
 from .get_schema_response_200_functions_item import GetSchemaResponse200FunctionsItem
+from .get_sessions_automated import GetSessionsAutomated
 from .get_sessions_filters import GetSessionsFilters
 from .get_sessions_filters_file_operation_type_0 import (
     GetSessionsFiltersFileOperationType0,
@@ -1018,6 +1019,9 @@ from .get_sessions_id_response_5xx import GetSessionsIdResponse5XX
 from .get_sessions_id_response_200 import GetSessionsIdResponse200
 from .get_sessions_id_response_200_header_type_0 import (
     GetSessionsIdResponse200HeaderType0,
+)
+from .get_sessions_id_response_200_header_type_0_automation_type_0 import (
+    GetSessionsIdResponse200HeaderType0AutomationType0,
 )
 from .get_sessions_id_response_200_header_type_0_children_item import (
     GetSessionsIdResponse200HeaderType0ChildrenItem,
@@ -1075,6 +1079,9 @@ from .get_sessions_id_similar_response_200 import GetSessionsIdSimilarResponse20
 from .get_sessions_id_similar_response_200_sessions_item import (
     GetSessionsIdSimilarResponse200SessionsItem,
 )
+from .get_sessions_id_similar_response_200_sessions_item_automation_type_0 import (
+    GetSessionsIdSimilarResponse200SessionsItemAutomationType0,
+)
 from .get_sessions_id_similar_response_200_sessions_item_children_item import (
     GetSessionsIdSimilarResponse200SessionsItemChildrenItem,
 )
@@ -1119,6 +1126,9 @@ from .get_sessions_response_4xx import GetSessionsResponse4XX
 from .get_sessions_response_5xx import GetSessionsResponse5XX
 from .get_sessions_response_200 import GetSessionsResponse200
 from .get_sessions_response_200_items_item import GetSessionsResponse200ItemsItem
+from .get_sessions_response_200_items_item_automation_type_0 import (
+    GetSessionsResponse200ItemsItemAutomationType0,
+)
 from .get_sessions_response_200_items_item_children_item import (
     GetSessionsResponse200ItemsItemChildrenItem,
 )
@@ -2103,6 +2113,7 @@ __all__ = (
     "GetSchemaResponse200FunctionsItem",
     "GetSchemaResponse4XX",
     "GetSchemaResponse5XX",
+    "GetSessionsAutomated",
     "GetSessionsFilters",
     "GetSessionsFiltersFileOperationType0",
     "GetSessionsFiltersFileOperationType1Item",
@@ -2131,6 +2142,7 @@ __all__ = (
     "GetSessionsIdRawResponse5XX",
     "GetSessionsIdResponse200",
     "GetSessionsIdResponse200HeaderType0",
+    "GetSessionsIdResponse200HeaderType0AutomationType0",
     "GetSessionsIdResponse200HeaderType0ChildrenItem",
     "GetSessionsIdResponse200HeaderType0ChildrenItemParentRelationType0",
     "GetSessionsIdResponse200HeaderType0Harness",
@@ -2157,6 +2169,7 @@ __all__ = (
     "GetSessionsIdReuseSort",
     "GetSessionsIdSimilarResponse200",
     "GetSessionsIdSimilarResponse200SessionsItem",
+    "GetSessionsIdSimilarResponse200SessionsItemAutomationType0",
     "GetSessionsIdSimilarResponse200SessionsItemChildrenItem",
     "GetSessionsIdSimilarResponse200SessionsItemChildrenItemParentRelationType0",
     "GetSessionsIdSimilarResponse200SessionsItemHarness",
@@ -2177,6 +2190,7 @@ __all__ = (
     "GetSessionsOrder",
     "GetSessionsResponse200",
     "GetSessionsResponse200ItemsItem",
+    "GetSessionsResponse200ItemsItemAutomationType0",
     "GetSessionsResponse200ItemsItemChildrenItem",
     "GetSessionsResponse200ItemsItemChildrenItemParentRelationType0",
     "GetSessionsResponse200ItemsItemHarness",

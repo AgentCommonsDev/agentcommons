@@ -35,6 +35,7 @@ class PostIngestBodyContext:
         parent_hint (None | PostIngestBodyContextParentHintType0):
         active_leaf_id (None | str | Unset):
         transcript_metadata (PostIngestBodyContextTranscriptMetadata | Unset):
+        automated (bool | Unset):
     """
 
     cwd: str
@@ -43,6 +44,7 @@ class PostIngestBodyContext:
     parent_hint: None | PostIngestBodyContextParentHintType0
     active_leaf_id: None | str | Unset = UNSET
     transcript_metadata: PostIngestBodyContextTranscriptMetadata | Unset = UNSET
+    automated: bool | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.post_ingest_body_context_git_type_0 import (
@@ -78,6 +80,8 @@ class PostIngestBodyContext:
         if not isinstance(self.transcript_metadata, Unset):
             transcript_metadata = self.transcript_metadata.to_dict()
 
+        automated = self.automated
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -92,6 +96,8 @@ class PostIngestBodyContext:
             field_dict["activeLeafId"] = active_leaf_id
         if transcript_metadata is not UNSET:
             field_dict["transcriptMetadata"] = transcript_metadata
+        if automated is not UNSET:
+            field_dict["automated"] = automated
 
         return field_dict
 
@@ -169,6 +175,8 @@ class PostIngestBodyContext:
                 _transcript_metadata
             )
 
+        automated = d.pop("automated", UNSET)
+
         post_ingest_body_context = cls(
             cwd=cwd,
             installation=installation,
@@ -176,6 +184,7 @@ class PostIngestBodyContext:
             parent_hint=parent_hint,
             active_leaf_id=active_leaf_id,
             transcript_metadata=transcript_metadata,
+            automated=automated,
         )
 
         return post_ingest_body_context

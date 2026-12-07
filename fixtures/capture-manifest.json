@@ -603,5 +603,68 @@
       ],
       "matches": 0
     }
+  },
+  {
+    "source": [
+      "/tmp/agentcommons-live-capture/automation-2026-12-04/raw/a-plain/launch-env.jsonl",
+      "/tmp/agentcommons-live-capture/automation-2026-12-04/raw/b-nested/launch-env.jsonl"
+    ],
+    "destination": "fixtures/hooks/claude-code-2.1.334-launch-env.jsonl",
+    "jsonl": true,
+    "sourceSha256": "817f0d8437d1ab27df60d569729e436260ca256ccc6b2186600be4868157e03f",
+    "sha256": "817f0d8437d1ab27df60d569729e436260ca256ccc6b2186600be4868157e03f",
+    "capturedAt": "2026-12-04",
+    "redaction": {
+      "engine": "production Redactor.json + @secretlint/core",
+      "rules": [
+        "preset-recommend",
+        "pattern"
+      ],
+      "matches": 0
+    }
+  },
+  {
+    "source": [
+      "/tmp/agentcommons-live-capture/automation-2026-12-04/raw/c-sdk-typescript/launch-env.jsonl",
+      "/tmp/agentcommons-live-capture/automation-2026-12-04/raw/d-sdk-python/launch-env.jsonl"
+    ],
+    "destination": "fixtures/hooks/claude-code-2.1.337-agent-sdk-launch-env.jsonl",
+    "jsonl": true,
+    "sourceSha256": "e648ae32157502b40755fead81dbf4c1577e22c8e1d0f81d437280ce087811bb",
+    "sha256": "e648ae32157502b40755fead81dbf4c1577e22c8e1d0f81d437280ce087811bb",
+    "capturedAt": "2026-12-04",
+    "redaction": {
+      "engine": "production Redactor.json + @secretlint/core",
+      "rules": [
+        "preset-recommend",
+        "pattern"
+      ],
+      "matches": 0
+    }
+  },
+  {
+    "source": "/tmp/agentcommons-live-capture/automation-2026-12-04/raw/b-nested/1796443441774-4164857-SessionEnd.transcript",
+    "destination": "fixtures/transcripts/claude-code/spawned-child.jsonl",
+    "jsonl": true,
+    "sourceSha256": "00fee1f086f52d887f4cc775b465b38f3b8f442514019356d83761e3a0c0317d",
+    "sha256": "3cce66e8663c50ccfa822bc94a89c29857e7e14d5dfea5f4a45a29f5b5d36958",
+    "capturedAt": "2026-12-04",
+    "records": [
+      "session-owner",
+      "derived-from",
+      "queue-operation",
+      "user",
+      "assistant",
+      "last-prompt",
+      "atis-latch"
+    ],
+    "redaction": {
+      "engine": "production Redactor.json + @secretlint/core",
+      "rules": [
+        "preset-recommend",
+        "pattern"
+      ],
+      "matches": 0
+    }
   }
 ]

@@ -118,9 +118,10 @@ async function waitForPublished(page: Page, id: string) {
 }
 const escapeRegExp = (value: string) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** The root sessions the list shows by default: automated ones are left out (R-DASH-51). */
 async function rootCount(page: Page) {
   const response = await page.request.get(
-    "/api/v1/sessions?roots_only=true&limit=100",
+    "/api/v1/sessions?roots_only=true&automated=exclude&limit=100",
   );
   expect(response.ok(), await response.text()).toBe(true);
   const parsed = sessionsOutputSchema.parse(await response.json());
@@ -255,6 +256,7 @@ test("the list shows root sessions only, toggles subagent runs, sorts on the ser
     labels.list.usedPriorWork,
     fields.status,
     labels.list.subagentCount,
+    fields.automation,
   ]);
   expect(exported.rows).toHaveLength(roots);
   expect(csv).not.toContain(childTitle);
@@ -373,7 +375,7 @@ test("the usage selects list sessions that searched or used prior work and the c
   /** The reader's visible root sessions under one usage filter, as the API answers it. */
   const listed = async (query: string) => {
     const response = await page.request.get(
-      `/api/v1/sessions?roots_only=true&limit=100&${scope}&${query}`,
+      `/api/v1/sessions?roots_only=true&automated=exclude&limit=100&${scope}&${query}`,
     );
     expect(response.ok(), await response.text()).toBe(true);
     return z
@@ -503,6 +505,157 @@ test("the usage selects list sessions that searched or used prior work and the c
   expect(errors).toEqual([]);
 });
 
+// @req R-DASH-51
+test("the list leaves automated sessions out until the reader asks for them, and the session page says why", async ({
+  page,
+  request,
+}) => {
+  const data = await fixture();
+  const errors = collectErrors(page);
+  const choice = labels.filters.automated;
+  // Its own repository, so the three sessions are the whole list whatever else ran.
+  const repo = `github.com/fixture/automation-${randomUUID().slice(0, 8)}`;
+  const reply = (pos: number, text: string) => ({
+    pos,
+    sourceVersion: 0,
+    key: randomUUID(),
+    line: JSON.stringify({
+      type: "assistant",
+      uuid: randomUUID(),
+      timestamp: new Date().toISOString(),
+      message: {
+        model: "captured-browser-model",
+        content: [{ type: "text", text }],
+      },
+    }),
+  });
+  const inRepo = (records: readonly unknown[], automated = false) => ({
+    ...freshEnvelope(data, records),
+    context: {
+      ...data.liveEnvelope.context,
+      git: { ...data.liveEnvelope.context.git, remoteUrl: `https://${repo}` },
+      ...(automated ? { automated: true } : {}),
+    },
+  });
+  const person = await ingest(
+    request,
+    data,
+    inRepo([
+      userRecord(0, "Person session: review the upload cursor."),
+      reply(1, "Reviewed."),
+    ]),
+  );
+  // The launcher set AGENTCOMMONS_AUTOMATED=1; the model answered all the same.
+  const marked = await ingest(
+    request,
+    data,
+    inRepo(
+      [
+        userRecord(0, "Marked session: nightly dependency check."),
+        reply(1, "Checked."),
+      ],
+      true,
+    ),
+  );
+  // A launcher's probe: one prompt, no reply, ended at once.
+  const probe = await ingest(request, data, {
+    ...inRepo([userRecord(0, "/")]),
+    behavior: "end",
+    nativeEvent: "SessionEnd",
+  });
+  for (const id of [person, marked, probe]) await waitForPublished(page, id);
+  const requested = (value: string) =>
+    page.waitForResponse((candidate) => {
+      const url = new URL(candidate.url());
+      return (
+        url.pathname === "/api/v1/sessions" &&
+        url.searchParams.get("automated") === value
+      );
+    });
+  const row = (id: string) =>
+    rows(page).filter({
+      has: page.locator(`a[href="${paths.session(id)}"]`),
+    });
+  const total = (sessions: number) =>
+    `${String(sessions)} ${sessions === 1 ? labels.list.total.sessionOne : labels.list.total.sessions}`;
+
+  // By default the page asks for the list without automated sessions.
+  let pending = requested("exclude");
+  await page.goto(`${paths.sessions}?repo_name=${encodeURIComponent(repo)}`);
+  expect((await pending).ok()).toBe(true);
+  const list = page.getByRole("table", { name: labels.list.label });
+  await expect(list).toBeVisible();
+  await settled(page);
+  const select = page.getByRole("combobox", {
+    name: choice.label,
+    exact: true,
+  });
+  await expect(select).toHaveValue("");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(row(person)).toHaveCount(1);
+  await expect(page.getByTestId("sessions-total")).toContainText(total(1));
+  await expect(page).not.toHaveURL(/automated=/);
+  await expectNoHorizontalOverflow(page);
+
+  // Shown: all three, and the chooser's column names the reason.
+  pending = requested("include");
+  await select.selectOption("include");
+  expect((await pending).ok()).toBe(true);
+  await settled(page);
+  await expect(page).toHaveURL(/automated=include/);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(page.getByTestId("sessions-total")).toContainText(total(3));
+  await showColumn(page, fields.automation);
+  const reason = (id: string) =>
+    row(id).locator(`td[data-label="${fields.automation}"]`);
+  await expect(reason(marked)).toHaveText(statuses.marked ?? "");
+  await expect(reason(probe)).toHaveText(statuses.no_turn ?? "");
+  await expect(reason(person)).toHaveText(copy.app.common.unavailable);
+
+  // Only automated: the person's session leaves, and a reload keeps the choice.
+  pending = requested("only");
+  await select.selectOption("only");
+  expect((await pending).ok()).toBe(true);
+  await settled(page);
+  await expect(page).toHaveURL(/automated=only/);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(row(person)).toHaveCount(0);
+  await page.reload();
+  await expect(list).toBeVisible();
+  await settled(page);
+  await expect(select).toHaveValue("only");
+  await expect(rows(page)).toHaveCount(2);
+  await accessible(page);
+
+  // The choice is a filter: Clear filters returns to the default.
+  pending = requested("exclude");
+  await page
+    .getByRole("button", { name: labels.filters.clearAll, exact: true })
+    .click();
+  expect((await pending).ok()).toBe(true);
+  await settled(page);
+  await expect(page).not.toHaveURL(/automated=/);
+  await expect(select).toHaveValue("");
+
+  // Looking for a hidden session by id finds nothing, and the empty state says why.
+  await page.goto(`${paths.sessions}?session_id=${marked}`);
+  await expect(page.getByTestId("sessions-table")).toContainText(
+    labels.list.noMatchHiddenHint,
+  );
+  await expect(row(marked)).toHaveCount(0);
+
+  // Its page is reachable all the same and names the reason; a person's has no badge.
+  await page.goto(paths.session(marked));
+  const header = page.getByTestId("session-header");
+  const badge = header.getByTestId("session-automated");
+  await expect(badge).toHaveText(labels.detail.automated);
+  await expect(badge).toHaveAttribute("title", statuses.marked ?? "");
+  await page.goto(paths.session(person));
+  await expect(header).toContainText("Person session");
+  await expect(header.getByTestId("session-automated")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 // @req R-MOD-05 @req R-DASH-01
 test("an admin makes a session private and purges it from the session header while a member sees no moderation control", async ({
   page,
@@ -600,8 +753,9 @@ test("quick filters and structured conditions live in the URL and remove as chip
   await expect(
     page.getByText(labels.list.noMatch, { exact: true }),
   ).toBeVisible();
+  // The default list leaves automated sessions out, and the empty state says so.
   await expect(
-    page.getByText(labels.list.noMatchHint, { exact: true }),
+    page.getByText(labels.list.noMatchHiddenHint, { exact: true }),
   ).toBeVisible();
   const chips = page.getByLabel(labels.filters.label, { exact: true });
   await expect(chips).toContainText(
@@ -790,7 +944,7 @@ test("the header counts every matching session and message, and every hit when s
   await page.goto(paths.sessions);
   await settled(page);
   const response = await page.request.get(
-    "/api/v1/sessions?roots_only=true&limit=1",
+    "/api/v1/sessions?roots_only=true&automated=exclude&limit=1",
   );
   expect(response.ok(), await response.text()).toBe(true);
   const all = listTotalSchema.parse(await response.json()).total;

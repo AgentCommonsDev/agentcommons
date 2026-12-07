@@ -157,7 +157,13 @@ export function fieldLabel(field: string): string {
   const words = field.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
-const statusColumns = new Set(["status", "visibility", "role", "kind"]);
+const statusColumns = new Set([
+  "status",
+  "visibility",
+  "role",
+  "kind",
+  "automation",
+]);
 /**
  * A cell as people read it: the `harness` column shows the coding tool's name and enum
  * columns show their labels, so query results, tiles and charts agree with the rest of

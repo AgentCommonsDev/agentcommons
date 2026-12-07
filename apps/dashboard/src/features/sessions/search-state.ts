@@ -41,13 +41,24 @@ export type ResultView = "sessions" | "messages";
  * The two usage filters of the session list (`GET /sessions` parameters `searched` and
  * `used_prior_work`): true lists sessions with the usage, false those without, null either.
  */
-export interface UsageFilters {
+interface UsageFilters {
   searched: boolean | null;
   usedPriorWork: boolean | null;
 }
 export const usageFilterKeys = ["searched", "usedPriorWork"] as const;
 type UsageFilterKey = (typeof usageFilterKeys)[number];
-export interface SearchState extends UsageFilters {
+/**
+ * What the session list does with automated sessions when the reader asks for something
+ * other than the default, which leaves them out (`GET /sessions` parameter `automated`).
+ */
+export const automatedChoices = ["include", "only"] as const;
+export type AutomatedChoice = (typeof automatedChoices)[number];
+/** The `GET /sessions` parameters the Sessions view sets beside the shared filters. */
+export interface ListFilters extends UsageFilters {
+  /** null hides automated sessions. */
+  automated: AutomatedChoice | null;
+}
+export interface SearchState extends ListFilters {
   query: string;
   view: ResultView | null;
   values: Partial<Record<ValueFilterKey, string[]>>;
@@ -64,6 +75,7 @@ const emptySearchState: SearchState = {
   where: [],
   searched: null,
   usedPriorWork: null,
+  automated: null,
 };
 /** URL parameter of each usage filter; the API parameter has the same name. */
 const usageParams: Readonly<Record<UsageFilterKey, string>> = {
@@ -114,6 +126,7 @@ const urlSchema = z.looseObject({
       flag.optional().catch(undefined),
     ]),
   ),
+  automated: z.enum(automatedChoices).optional().catch(undefined),
 });
 /** The URL parameters the search state owns; anything else in the URL belongs to the page. */
 export const ownedSearchKeys: ReadonlySet<string> = new Set(
@@ -140,6 +153,7 @@ export function parseSearchState(search: unknown): SearchState {
     where: data.where ?? [],
     searched: flagOf(data[usageParams.searched]),
     usedPriorWork: flagOf(data[usageParams.usedPriorWork]),
+    automated: data.automated ?? null,
   };
 }
 export function serializeSearchState(
@@ -157,6 +171,7 @@ export function serializeSearchState(
   if (state.where.length > 0) search.where = state.where;
   for (const key of usageFilterKeys)
     if (state[key] !== null) search[usageParams[key]] = state[key];
+  if (state.automated) search.automated = state.automated;
   return search;
 }
 export function hasFilters(state: SearchState): boolean {
@@ -165,7 +180,8 @@ export function hasFilters(state: SearchState): boolean {
     state.since !== null ||
     state.until !== null ||
     state.where.length > 0 ||
-    usageFilterKeys.some((key) => state[key] !== null)
+    usageFilterKeys.some((key) => state[key] !== null) ||
+    state.automated !== null
   );
 }
 /** The usage filters as `GET /sessions` query parameters; absent keys mean either. */
@@ -179,7 +195,16 @@ export function usageQuery(
       : { used_prior_work: state.usedPriorWork }),
   };
 }
-/** Every filter cleared: the quick filters, dates, conditions and usage filters. */
+/**
+ * The Sessions view's own list parameters. The page always names `automated`: the API's
+ * default lists every session, and this list leaves automated ones out unless asked.
+ */
+export function listQuery(state: ListFilters): ReturnType<typeof usageQuery> & {
+  automated: AutomatedChoice | "exclude";
+} {
+  return { ...usageQuery(state), automated: state.automated ?? "exclude" };
+}
+/** Every filter cleared: the quick filters, dates, conditions, usage filters and automated choice. */
 export function clearedFilters(state: SearchState): SearchState {
   return {
     ...state,
@@ -189,6 +214,7 @@ export function clearedFilters(state: SearchState): SearchState {
     where: [],
     searched: null,
     usedPriorWork: null,
+    automated: null,
   };
 }
 /** The view a shared link opens without an explicit choice: words search messages. */

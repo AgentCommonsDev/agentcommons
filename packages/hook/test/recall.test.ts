@@ -513,6 +513,7 @@ describe("recall hint", () => {
     expect(request.origin).toBe(new URL(f.config.server).origin);
     expect(request.searchParams.get("limit")).toBe(String(RECALL_RECENT_LIMIT));
     expect(request.searchParams.get("roots_only")).toBe("true");
+    expect(request.searchParams.get("automated")).toBe("exclude");
     expect(request.searchParams.get("recall")).toBe("true");
     expect(
       JSON.parse(request.searchParams.get("filters") ?? "") as unknown,
