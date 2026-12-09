@@ -62,6 +62,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+      # The transport integration test calls the API through the generated Python SDK.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - run: uv sync --project packages/sdk-python --locked
       - run: pnpm build
       # The API reference integration test drives a real browser.
       - run: pnpm exec playwright install --with-deps chromium
