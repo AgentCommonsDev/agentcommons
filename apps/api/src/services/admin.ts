@@ -540,7 +540,7 @@ export class AdminService {
               >();
               if (published.length) {
                 const result = await client.query(
-                  "SELECT session_id,title,repo_name,message_count FROM api_ro.sessions WHERE session_id IN {ids:Array(UUID)}",
+                  "SELECT session_id,title,repo_name,message_count FROM api_ro.sessions_by_id(session_ids={ids:Array(UUID)})",
                   { ids: published },
                 );
                 for (const row of result.rows)

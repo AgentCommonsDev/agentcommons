@@ -179,6 +179,88 @@ async function readRows(authority: ReadAuthority, sql: string) {
   }
 }
 
+// @req R-GET-11 @req R-SEC-02
+it("returns from each bounded session relation exactly the rows the unbounded one returns for those sessions", async () => {
+  const unknown = randomUUID();
+  const sets = [
+    ...fixture.ids.map((id) => [id]),
+    fixture.ids,
+    [fixture.childOfPrivate, fixture.childOfPurged, unknown],
+    [unknown],
+  ];
+  const relations = [
+    ["sessions", "sessions_by_id"],
+    ["session_details", "session_details_by_id"],
+    ["session_state", "session_state_by_id"],
+  ] as const;
+  for (const authority of [owner, member]) {
+    for (const ids of sets) {
+      for (const [whole, bounded] of relations) {
+        const expected = await select(
+          authority,
+          `SELECT * FROM ${whole} WHERE session_id IN {ids:Array(UUID)} ORDER BY session_id`,
+          { ids },
+        );
+        const actual = await select(
+          authority,
+          `SELECT * FROM ${bounded}(session_ids={ids:Array(UUID)}) ORDER BY session_id`,
+          { ids },
+        );
+        expect(actual.rows, `${bounded} of ${ids.join(",")}`).toEqual(
+          expected.rows,
+        );
+      }
+      const children = await select(
+        authority,
+        "SELECT * FROM session_details WHERE parent_session_id IN {ids:Array(UUID)} ORDER BY session_id",
+        { ids },
+      );
+      const boundedChildren = await select(
+        authority,
+        "SELECT * FROM session_details_by_parent(parent_ids={ids:Array(UUID)}) WHERE parent_session_id IN {ids:Array(UUID)} ORDER BY session_id",
+        { ids },
+      );
+      expect(boundedChildren.rows, `children of ${ids.join(",")}`).toEqual(
+        children.rows,
+      );
+    }
+  }
+  // The fixture exercises what the bound must not change: a member sees no private or
+  // purged session, an admin sees the purged one as a skeleton, and the public parent
+  // carries its children, files and reads.
+  const publicParent = (
+    await select(
+      member,
+      "SELECT child_count,file_count,reuse_count FROM sessions_by_id(session_ids={ids:Array(UUID)})",
+      { ids: [fixture.publicParent] },
+    )
+  ).rows[0];
+  expect({
+    child_count: Number(publicParent?.child_count),
+    file_count: Number(publicParent?.file_count),
+    reuse_count: Number(publicParent?.reuse_count),
+  }).toEqual({ child_count: 5, file_count: 2, reuse_count: 5 });
+  const hidden = { ids: [fixture.privateParent, fixture.purgedParent] };
+  expect(
+    (
+      await select(
+        member,
+        "SELECT session_id FROM sessions_by_id(session_ids={ids:Array(UUID)})",
+        hidden,
+      )
+    ).rows,
+  ).toEqual([]);
+  expect(
+    (
+      await select(
+        owner,
+        "SELECT session_id FROM sessions_by_id(session_ids={ids:Array(UUID)}) WHERE purged_at IS NOT NULL",
+        hidden,
+      )
+    ).rows,
+  ).toEqual([{ session_id: fixture.purgedParent }]);
+}, 300_000);
+
 // @req R-SEC-02
 it("reads the sessions relation with one pass per base table and a bounded number of control reads", async () => {
   const migration = createTraceClient({

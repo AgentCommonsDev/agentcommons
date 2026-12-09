@@ -706,11 +706,34 @@ export class SessionService {
               const orderBy = request.recall
                 ? "s.reuse_count DESC,s.started_at DESC,s.session_id"
                 : `s.${sort} ${request.order} NULLS LAST,s.session_id`;
-              const rows = await client.query(
-                `SELECT s.*,count() OVER () AS total_sessions,sum(s.message_count) OVER () AS total_messages FROM api_ro.sessions s WHERE ${predicate} ORDER BY ${orderBy} LIMIT ${params.add(take)} OFFSET ${params.add(offset)}`,
+              // The page is chosen by a scan that carries only the session id, the totals
+              // and whatever the predicate and sort name, so the wide header columns of
+              // the organization's other sessions are never read; the rows of the chosen
+              // page then come from the bounded view (ADR 0111). Both run under this
+              // read's fence, so the page's rows are the ones the first scan ranked.
+              const chosen = await client.query(
+                `SELECT s.session_id AS session_id,count() OVER () AS total_sessions,sum(s.message_count) OVER () AS total_messages FROM api_ro.sessions s WHERE ${predicate} ORDER BY ${orderBy} LIMIT ${params.add(take)} OFFSET ${params.add(offset)}`,
                 params.values,
               );
-              const first = rows.rows[0];
+              const pageIds = chosen.rows.map((row) => String(row.session_id));
+              const pageRows = new Map(
+                pageIds.length
+                  ? (
+                      await client.query(
+                        "SELECT s.* FROM api_ro.sessions_by_id(session_ids={ids:Array(UUID)}) s",
+                        { ids: pageIds },
+                      )
+                    ).rows.map((row) => [String(row.session_id), row])
+                  : [],
+              );
+              // A row the first scan ranked is in the bounded read under the same fence.
+              const rows = {
+                rows: pageIds.flatMap((id) => {
+                  const row = pageRows.get(id);
+                  return row ? [row] : [];
+                }),
+              };
+              const first = chosen.rows[0];
               // A window past the last row carries no aggregate; only then is a count of
               // the predicate (with no window) needed to state the totals.
               const counts = first
