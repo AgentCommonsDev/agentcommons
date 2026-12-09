@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   mkdtempSync,
+  realpathSync,
   writeFileSync,
   appendFileSync,
   mkdirSync,
@@ -246,7 +247,12 @@ it("collects end observations in a detached worktree with committed and dirty fi
   writeFileSync(join(worktree, "tracked"), "first\nsecond\n");
   git(worktree, ["commit", "-am", "observed commit"]);
   writeFileSync(join(worktree, "dirty"), "pending\n");
-  expect(gitContext(worktree)).toMatchObject({ root: worktree, branch: null });
+  // git names the root by its real path; macOS reaches its temporary directory through
+  // a symlink.
+  expect(gitContext(worktree)).toMatchObject({
+    root: realpathSync(worktree),
+    branch: null,
+  });
   const end = gitEnd(worktree, initial, "exit");
   expect(end?.observedCommits[0]?.subject).toBe("observed commit");
   expect(end?.observedDiffStat).toEqual({ files: 1, added: 1, removed: 0 });

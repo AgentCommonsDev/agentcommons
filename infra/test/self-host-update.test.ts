@@ -170,6 +170,27 @@ function fixture(env = "AUTO_UPDATE=true\nPUBLIC_URL=http://localhost:3000\n") {
   mkdirSync(bin);
   writeFileSync(join(bin, "docker"), fakeDocker, { mode: 0o755 });
   writeFileSync(join(bin, "curl"), fakeCurl, { mode: 0o755 });
+  // The scripts run on Linux hosts and take their lock with util-linux `flock`, which
+  // macOS does not ship. No test here runs two updates at once, so on a machine without
+  // it a stand-in that grants the lock lets the rest of the script run.
+  if (spawnSync("sh", ["-c", "command -v flock"]).status !== 0)
+    writeFileSync(join(bin, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  // They also compare release times with GNU `date -d`, which BSD date lacks. Where the
+  // machine's date cannot parse a timestamp, a stand-in answers that one form and passes
+  // every other call through.
+  if (
+    spawnSync("date", ["-u", "-d", "2026-01-01T00:00:00Z", "+%s"]).status !== 0
+  )
+    writeFileSync(
+      join(bin, "date"),
+      `#!/bin/sh
+if [ "$1" = "-u" ] && [ "$2" = "-d" ] && [ "$4" = "+%s" ]; then
+  exec "${process.execPath}" -e 'const t = Date.parse(process.argv[1]); if (Number.isNaN(t)) process.exit(1); console.log(Math.floor(t / 1000));' "$3"
+fi
+exec /bin/date "$@"
+`,
+      { mode: 0o755 },
+    );
   const state = join(root, "state");
   const log = join(root, "docker.log");
   const readyFile = join(root, "ready");

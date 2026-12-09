@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +13,11 @@ import { expect, it } from "vitest";
 
 // @req R-ARCH-02 @req R-ARCH-05 @req R-DASH-08
 it("rejects direct and computed adapter database access, harness branches, and literal UI labels", () => {
-  const directory = mkdtempSync(join(tmpdir(), "agentcommons architecture "));
+  // The real path: ESLint ignores a file it reaches through a symlinked directory, and
+  // macOS serves its temporary directory through one.
+  const directory = realpathSync(
+    mkdtempSync(join(tmpdir(), "agentcommons architecture ")),
+  );
   try {
     const config = join(directory, "eslint.config.mjs");
     writeFileSync(
