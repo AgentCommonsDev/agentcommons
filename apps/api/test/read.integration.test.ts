@@ -1250,7 +1250,8 @@ describe("read services on ClickHouse", () => {
         }),
       ),
     ).not.toContain(ids.public);
-    // Both aggregates sort on the server; the first page of a filtered list is one scan.
+    // Both aggregates sort on the server; the first page of a filtered list is one scan
+    // of the organization, then bounded reads of the page's rows and their relatives.
     const bySearch = await list({ sort: "agentcommons_search_calls" });
     expect(listed(bySearch)[0]).toBe(ids.public);
     const byReuse = await list({ sort: "reuses_made", order: "desc" });
@@ -1261,7 +1262,8 @@ describe("read services on ClickHouse", () => {
     await list({ searched: true, limit: 1 });
     expect(scansPerRelation(counter.drain())).toEqual({
       sessions: 1,
-      session_details: 1,
+      sessions_by_id: 1,
+      session_details_by_parent: 1,
     });
     // The header carries both counts, in JSON and in the text form agents read.
     const got = await sessions.get(context(), { session_id: ids.public });
@@ -1748,14 +1750,20 @@ describe("read services on ClickHouse", () => {
     };
     const perRelation = async (run: () => Promise<unknown>) =>
       scansPerRelation(await scans(run));
-    for (const ctx of [context(), context("org-a", { admin: true })]) {
-      // get: the header row with its parent and children, the metadata and the payloads
-      // are three queries; the header query also answers visibility.
+    for (const [ctx, linkedParent] of [
+      [context(), {}],
+      [context("org-a", { admin: true }), { session_details_by_id: 1 }],
+    ] as const) {
+      // get: the header row, its children and its parent are one bounded query each
+      // (ADR 0111), then the metadata and the payloads; the header row also answers
+      // visibility. Only the admin sees this session's parent, so only the admin's read
+      // asks for it.
       expect(
         await perRelation(() => sessions.get(ctx, { session_id: ids.child })),
       ).toEqual({
-        sessions: 1,
-        session_details: 1,
+        sessions_by_id: 1,
+        session_details_by_parent: 1,
+        ...linkedParent,
         message_metadata: 1,
         message_payloads: 1,
       });
@@ -1763,33 +1771,49 @@ describe("read services on ClickHouse", () => {
         await perRelation(() =>
           sessions.get(ctx, { session_id: ids.child, header: false }),
         ),
-      ).toEqual({ session_state: 1, message_metadata: 1, message_payloads: 1 });
-      // list: rows and totals come from one scan of `sessions`, relatives from one of
-      // `session_details`; a message filter narrows inside the same query through the
-      // search corpus (ADR 0098).
-      expect(await perRelation(() => sessions.list(ctx, { limit: 2 }))).toEqual(
-        { sessions: 1, session_details: 1 },
-      );
+      ).toEqual({
+        session_state_by_id: 1,
+        message_metadata: 1,
+        message_payloads: 1,
+      });
+      // list: the page's ids and the totals come from one scan of `sessions`, the page's
+      // rows and their children from one bounded read each, and the parents of the rows
+      // that have one from at most one more (ADR 0111); a message filter narrows inside
+      // the first query through the search corpus (ADR 0098).
+      const listScans = async (input: Parameters<typeof sessions.list>[1]) => {
+        const { session_details_by_id: parents = 0, ...scans } =
+          await perRelation(() => sessions.list(ctx, input));
+        expect(parents).toBeLessThanOrEqual(1);
+        return scans;
+      };
+      const page = {
+        sessions: 1,
+        sessions_by_id: 1,
+        session_details_by_parent: 1,
+      };
+      expect(await listScans({ limit: 2 })).toEqual(page);
       expect(
-        await perRelation(() =>
-          sessions.list(ctx, {
-            limit: 2,
-            roots_only: true,
-            filters: { tool_name: "Bash", repo_name: "host/team/repo" },
-          }),
-        ),
-      ).toEqual({ sessions: 1, search_corpus: 1, session_details: 1 });
+        await listScans({
+          limit: 2,
+          roots_only: true,
+          filters: { tool_name: "Bash", repo_name: "host/team/repo" },
+        }),
+      ).toEqual({ ...page, search_corpus: 1 });
       // tree: control walks the graph; one ClickHouse scan presents the visible nodes and
       // answers whether the requested session is visible.
       expect(await perRelation(() => sessions.tree(ctx, ids.leaf))).toEqual({
-        session_details: 1,
+        session_details_by_id: 1,
       });
       // reuse: the edge page carries both titles and its snapshot clock in one query.
       expect(
         await perRelation(() =>
           sessions.reuse(ctx, ids.public, { direction: "by" }),
         ),
-      ).toEqual({ reuse_edges: 1, session_details: 1, session_state: 1 });
+      ).toEqual({
+        reuse_edges: 1,
+        session_details: 1,
+        session_state_by_id: 1,
+      });
       // search: one candidate scan carries the totals; context, headers and payloads
       // read only the page's session and message ids afterwards.
       const searched = await scans(() =>

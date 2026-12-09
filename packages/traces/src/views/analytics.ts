@@ -15,6 +15,8 @@ import {
   liveProjectionSql,
   sessionDetailColumns,
   sessionDetailsSql,
+  sessionIdsBound,
+  type SessionBound,
   sessionRelationSql,
   traceScopeSql,
   traceView,
@@ -296,12 +298,17 @@ export function analyticsViews(database: string): TraceViewDefinition[] {
   // sessions it read) and every edge also to the session it read ('in': `reuse_count`),
   // then aggregated per session. Column order follows `sessionReadAggregateColumns`.
   const side = `tupleElement(credit,1)`;
-  const readsBySession = `SELECT tupleElement(credit,2) AS session_id,uniqExactIf(r.session_id,${side}='in') AS reuse_count,countIf(${side}='out' AND r.action IN (${searchReadActions.map(sqlString).join(",")})) AS agentcommons_search_calls,uniqExactIf(r.target_session_id,${side}='out' AND ${edgeCondition("r")}) AS reuses_made FROM (${reads}) r ARRAY JOIN [('in',r.target_session_id),('out',r.session_id)] AS credit WHERE ${side}='out' OR ${edgeCondition("r")} GROUP BY session_id`;
+  // `sessions` bounds the stored reads to those a named session made or received; a read
+  // between a named and an unnamed session also yields the unnamed side's group, which no
+  // bounded details row joins.
+  const readsBySession = (sessions?: SessionBound) =>
+    `SELECT tupleElement(credit,2) AS session_id,uniqExactIf(r.session_id,${side}='in') AS reuse_count,countIf(${side}='out' AND r.action IN (${searchReadActions.map(sqlString).join(",")})) AS agentcommons_search_calls,uniqExactIf(r.target_session_id,${side}='out' AND ${edgeCondition("r")}) AS reuses_made FROM (${reads}${sessions ? ` AND (session_id IN ${sessions} OR target_session_id IN ${sessions})` : ""}) r ARRAY JOIN [('in',r.target_session_id),('out',r.session_id)] AS credit WHERE ${side}='out' OR ${edgeCondition("r")} GROUP BY session_id`;
+  const sessionsSql = (sessions?: SessionBound) =>
+    `SELECT ${sessionDetailColumns.map((name) => `d.${sqlIdentifier(name)} AS ${sqlIdentifier(name)}`).join(",")},${sessionReadAggregateColumns.map((name) => `coalesce(r.${name},toUInt64(0)) AS ${name}`).join(",")} FROM (${sessionDetailsSql(database, sessions)}) d LEFT ANY JOIN (${readsBySession(sessions)}) r ON r.session_id=d.session_id`;
   // One query context: session details, the file and child aggregates and the read
   // aggregate all read the caller's control once through the shared policy scalar.
-  add(
-    "sessions",
-    `SELECT ${sessionDetailColumns.map((name) => `d.${sqlIdentifier(name)} AS ${sqlIdentifier(name)}`).join(",")},${sessionReadAggregateColumns.map((name) => `coalesce(r.${name},toUInt64(0)) AS ${name}`).join(",")} FROM (${sessionDetailsSql(database)}) d LEFT ANY JOIN (${readsBySession}) r ON r.session_id=d.session_id`,
-  );
+  add("sessions", sessionsSql());
+  // `sessions` for the sessions a read names (ADR 0111): every scan bounded to them.
+  add("sessions_by_id", sessionsSql(sessionIdsBound("session_ids")));
   return definitions;
 }

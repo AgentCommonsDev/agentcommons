@@ -456,7 +456,7 @@ export class SearchService {
                 : Promise.resolve({ rows: [] }),
               ids.length
                 ? client.query(
-                    "SELECT session_id,parent_relation,agent_type,parent_tool_use_id,title,harness,model,repo_name,branch,user_email,user_id,started_at FROM api_ro.session_details WHERE session_id IN {ids:Array(UUID)}",
+                    "SELECT session_id,parent_relation,agent_type,parent_tool_use_id,title,harness,model,repo_name,branch,user_email,user_id,started_at FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})",
                     { ids },
                   )
                 : Promise.resolve({ rows: [] }),

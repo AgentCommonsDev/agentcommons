@@ -257,8 +257,8 @@ export async function visibleSession(
   sessionId: string,
 ): Promise<Record<string, unknown>> {
   const result = await client.query(
-    "SELECT session_id,status,message_count,last_activity_at FROM api_ro.session_state WHERE session_id={id:UUID}",
-    { id: sessionId },
+    "SELECT session_id,status,message_count,last_activity_at FROM api_ro.session_state_by_id(session_ids={ids:Array(UUID)})",
+    { ids: [sessionId] },
   );
   const row = result.rows[0];
   if (!row) throw sessionNotFound();
@@ -337,9 +337,11 @@ function relativeSelect(aggregated: boolean): string {
   ].join(",");
 }
 /**
- * One ClickHouse query for a batch of sessions: the `sessions` rows of `self` (a get reads
- * its header and its visibility answer in the same scan), the parent rows and up to ten
- * children per session from `session_details`. Each branch names its relation.
+ * The relatives of a batch of sessions: the `sessions` rows of `self` (a get reads its
+ * header and its visibility answer in the same scan), the parent rows and up to ten
+ * children per session from `session_details`. Each branch names its relation and reads
+ * the bounded form of its view, so the query costs what the batch costs, not what the
+ * organization holds (ADR 0111).
  */
 async function sessionRelatives(
   client: TraceQueryClient,
@@ -352,21 +354,31 @@ async function sessionRelatives(
   const branches = [
     ...(scope.self.length
       ? [
-          `SELECT 'self' AS relation,${relativeSelect(true)} FROM api_ro.sessions s WHERE s.session_id IN {self:Array(UUID)}`,
+          `SELECT 'self' AS relation,${relativeSelect(true)} FROM api_ro.sessions_by_id(session_ids={self:Array(UUID)}) s`,
         ]
       : []),
     ...(scope.parents.length
       ? [
-          `SELECT 'parent' AS relation,${relativeSelect(false)} FROM api_ro.session_details s WHERE s.session_id IN {parents:Array(UUID)}`,
+          `SELECT 'parent' AS relation,${relativeSelect(false)} FROM api_ro.session_details_by_id(session_ids={parents:Array(UUID)}) s`,
         ]
       : []),
-    `SELECT 'child' AS relation,${relativeSelect(false)} FROM (SELECT * FROM api_ro.session_details WHERE parent_session_id IN {ids:Array(UUID)} AND purged_at IS NULL ORDER BY started_at,session_id LIMIT 10 BY parent_session_id) s`,
+    `SELECT 'child' AS relation,${relativeSelect(false)} FROM (SELECT * FROM api_ro.session_details_by_parent(parent_ids={ids:Array(UUID)}) WHERE parent_session_id IN {ids:Array(UUID)} AND purged_at IS NULL ORDER BY started_at,session_id LIMIT 10 BY parent_session_id) s`,
   ];
-  const result = await client.query(branches.join(" UNION ALL "), {
+  // One query per branch, together: each branch pays the caller's visibility lookup on
+  // its own, so a UNION ALL of them took their sum and running them side by side takes
+  // the slowest (ADR 0111).
+  const parameters = {
     self: [...scope.self],
     parents: [...scope.parents],
     ids: [...scope.ids],
-  });
+  };
+  const result = {
+    rows: (
+      await Promise.all(
+        branches.map((branch) => client.query(branch, parameters)),
+      )
+    ).flatMap((branch) => branch.rows),
+  };
   const self = new Map<string, Record<string, unknown>>();
   const parents = new Map<unknown, Record<string, unknown>>();
   const children = new Map<unknown, Record<string, unknown>[]>();
@@ -587,7 +599,7 @@ export async function sessionTreePage(
     WHERE d.visible AND (${after?.time ?? null}::timestamptz IS NULL OR (s.started_at,s.id)>(${after?.time ?? null}::timestamptz,${after?.id ?? null}::uuid))
     ORDER BY s.started_at,s.id LIMIT ${limit + 1}`;
   const result = await client.query(
-    `SELECT session_id,title,harness,agent_type,parent_relation,parent_tool_use_id,user_email,started_at,status,message_count FROM api_ro.session_details WHERE session_id IN {ids:Array(UUID)}`,
+    `SELECT session_id,title,harness,agent_type,parent_relation,parent_tool_use_id,user_email,started_at,status,message_count FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})`,
     { ids: [...new Set([sessionId, ...graph.map((row) => row.session_id)])] },
   );
   const byId = new Map(result.rows.map((row) => [String(row.session_id), row]));
