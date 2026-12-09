@@ -1,13 +1,15 @@
 import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -30,6 +32,14 @@ function compose(files: string[], extraEnv = "") {
       join(cwd, ".env"),
       readFileSync(join(repository, ".env.example"), "utf8") + extraEnv,
     );
+    // HOME is the fixture so nothing of the user's is read. Docker Desktop installs the
+    // Compose plugin under the user's home (Linux packages put it in a system directory),
+    // so the fixture home links to those plugins and to nothing else.
+    const plugins = join(homedir(), ".docker", "cli-plugins");
+    if (existsSync(plugins)) {
+      mkdirSync(join(cwd, ".docker"));
+      symlinkSync(plugins, join(cwd, ".docker", "cli-plugins"));
+    }
     const output = execFileSync(
       "docker",
       [
