@@ -8,16 +8,22 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+# Every job runs with embeddings off and on. The suites that take minutes are split across
+# runners (the integration files into shards, the workspace browser suite by viewport), so
+# the workflow takes as long as its slowest slice, not the sum of them. Release waits for
+# the whole workflow, so a job added here gates the image like the others.
+env:
+  EMBEDDINGS_PROVIDER: fake
 jobs:
-  verify:
+  checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         embeddings: ["false", "true"]
     env:
       EMBEDDINGS_ENABLED: ${{ matrix.embeddings }}
-      EMBEDDINGS_PROVIDER: fake
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -30,8 +36,6 @@ jobs:
       - run: pnpm sdk:check
       - run: pnpm test:sdk:python
       - run: uv run --project packages/sdk-python --locked ruff check packages/sdk-python
-      # The API reference integration test drives a real browser; install before the suites.
-      - run: pnpm exec playwright install --with-deps
       - run: pnpm lint
         env:
           # Typed lint retains all workspace TypeScript projects in one process.
@@ -40,17 +44,81 @@ jobs:
       - run: pnpm db:validate
       - run: pnpm db:diff
       - run: pnpm test
-      - run: pnpm test:integration
       - run: pnpm openapi:check
       - run: pnpm fixtures:check
       - run: pnpm spec:check
       - run: pnpm knip
-      - run: pnpm test:e2e:built
       - run: pnpm test:performance
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        embeddings: ["false", "true"]
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      EMBEDDINGS_ENABLED: ${{ matrix.embeddings }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      # The transport integration test calls the API through the generated Python SDK.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.7"
+          python-version: "3.12"
+      - run: uv sync --project packages/sdk-python --locked
+      - run: pnpm build
+      # The API reference integration test drives a real browser.
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:integration --shard=${{ matrix.shard }}/6
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        embeddings: ["false", "true"]
+    env:
+      EMBEDDINGS_ENABLED: ${{ matrix.embeddings }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e:services
+      - run: pnpm --filter @agentcommons/dashboard test:browser:built
+      - run: pnpm --filter @agentcommons/dashboard test:saas:built
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-embeddings-${{ matrix.embeddings }}
+          name: test-results-e2e-embeddings-${{ matrix.embeddings }}
+          path: |
+            playwright-report/
+            test-results/
+            apps/dashboard/test-results/
+          if-no-files-found: ignore
+  workspace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        embeddings: ["false", "true"]
+        # The viewports of playwright.workspace.config.ts, one runner each.
+        project: [small-mobile, mobile, desktop]
+    env:
+      EMBEDDINGS_ENABLED: ${{ matrix.embeddings }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm --filter @agentcommons/dashboard test:workspace:built --project=${{ matrix.project }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-workspace-${{ matrix.project }}-embeddings-${{ matrix.embeddings }}
           path: |
             playwright-report/
             test-results/
