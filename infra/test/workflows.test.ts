@@ -271,11 +271,14 @@ it("skips preview and deploy with a notice when the run has no AWS region or rol
 });
 // @req R-INF-05
 it("runs fixture redaction, integration, E2E, schema drift, and traceability checks in CI", () => {
-  const steps = workflow("ci").jobs.verify?.steps.map((step) => step.run);
+  // The suites run in parallel jobs; together the jobs run what one job used to.
+  const jobs = Object.values(workflow("ci").jobs).map((job) =>
+    job.steps.map((step) => step.run),
+  );
+  const steps = jobs.flat();
   for (const script of [
     "fixtures:check",
-    "test:integration",
-    "test:e2e:built",
+    "test:e2e:services",
     "openapi:check",
     "db:validate",
     "db:diff",
@@ -283,11 +286,26 @@ it("runs fixture redaction, integration, E2E, schema drift, and traceability che
   ]) {
     expect(steps).toContain(`pnpm ${script}`);
   }
-  expect(steps?.filter((step) => step === "pnpm build")).toHaveLength(1);
-  expect(steps).not.toContain("pnpm test:e2e");
-  expect(steps?.indexOf("pnpm build")).toBeLessThan(
-    steps?.indexOf("pnpm test:e2e:built") ?? -1,
+  // Every integration shard and every part of `test:e2e:built` has a job.
+  expect(steps).toContain(
+    "pnpm test:integration --shard=${{ matrix.shard }}/6",
   );
+  for (const suite of ["browser", "saas"])
+    expect(steps).toContain(
+      `pnpm --filter @agentcommons/dashboard test:${suite}:built`,
+    );
+  expect(steps).toContain(
+    "pnpm --filter @agentcommons/dashboard test:workspace:built --project=${{ matrix.project }}",
+  );
+  expect(steps).not.toContain("pnpm test:e2e");
+  // Each job builds once, before anything it runs against the build.
+  for (const job of jobs) {
+    expect(job.filter((step) => step === "pnpm build")).toHaveLength(1);
+    const suites = job.flatMap((step, index) =>
+      step?.includes("test:") ? [index] : [],
+    );
+    expect(job.indexOf("pnpm build")).toBeLessThan(Math.min(...suites));
+  }
 });
 // @req R-DASH-07
 it("schedules the live browser review and keeps provider credentials out of fork jobs and artifacts", () => {
