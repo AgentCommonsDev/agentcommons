@@ -601,7 +601,9 @@ never a 401: an overloaded server is a retry, not a lost session.
   publish that changed at least one message or file row when the published revision is a
   multiple of ten or the publish changed more than 1,000 rows, under the session's
   exclusive sink lock, audited as `trace.revision.cleanup`; readers see the same rows
-  before and after.
+  before and after. This reclaim is a lightweight delete: it masks the rows and a later
+  merge drops their bytes (ADR 0110). Purge and redaction cleanup still rewrite the
+  parts, because their rows must be gone when the statement returns.
 - Native row policies hide every unpublished revision. Only after every write is
   acknowledged does a PostgreSQL transaction advance the published revision, mark
   receipts published, remove the corresponding outboxes, and schedule embeddings.
