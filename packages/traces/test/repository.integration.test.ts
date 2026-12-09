@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { createClient } from "@clickhouse/client";
 import { z } from "zod";
 import type { ProjectedMessage } from "@agentcommons/core";
 import { cleanup } from "../../../scripts/cleanup.js";
@@ -335,6 +336,27 @@ it("reclaims rows the published revision superseded and leaves latest, unpublish
     message_chunks: 2,
   });
   expect(await resolve()).toEqual(before);
+  // The reclaim masks rows and rewrites no part (ADR 0110): every mutation it left on
+  // the session is the row-mask update of a lightweight delete.
+  const admin = createClient({
+    url: db.traceMigration.url,
+    username: db.traceMigration.username,
+    password: db.traceMigration.password,
+  });
+  const mutations = await admin.query({
+    query:
+      "SELECT command FROM system.mutations WHERE database={database:String} AND table IN ('messages','sessions','session_files') AND position(command,{session:String})>0",
+    query_params: { database: db.traceMigration.database, session: sessionId },
+    format: "JSONEachRow",
+  });
+  const commands = z
+    .array(z.object({ command: z.string() }))
+    .parse(await mutations.json())
+    .map((row) => row.command);
+  await admin.close();
+  expect(commands).toHaveLength(3);
+  for (const command of commands)
+    expect(command).toMatch(/^\(?UPDATE _row_exists = 0 WHERE/);
   const survivors = await fixtures.client.query({
     query:
       "SELECT toString(message_id) AS id, revision, generation FROM messages WHERE organization_id={organization:String} AND session_id={session:UUID}",
