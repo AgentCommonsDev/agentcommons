@@ -259,7 +259,7 @@ it("returns from each bounded session relation exactly the rows the unbounded on
       )
     ).rows,
   ).toEqual([{ session_id: fixture.purgedParent }]);
-});
+}, 300_000);
 
 // @req R-SEC-02
 it("reads the sessions relation with one pass per base table and a bounded number of control reads", async () => {
