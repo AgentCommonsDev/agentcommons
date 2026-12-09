@@ -423,12 +423,19 @@ test("Audit: filters apply, a row opens the JSON record and the CSV export carri
     .getByRole("button", { name: copy.app.common.apply, exact: true })
     .click();
   await expect(filters).toContainText(copy.admin.audit.activeFilters(1));
-  await expect(table.locator("tbody tr").first()).toBeVisible();
-  const actions = await table
-    .locator(`td[data-label="${fields.action}"]`)
-    .allInnerTexts();
-  expect(actions.length).toBeGreaterThan(0);
-  expect(actions.every((action) => action.trim() === "ingest")).toBe(true);
+  // The unfiltered rows stay on screen until the filtered page arrives, so wait for the
+  // table to hold only matching rows instead of reading it once.
+  await expect
+    .poll(async () => {
+      const actions = await table
+        .locator(`td[data-label="${fields.action}"]`)
+        .allInnerTexts();
+      return (
+        actions.length > 0 &&
+        actions.every((action) => action.trim() === "ingest")
+      );
+    })
+    .toBe(true);
   await showColumn(page, fields.ip);
   await table.locator("tbody tr").first().locator("td").first().click();
   const dialog = page.getByRole("dialog");
