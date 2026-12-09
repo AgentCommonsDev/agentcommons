@@ -848,20 +848,36 @@ export class TraceRepository {
       session_embeddings: count.parse(counts.get("session_embeddings")),
     };
   }
-  /** One synchronous `ALTER TABLE … DELETE` per table over the session's rows that also satisfy `where`. */
+  /**
+   * One synchronous delete per table over the session's rows that also satisfy `where`.
+   * `erase` rewrites every part that holds a matching row, so the bytes are gone when it
+   * returns: purge and redaction cleanup need that. `mask` is a lightweight delete: it
+   * writes only the parts' row mask, readers stop seeing the rows at once, and a later
+   * merge drops the bytes. It costs kilobytes where `erase` costs the size of the parts.
+   */
   private async deleteRows(
+    removal: "erase" | "mask",
     tables: ReadonlyArray<readonly [string, { readonly identity: string }]>,
     where: (table: string, identity: string) => string,
     parameters: TraceParameters,
   ): Promise<void> {
     const signal = AbortSignal.timeout(30000);
-    for (const [table, { identity }] of tables)
+    for (const [table, { identity }] of tables) {
+      const name = `${sqlIdentifier(this.config.database)}.${sqlIdentifier(table)}`;
+      const matching = `WHERE organization_id={organization:String} AND session_id={session:UUID}${where(table, identity)}`;
       await this.client.command({
-        query: `ALTER TABLE ${sqlIdentifier(this.config.database)}.${sqlIdentifier(table)} DELETE WHERE organization_id={organization:String} AND session_id={session:UUID}${where(table, identity)}`,
+        query:
+          removal === "erase"
+            ? `ALTER TABLE ${name} DELETE ${matching}`
+            : `DELETE FROM ${name} ${matching}`,
         query_params: parameters,
-        clickhouse_settings: { mutations_sync: "2" },
+        clickhouse_settings:
+          removal === "erase"
+            ? { mutations_sync: "2" }
+            : { lightweight_deletes_sync: "2" },
         abort_signal: signal,
       });
+    }
   }
   private async cleanup(
     scope: { organizationId: string; sessionId: string },
@@ -872,6 +888,7 @@ export class TraceRepository {
     );
     if (generation !== undefined) z.bigint().nonnegative().parse(generation);
     await this.deleteRows(
+      "erase",
       Object.entries(traceTables),
       () =>
         generation === undefined ? "" : " AND generation<{generation:Int64}",
@@ -902,13 +919,16 @@ export class TraceRepository {
    * row of an identity older than that identity's newest row at or below `scope.revision`.
    * Rows above the published revision, other generations (`cleanupGenerations`) and the
    * vector tables, whose revision is the separately fenced vector epoch, stay untouched, so
-   * the latest rows readers resolve are identical before and after.
+   * the latest rows readers resolve are identical before and after. The rows are masked,
+   * not rewritten out (ADR 0110): this runs on the publish path of every busy session, and
+   * a part rewrite per run cost more disk writes than the corpus holds.
    */
   async deleteSupersededRevisions(scope: TraceScope): Promise<void> {
     traceScopeSchema.parse(scope);
     const published =
       "WHERE organization_id={organization:String} AND session_id={session:UUID} AND generation={generation:Int64} AND revision<={revision:Int64}";
     await this.deleteRows(
+      "mask",
       Object.entries(traceTables).filter(([, table]) => !table.vector),
       (table, identity) => {
         const id = sqlIdentifier(identity);
