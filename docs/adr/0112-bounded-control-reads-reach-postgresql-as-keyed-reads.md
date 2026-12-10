@@ -57,5 +57,8 @@ Statement logging on the scale fixture (30,000 sessions) showed why:
 - Not solved: the policy lookup still loads the organization's control rows once per
   query (ADR 0062), 38 ms of a 190 ms header query on the fixture, and still grows with
   the organization. So do the member and machine scope reads of a session relation.
-- A session with more than 128 children, or a page of more than 128 ids, is read in the
-  array form and costs what it did under ADR 0111.
+- A batch whose rows, parents and children exceed 128 ids (a session with hundreds of
+  subagents) reads its relatives apart from its rows, from `session_details_by_id` in the
+  array form, so it costs what it did under ADR 0111. Read together they cost more: on the
+  hosted deployment a list page holding a session with 828 children went from 2.8 s to
+  3.9 s, because `sessions_by_id` computed the read aggregates of every child.
