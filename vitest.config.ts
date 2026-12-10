@@ -14,7 +14,8 @@ export default defineConfig({
     ],
     exclude: ["**/node_modules/**", "**/dist/**"],
     setupFiles: ["./vitest.setup.ts"],
-    testTimeout: 30_000,
+    // Catches a hang only: on a machine under load a passing test can take most of this.
+    testTimeout: 60_000,
     hookTimeout: 120_000,
     maxWorkers: 4,
     restoreMocks: true,

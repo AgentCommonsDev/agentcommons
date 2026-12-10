@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+import type * as ProcessModule from "./packages/hook/src/process.js";
 // Git hooks export GIT_DIR and friends to their children (a push from a linked worktree
 // exports an absolute path), so a test that runs git in a temp directory would operate
 // on the real repository instead. Scrub them before any test file loads.
@@ -19,3 +21,23 @@ delete process.env.AGENTCOMMONS_DISABLE;
 // running these tests: the shim under test would forward the mark and the parent as its own.
 delete process.env.AGENTCOMMONS_AUTOMATED;
 delete process.env.AGENTCOMMONS_PARENT_SESSION_ID;
+// A test worker is one launch. The hook finds its launch by a lookup it gives up on after
+// 40 ms (hook mode has 150 ms in all, §6.2), so on a busy machine two events of one test
+// could name different launches and a test of how duplicates coalesce would fail on the
+// machine's load. Each worker resolves its launch once per harness; the lookup itself is
+// tested in packages/hook/test/process.test.ts, which unmocks it.
+vi.mock("./packages/hook/src/process.js", async (original) => {
+  const actual = await original<typeof ProcessModule>();
+  const launches = new Map<unknown, ProcessModule.ProcessIdentity>();
+  return {
+    ...actual,
+    harnessIdentity: (
+      ...parameters: Parameters<typeof actual.harnessIdentity>
+    ) => {
+      const launch =
+        launches.get(parameters[0]) ?? actual.harnessIdentity(...parameters);
+      launches.set(parameters[0], launch);
+      return launch;
+    },
+  };
+});

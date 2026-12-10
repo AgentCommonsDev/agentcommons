@@ -12,7 +12,7 @@ import {
 } from "./harnesses.js";
 import { liveOwner } from "./lock.js";
 import { decide, readCachedPolicy, spoolDecision } from "./policy.js";
-import { harnessIdentity } from "./process.js";
+import { harnessIdentity, type ProcessIdentity } from "./process.js";
 import { beforeEditHint } from "./recall.js";
 import {
   ensureState,
@@ -59,7 +59,7 @@ export function recoverUpload(
     .safeParse(input);
   if (!event.success) return null;
   const path = statePath(directory, harness, event.data.session_id);
-  if (liveOwner(ownerPath(path))) return null;
+  if (liveOwner(ownerPath(path), "hook")) return null;
   spawnUpload(config, executable, path);
   return path;
 }
@@ -140,13 +140,25 @@ export function enforcePreTool(
         matchedAt: new Date().toISOString(),
       });
       const path = statePath(directory, harness, event.session_id);
-      if (!liveOwner(ownerPath(path))) spawnUpload(config, executable, path);
+      if (!liveOwner(ownerPath(path), "hook"))
+        spawnUpload(config, executable, path);
     }
     return true;
   } catch {
     // The event was a pre-tool event this bundle could not evaluate: fail open (allow) and
     // never fall through to capture it as a normal record.
     return true;
+  }
+}
+const launchSchema = z.object({ pid: z.number().int(), birth: z.string() });
+/** The launch named by the session's latest waiting event, if it has one. */
+function recordedLaunch(waiting: readonly Intent[]): ProcessIdentity | null {
+  const latest = waiting.at(-1);
+  if (!latest) return null;
+  try {
+    return launchSchema.parse(JSON.parse(latest.launch));
+  } catch {
+    return null;
   }
 }
 export function recordHook(
@@ -199,7 +211,9 @@ export function recordHook(
         unread < config.syncBytesThreshold))
   )
     return path;
-  const identity = JSON.stringify(harnessIdentity(definition));
+  const identity = JSON.stringify(
+    harnessIdentity(definition, recordedLaunch(waiting)),
+  );
   const phase = latestPhase(state, waiting);
   const preceding =
     phase?.kind === mapping.behavior
@@ -270,6 +284,7 @@ export function recordHook(
       : [],
   };
   publishIntent(path, intent);
-  if (!liveOwner(ownerPath(path))) spawnUpload(config, executable, path);
+  if (!liveOwner(ownerPath(path), "hook"))
+    spawnUpload(config, executable, path);
   return path;
 }

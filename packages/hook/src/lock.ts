@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import * as z from "zod";
 import { readJsonOr, removeFile, writeExclusive } from "./files.js";
-import { isAlive, selfIdentity, terminateExpiredOwner } from "./process.js";
+import {
+  isAlive,
+  selfIdentity,
+  terminateExpiredOwner,
+  type Patience,
+} from "./process.js";
 
 export const MAX_UPLOADER_MS = 5 * 60_000;
 const ownerSchema = z.strictObject({
@@ -18,13 +23,13 @@ export interface Lock {
 }
 const ownerAt = (path: string): Owner | null =>
   readJsonOr(path, ownerSchema, null);
-export function liveOwner(path: string): boolean {
+export function liveOwner(path: string, patience: Patience): boolean {
   try {
     const owner = ownerAt(path);
     return (
       owner !== null &&
       Date.now() - owner.since <= MAX_UPLOADER_MS &&
-      isAlive(owner)
+      isAlive(owner, patience)
     );
   } catch {
     try {
@@ -47,7 +52,7 @@ export async function acquireLock(
   if (!writeExclusive(path, owner)) {
     const previous = ownerAt(path);
     if (!previous) return acquireLock(path, depth + 1);
-    if (isAlive(previous)) {
+    if (isAlive(previous, "uploader")) {
       if (Date.now() - previous.since <= MAX_UPLOADER_MS) return null;
       await terminateExpiredOwner(previous);
     }
@@ -60,7 +65,7 @@ export async function acquireLock(
     if (!recovery) return null;
     try {
       const current = ownerAt(path);
-      if (current?.token === previous.token && !isAlive(current))
+      if (current?.token === previous.token && !isAlive(current, "uploader"))
         removeFile(path);
       if (!writeExclusive(path, owner)) return null;
     } finally {
