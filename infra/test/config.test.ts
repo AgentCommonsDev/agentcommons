@@ -126,7 +126,7 @@ it("selects the Fargate shape by default and validates single-node settings sepa
   });
   expect(node).toMatchObject({
     instanceType: "t4g.large",
-    volumeSize: 60,
+    volumeSize: 120,
     snapshotRetention: 7,
     autoUpdate: true,
   });

@@ -30,6 +30,9 @@ const jobSchema = z
     if: z.string().optional(),
     environment: z.string().optional(),
     permissions: z.record(z.string(), z.string()).optional(),
+    needs: z.union([z.string(), z.array(z.string())]).optional(),
+    "runs-on": z.unknown().optional(),
+    strategy: z.looseObject({ matrix: z.unknown() }).optional(),
     steps: z.array(stepSchema),
   })
   .loose();
@@ -384,8 +387,9 @@ it("publishes a signed multi-architecture image per green main commit with only 
     packages: "write",
     "id-token": "write",
   });
-  expect(Object.keys(config.jobs)).toEqual(["image"]);
-  const job = config.jobs.image;
+  expect(Object.keys(config.jobs)).toEqual(["build", "image"]);
+  const build = config.jobs.build;
+  const image = config.jobs.image;
   for (const condition of [
     "github.event.workflow_run.event == 'push'",
     "github.event.workflow_run.conclusion == 'success'",
@@ -393,57 +397,76 @@ it("publishes a signed multi-architecture image per green main commit with only 
     "github.event.workflow_run.head_repository.full_name == github.repository",
     "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'",
   ])
-    expect(job?.if).toContain(condition);
-  expect(job?.steps.find(usesAction("actions/checkout"))?.with?.ref).toBe(
-    "${{ github.event.workflow_run.head_sha || github.sha }}",
+    expect(build?.if).toContain(condition);
+  // The tags are written only after both architectures are pushed.
+  expect(image?.needs).toBe("build");
+  // Each architecture builds on a runner of its own kind: nothing is emulated.
+  expect(build?.strategy?.matrix).toEqual({
+    include: [
+      { architecture: "amd64", runner: "ubuntu-latest" },
+      { architecture: "arm64", runner: "ubuntu-24.04-arm" },
+    ],
+  });
+  expect(build?.["runs-on"]).toBe("${{ matrix.runner }}");
+  for (const job of [build, image])
+    expect(job?.steps.find(usesAction("actions/checkout"))?.with?.ref).toBe(
+      "${{ github.event.workflow_run.head_sha || github.sha }}",
+    );
+  const actions = [build, image].flatMap(
+    (job) => job?.steps.map(actionName) ?? [],
   );
-  const actions = job?.steps.map(actionName) ?? [];
-  for (const action of [
-    "docker/setup-qemu-action",
-    "docker/setup-buildx-action",
-    "docker/login-action",
-    "docker/build-push-action",
-    "sigstore/cosign-installer",
-  ])
-    expect(actions).toContain(action);
-  expect(
-    job?.steps.find(usesAction("docker/login-action"))?.with,
-  ).toMatchObject({
-    registry: "ghcr.io",
-    password: "${{ secrets.GITHUB_TOKEN }}",
-  });
-  const build = job?.steps.find(usesAction("docker/build-push-action"))?.with;
-  expect(build).toMatchObject({
+  expect(actions).not.toContain("docker/setup-qemu-action");
+  for (const job of [build, image])
+    expect(
+      job?.steps.find(usesAction("docker/login-action"))?.with,
+    ).toMatchObject({
+      registry: "ghcr.io",
+      password: "${{ secrets.GITHUB_TOKEN }}",
+    });
+  const push = build?.steps.find(usesAction("docker/build-push-action"))?.with;
+  expect(push).toMatchObject({
     context: ".",
-    platforms: "linux/amd64,linux/arm64",
-    push: true,
+    platforms: "linux/${{ matrix.architecture }}",
+    outputs:
+      "type=image,name=${{ steps.release.outputs.image }},push-by-digest=true,name-canonical=true,push=true",
   });
-  const tags = z.string().parse(build?.tags).trim().split("\n");
-  expect(tags).toEqual([
-    "${{ steps.release.outputs.image }}:sha-${{ steps.release.outputs.version }}",
-    "${{ steps.release.outputs.image }}:stable",
-  ]);
-  expect(z.string().parse(build?.labels)).toContain(
+  // An architecture's build is pushed untagged, so `stable` never names half a release.
+  expect(push).not.toHaveProperty("tags");
+  expect(z.string().parse(push?.labels)).toContain(
     "org.opencontainers.image.source=",
   );
   // The revision and created stamps travel as build arguments so the Dockerfile writes the
   // labels once, for this workflow and for an on-host build alike (R-INF-14).
-  const buildArgs = z.string().parse(build?.["build-args"]);
+  const buildArgs = z.string().parse(push?.["build-args"]);
   for (const argument of [
     "AGENTCOMMONS_VERSION=${{ steps.release.outputs.version }}",
     "AGENTCOMMONS_REVISION=${{ github.event.workflow_run.head_sha || github.sha }}",
     "AGENTCOMMONS_CREATED=${{ steps.release.outputs.created }}",
   ])
     expect(buildArgs).toContain(argument);
-  const release = job?.steps.find((step) =>
-    step.run?.includes("GITHUB_OUTPUT"),
+  for (const job of [build, image]) {
+    const release = job?.steps.find((step) =>
+      step.run?.includes("GITHUB_OUTPUT"),
+    );
+    expect(release?.run).toContain(
+      "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/agentcommons",
+    );
+    expect(release?.run).toContain("git rev-parse --short=12 HEAD");
+  }
+  const manifest = image?.steps.find((step) =>
+    step.run?.includes("imagetools create"),
+  )?.run;
+  expect(manifest).toContain(
+    '--tag "$IMAGE:sha-$VERSION" --tag "$IMAGE:stable"',
   );
-  expect(release?.run).toContain(
-    "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/agentcommons",
-  );
-  expect(release?.run).toContain("git rev-parse --short=12 HEAD");
+  // Both architectures or no release.
+  expect(manifest).toContain('test "$(ls | wc -l)" -eq 2');
   expect(
-    job?.steps.some((step) => step.run?.startsWith("cosign sign --yes ")),
+    image?.steps.some(
+      (step) =>
+        step.run ===
+        'cosign sign --yes "${{ steps.release.outputs.image }}@${{ steps.manifest.outputs.digest }}"',
+    ),
   ).toBe(true);
   // No cloud account: no AWS action, no configured secret beyond the workflow's own token.
   expect(actions.some((action) => action?.startsWith("aws-actions/"))).toBe(
@@ -454,5 +477,7 @@ it("publishes a signed multi-architecture image per green main commit with only 
     "utf8",
   );
   expect(text).not.toMatch(/aws|pulumi/i);
-  expect(text.match(/secrets\.[A-Z_]+/g)).toEqual(["secrets.GITHUB_TOKEN"]);
+  expect([...new Set(text.match(/secrets\.[A-Z_]+/g))]).toEqual([
+    "secrets.GITHUB_TOKEN",
+  ]);
 });

@@ -74,7 +74,7 @@ For one small self-hosted instance with a fixed address, set `deployment: single
 on a stack (ADR 0055). The same program then creates, in the default VPC of `aws:region`:
 a security group admitting only 80 and 443, an instance role (SSM Session Manager, read
 access to one private release bucket and to the stack's SSM parameters), one arm64
-Ubuntu 24.04 `t4g.large` with a 60 GiB encrypted gp3 root volume and IMDSv2 required, an
+Ubuntu 24.04 `t4g.large` with a 120 GiB encrypted gp3 root volume and IMDSv2 required, an
 Elastic IP, and a Data Lifecycle Manager policy keeping seven daily snapshots. There is
 no load balancer, NAT gateway, RDS instance or Secrets Manager secret, and no SSH. The
 host runs `docker-compose.yml` with `docker-compose.caddy.yml`: Caddy serves
@@ -464,10 +464,10 @@ re-verified with the integration suite before any traffic; budget for its minimu
 charge and for egress.
 
 Cost, on-demand us-west-2 list prices from the Price List API on 2026-09-09, 730 hours:
-`t4g.large` $0.0672/h ($49.06), 60 GiB gp3 $0.08/GiB-month ($4.80), public IPv4
+`t4g.large` $0.0672/h ($49.06), 120 GiB gp3 $0.08/GiB-month ($9.60), public IPv4
 $0.005/h ($3.65), snapshots $0.05/GiB-month (about $1 to $3 for seven incremental
 copies), six CloudWatch alarms at $0.10 each ($0.60) and two agent metrics at $0.30 each
-($0.60), S3, SNS email and Standard SSM parameters negligible: about **$60 to $62 per
+($0.60), S3, SNS email and Standard SSM parameters negligible: about **$65 to $67 per
 month**. T4g instances launch in `unlimited` credit mode, so CPU sustained above the 30%
 per-vCPU baseline is billed at $0.04 per vCPU-hour; the initial image build is a few
 cents.

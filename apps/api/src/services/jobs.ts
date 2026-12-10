@@ -55,6 +55,7 @@ import {
   type ServiceContext,
 } from "./context.js";
 import type { AdminJobs } from "./admin.js";
+import { describeFailure } from "../logger.js";
 
 type RescanJob = z.infer<typeof traceRescanPayloadSchema>;
 const traceProjectionJobSchema = z.strictObject({
@@ -232,6 +233,14 @@ export class JobService implements AdminJobs {
             );
           } catch (error) {
             failures.push(error);
+            // The queue keeps only this job's fixed sentence and the session row a fixed
+            // notice, so the reason (a full disk, a refused query) is reported here.
+            this.dependencies.onError(
+              new Error(
+                `Trace publication failed for session ${data.sessionId}: ${JSON.stringify(describeFailure(error))}`,
+                { cause: error },
+              ),
+            );
           }
         // A failed session fails the fetched batch, so its jobs retry with backoff; the
         // other sessions' retries find their outbox already published and return.

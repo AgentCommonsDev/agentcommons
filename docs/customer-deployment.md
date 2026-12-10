@@ -14,7 +14,7 @@ below remains the reference for a larger footprint and was not selected.
 | Application origin       | `https://agentcommons.acme.dev`                                                                                                                                                |
 | Pulumi stack             | `zpghl`, S3 state backend in the account, passphrase secrets provider                                                                                                          |
 | Region                   | `us-west-2`, default VPC public subnet                                                                                                                                         |
-| Host                     | arm64 Ubuntu 24.04 `t4g.large`, 60 GiB encrypted gp3, Elastic IP, IMDSv2                                                                                                       |
+| Host                     | arm64 Ubuntu 24.04 `t4g.large`, 120 GiB encrypted gp3, Elastic IP, IMDSv2                                                                                                      |
 | Access                   | HTTPS and HTTP only; SSM Session Manager, no SSH                                                                                                                               |
 | DNS                      | Cloudflare-proxied record to the Elastic IP; Caddy trusts Cloudflare's ranges                                                                                                  |
 | Instance mode            | `customer`, Google sign-in plus the owner's password fallback, no email                                                                                                        |

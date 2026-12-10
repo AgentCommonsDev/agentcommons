@@ -30,7 +30,10 @@ holds no AWS keys so the same mechanism works for anyone.
    `AGENTCOMMONS_VERSION`, and signs the pushed digest with Sigstore keyless signing
    (`cosign sign --yes`). The workflow's permissions are `contents: read`,
    `packages: write`, `id-token: write`; its only credential is the workflow's own
-   `GITHUB_TOKEN`. No cloud account is involved.
+   `GITHUB_TOKEN`. No cloud account is involved. (Since 2026-12-10 each architecture
+   builds on a runner of its own kind and is pushed by digest; a second job joins the two
+   under the tags and signs that manifest. The emulated arm64 build was most of a 12 to
+   20 minute release.)
 2. **Compose consumes the published image.** `docker-compose.yml` names the image as
    `${AGENTCOMMONS_IMAGE:-ghcr.io/agentcommonsdev/agentcommons:stable}` and keeps its
    `build:` block, so `docker compose build` still works for development and the Compose
