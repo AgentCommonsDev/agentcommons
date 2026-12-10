@@ -1260,11 +1260,10 @@ describe("read services on ClickHouse", () => {
     expect(listed(ascending).at(-1)).toBe(ids.wide);
     counter.drain();
     await list({ searched: true, limit: 1 });
-    expect(scansPerRelation(counter.drain())).toEqual({
-      sessions: 1,
-      sessions_by_id: 1,
-      session_details_by_parent: 1,
-    });
+    const { session_details_by_id: relatives = 0, ...pageScans } =
+      scansPerRelation(counter.drain());
+    expect(relatives).toBeLessThanOrEqual(1);
+    expect(pageScans).toEqual({ sessions: 1, sessions_by_id: 1 });
     // The header carries both counts, in JSON and in the text form agents read.
     const got = await sessions.get(context(), { session_id: ids.public });
     expect(got.result.header).toMatchObject({
@@ -1750,20 +1749,14 @@ describe("read services on ClickHouse", () => {
     };
     const perRelation = async (run: () => Promise<unknown>) =>
       scansPerRelation(await scans(run));
-    for (const [ctx, linkedParent] of [
-      [context(), {}],
-      [context("org-a", { admin: true }), { session_details_by_id: 1 }],
-    ] as const) {
-      // get: the header row, its children and its parent are one bounded query each
-      // (ADR 0111), then the metadata and the payloads; the header row also answers
-      // visibility. Only the admin sees this session's parent, so only the admin's read
-      // asks for it.
+    for (const ctx of [context(), context("org-a", { admin: true })]) {
+      // get: the header row, its parent and its children are one bounded query (ADR
+      // 0112), then the metadata and the payloads; the header row also answers
+      // visibility.
       expect(
         await perRelation(() => sessions.get(ctx, { session_id: ids.child })),
       ).toEqual({
         sessions_by_id: 1,
-        session_details_by_parent: 1,
-        ...linkedParent,
         message_metadata: 1,
         message_payloads: 1,
       });
@@ -1777,20 +1770,16 @@ describe("read services on ClickHouse", () => {
         message_payloads: 1,
       });
       // list: the page's ids and the totals come from one scan of `sessions`, the page's
-      // rows and their children from one bounded read each, and the parents of the rows
-      // that have one from at most one more (ADR 0111); a message filter narrows inside
-      // the first query through the search corpus (ADR 0098).
+      // rows from one bounded read and the parents and children of those rows, when any
+      // has one, from one more (ADR 0111, ADR 0112); a message filter narrows inside the
+      // first query through the search corpus (ADR 0098).
       const listScans = async (input: Parameters<typeof sessions.list>[1]) => {
-        const { session_details_by_id: parents = 0, ...scans } =
+        const { session_details_by_id: relatives = 0, ...scans } =
           await perRelation(() => sessions.list(ctx, input));
-        expect(parents).toBeLessThanOrEqual(1);
+        expect(relatives).toBeLessThanOrEqual(1);
         return scans;
       };
-      const page = {
-        sessions: 1,
-        sessions_by_id: 1,
-        session_details_by_parent: 1,
-      };
+      const page = { sessions: 1, sessions_by_id: 1 };
       expect(await listScans({ limit: 2 })).toEqual(page);
       expect(
         await listScans({

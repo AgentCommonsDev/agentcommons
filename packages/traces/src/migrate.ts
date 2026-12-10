@@ -80,6 +80,7 @@ const retiredViews = [
   "reuse_by_target",
   "reuse_source_flags",
   "memory_assisted_sessions",
+  "session_details_by_parent",
 ];
 const columns = (fields: Record<string, string>) =>
   Object.entries(fields)

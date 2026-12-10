@@ -28,25 +28,43 @@ export const traceView = (
 ): TraceViewDefinition => ({ name, sql, grant });
 
 /**
- * A set of session ids, as SQL that can follow `IN`, that bounds every scan of a session
- * relation to those sessions. The session id follows the organization in every trace
- * table's primary key, so a bounded scan reads the named sessions' granules and its cost
- * does not grow with the organization (ADR 0111). A bound only narrows what is scanned:
- * the row policies and the latest-row aggregate decide what the caller sees either way.
+ * The sessions a view parameter names, bounding every scan of a session relation to them.
+ * The session id follows the organization in every trace table's primary key, so a bounded
+ * scan reads the named sessions' granules and its cost does not grow with the organization
+ * (ADR 0111). A bound only narrows what is scanned: the row policies and the latest-row
+ * aggregate decide what the caller sees either way.
  */
-export type SessionBound = string;
-/** The sessions a view parameter names. */
-export const sessionIdsBound = (parameter: string): SessionBound =>
-  `{${parameter}:Array(UUID)}`;
+export interface SessionBound {
+  /** The ids as SQL that can follow `IN` in a scan of a ClickHouse table. */
+  set: SessionSet;
+  /** One of `columns` of a control table names a bounded session (ADR 0112). */
+  control(columns: readonly string[]): string;
+}
+/** Session ids as SQL that can follow `IN`. */
+type SessionSet = string;
 /**
- * The caller-visible children of the sessions a view parameter names, from control (whose
- * row policy admits only caller-visible sessions).
+ * How many ids a control read sends to PostgreSQL as a list. ClickHouse pushes `IN` over
+ * constants down to a PostgreSQL-engine table but reads the whole table for `IN` over an
+ * array, so a bound is spelled as this many elements of its array; a longer array falls
+ * back to the array form, which is as correct and reads the organization's control rows.
  */
-const childSessionsBound = (
-  database: string,
-  parameter: string,
-): SessionBound =>
-  `(SELECT session_id FROM ${controlTableSql(database, "session_scope")} WHERE organization_id=${traceScopeSql.organization} AND parent_session_id IN {${parameter}:Array(UUID)})`;
+export const PUSHED_CONTROL_IDS = 128;
+/** The sessions a view parameter names. */
+export function sessionIdsBound(parameter: string): SessionBound {
+  const set = `{${parameter}:Array(UUID)}`;
+  // An index past the array's end yields the zero UUID, which names no session.
+  const elements = Array.from(
+    { length: PUSHED_CONTROL_IDS },
+    (_unused, index) => `${set}[${String(index + 1)}]`,
+  ).join(",");
+  const any = (columns: readonly string[], ids: string) =>
+    columns.map((column) => `${column} IN ${ids}`).join(" OR ");
+  return {
+    set,
+    control: (columns) =>
+      `if(length(${set})>${String(PUSHED_CONTROL_IDS)},${any(columns, set)},${any(columns, `(${elements})`)})`,
+  };
+}
 
 export function latestRowsSql(
   database: string,
@@ -54,7 +72,7 @@ export function latestRowsSql(
   columns: Record<string, string> = traceTables[table].columns,
   expressions: Record<string, string> = {},
   identityParameters?: { sessions: string; rows: string },
-  sessions?: SessionBound,
+  sessions?: SessionSet,
 ): string {
   const { identity, identityType } = traceTables[table];
   const names = Object.keys(columns);
@@ -197,7 +215,7 @@ export function sessionRelationSql(
   // counted, the rows that name it as their parent. A child's own group passes the
   // aggregate below, but no projection or identity row joins it under the same bound.
   const controlBound = bound
-    ? ` AND (session_id IN ${bound}${options.childCount ? ` OR parent_session_id IN ${bound}` : ""})`
+    ? ` AND ${bound.control(["session_id", ...(options.childCount ? ["parent_session_id"] : [])])}`
     : "";
   const coreNames = [
     ...headerNames,
@@ -231,7 +249,7 @@ export function sessionRelationSql(
         : `s.${sqlIdentifier(name)}`;
   const fromControl = (name: string) =>
     controlExtra.includes(name) || name === "child_count";
-  const live = `SELECT ${coreNames.map((name) => `${fromControl(name) ? `c.${sqlIdentifier(name)}` : liveHeader(name)} AS ${sqlIdentifier(name)}`).join(",")} FROM (${latestRowsSql(database, "sessions", undefined, {}, undefined, bound)}) s JOIN (${controlRows("")}) c ON c.session_id=s.session_id`;
+  const live = `SELECT ${coreNames.map((name) => `${fromControl(name) ? `c.${sqlIdentifier(name)}` : liveHeader(name)} AS ${sqlIdentifier(name)}`).join(",")} FROM (${latestRowsSql(database, "sessions", undefined, {}, undefined, bound?.set)}) s JOIN (${controlRows("")}) c ON c.session_id=s.session_id`;
   const empty = emptyTraceRow("sessions");
   const skeletonHeader = (name: string) => {
     const value = empty[name];
@@ -249,7 +267,7 @@ export function sessionRelationSql(
     return `CAST(${expression},${sqlString(sessionColumns[name as keyof typeof sessionColumns])})`;
   };
   // The skeleton retains only native identities; every compact field comes from control.
-  const skeleton = `SELECT ${coreNames.map((name) => `${fromControl(name) ? `c.${sqlIdentifier(name)}` : skeletonHeader(name)} AS ${sqlIdentifier(name)}`).join(",")} FROM (${controlRows(traceScopeSql.admin)}) c JOIN (SELECT session_id FROM ${sqlIdentifier(database)}.session_identities FINAL${bound ? ` PREWHERE session_id IN ${bound}` : ""} WHERE organization_id=${org}) i ON i.session_id=c.session_id WHERE c.purged=1`;
+  const skeleton = `SELECT ${coreNames.map((name) => `${fromControl(name) ? `c.${sqlIdentifier(name)}` : skeletonHeader(name)} AS ${sqlIdentifier(name)}`).join(",")} FROM (${controlRows(traceScopeSql.admin)}) c JOIN (SELECT session_id FROM ${sqlIdentifier(database)}.session_identities FINAL${bound ? ` PREWHERE session_id IN ${bound.set}` : ""} WHERE organization_id=${org}) i ON i.session_id=c.session_id WHERE c.purged=1`;
   const core = options.skeleton ? `${live} UNION ALL ${skeleton}` : live;
   return withMemberMetadata(database, core, coreNames, options.metadata ?? []);
 }
@@ -319,8 +337,8 @@ export function sessionDetailsSql(
   const org = traceScopeSql.organization;
   // The parents of a bounded read are the control parents of its sessions: the same
   // column the join below matches, so the bound drops no parent the join would find.
-  const parentBound: SessionBound | undefined = sessions
-    ? `(SELECT assumeNotNull(parent_session_id) FROM ${controlTableSql(database, "session_scope")} WHERE organization_id=${org} AND session_id IN ${sessions} AND parent_session_id IS NOT NULL)`
+  const parentBound: SessionSet | undefined = sessions
+    ? `(SELECT assumeNotNull(parent_session_id) FROM ${controlTableSql(database, "session_scope")} WHERE organization_id=${org} AND ${sessions.control(["session_id"])} AND parent_session_id IS NOT NULL)`
     : undefined;
   // The parent link is replaced by its caller-visible form below. A relation column the
   // catalog does not publish (the two inputs of `automation`) stays out of the view.
@@ -349,7 +367,7 @@ export function sessionDetailsSql(
     parentBound,
   );
   const parents = `SELECT session_id,title FROM (${titles}) UNION ALL SELECT session_id,NULL AS title FROM ${sqlIdentifier(database)}.session_identities FINAL${parentBound ? ` PREWHERE session_id IN ${parentBound}` : ""} WHERE organization_id=${org}`;
-  return `SELECT ${publicFields},p.session_id AS parent_session_id,if(p.session_id IS NOT NULL,s.parent_relation,NULL) AS parent_relation,s.parent_native_ref AS parent_native_ref,if(p.session_id IS NOT NULL,s.parent_tool_use_id,NULL) AS parent_tool_use_id,${automationSql} AS automation,p.title AS parent_title,s.child_count AS child_count,coalesce(f.file_count,0) AS file_count,dateDiff('microsecond',s.started_at,coalesce(s.ended_at,s.last_activity_at))/1000000.0 AS duration_seconds,JSONLength(s.observed_commits) AS observed_commit_count,length(s.observed_branches) AS observed_branch_count FROM (${sessionRelationSql(database, { skeleton: true, childCount: true, metadata: allMetadata, ...(sessions ? { sessions } : {}) })}) s LEFT ANY JOIN (${parents}) p ON p.session_id=s.parent_session_id LEFT ANY JOIN (SELECT session_id,count() AS file_count FROM (${latestRowsSql(database, "session_files", undefined, {}, undefined, sessions)}) GROUP BY session_id) f ON f.session_id=s.session_id`;
+  return `SELECT ${publicFields},p.session_id AS parent_session_id,if(p.session_id IS NOT NULL,s.parent_relation,NULL) AS parent_relation,s.parent_native_ref AS parent_native_ref,if(p.session_id IS NOT NULL,s.parent_tool_use_id,NULL) AS parent_tool_use_id,${automationSql} AS automation,p.title AS parent_title,s.child_count AS child_count,coalesce(f.file_count,0) AS file_count,dateDiff('microsecond',s.started_at,coalesce(s.ended_at,s.last_activity_at))/1000000.0 AS duration_seconds,JSONLength(s.observed_commits) AS observed_commit_count,length(s.observed_branches) AS observed_branch_count FROM (${sessionRelationSql(database, { skeleton: true, childCount: true, metadata: allMetadata, ...(sessions ? { sessions } : {}) })}) s LEFT ANY JOIN (${parents}) p ON p.session_id=s.parent_session_id LEFT ANY JOIN (SELECT session_id,count() AS file_count FROM (${latestRowsSql(database, "session_files", undefined, {}, undefined, sessions?.set)}) GROUP BY session_id) f ON f.session_id=s.session_id`;
 }
 
 export function baseViews(database: string): TraceViewDefinition[] {
@@ -379,10 +397,6 @@ export function baseViews(database: string): TraceViewDefinition[] {
     traceView(
       "session_details_by_id",
       sessionDetailsSql(database, sessionIdsBound("session_ids")),
-    ),
-    traceView(
-      "session_details_by_parent",
-      sessionDetailsSql(database, childSessionsBound(database, "parent_ids")),
     ),
     // The session→author map the search teammate boost joins (ADR 0090): one scan of the
     // sessions projection, three columns wide, fenced by the same row policy as every other

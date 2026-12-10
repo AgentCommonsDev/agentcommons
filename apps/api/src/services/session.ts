@@ -50,7 +50,7 @@ import {
   payloadSql,
   rawRecords,
   sessionHeaderById,
-  sessionHeaders,
+  sessionPageById,
   visibleSession,
   sessionTreePage,
   sessionDescendants,
@@ -716,23 +716,6 @@ export class SessionService {
                 params.values,
               );
               const pageIds = chosen.rows.map((row) => String(row.session_id));
-              const pageRows = new Map(
-                pageIds.length
-                  ? (
-                      await client.query(
-                        "SELECT s.* FROM api_ro.sessions_by_id(session_ids={ids:Array(UUID)}) s",
-                        { ids: pageIds },
-                      )
-                    ).rows.map((row) => [String(row.session_id), row])
-                  : [],
-              );
-              // A row the first scan ranked is in the bounded read under the same fence.
-              const rows = {
-                rows: pageIds.flatMap((id) => {
-                  const row = pageRows.get(id);
-                  return row ? [row] : [];
-                }),
-              };
               const first = chosen.rows[0];
               // A window past the last row carries no aggregate; only then is a count of
               // the predicate (with no window) needed to state the totals.
@@ -753,17 +736,18 @@ export class SessionService {
                 sessions: Number(counts?.sessions ?? 0),
                 messages: Number(counts?.messages ?? 0),
               });
-              const headers = await sessionHeaders(client, caller, rows.rows);
+              // A row the first scan ranked is in the bounded read under the same fence.
+              const sessions = await sessionPageById(client, caller, pageIds);
               // Recall mode attaches a compact files preview: one bounded scan of
               // session_files over the page's own ids, so the ordinary list path is untouched.
               const files = request.recall
                 ? await recallFiles(
                     client,
-                    rows.rows.map((row) => String(row.session_id)),
+                    sessions.map(({ row }) => String(row.session_id)),
                   )
                 : null;
-              return rows.rows.map((row, index) => ({
-                ...headers[index],
+              return sessions.map(({ row, header }) => ({
+                ...header,
                 duration_seconds:
                   row.duration_seconds === null
                     ? null
