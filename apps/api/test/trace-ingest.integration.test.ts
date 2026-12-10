@@ -1087,9 +1087,15 @@ it("reclaims the rows superseded below the published revision at every tenth pub
 
   await publish(9);
 
-  expect(await rawCount("sessions"), "only the published header remains").toBe(
-    1,
-  );
+  // The reclaim follows the publication it belongs to, and the publisher may be the
+  // worker started earlier in this file, so the published revision can be visible first.
+  await expect
+    .poll(() => rawCount("sessions"), {
+      message: "only the published header remains",
+      timeout: 20_000,
+      interval: 50,
+    })
+    .toBe(1);
   expect(await rawCount("messages"), "latest rows are kept").toBe(10);
   expect(await cleanups()).toBe(1);
   expect(
