@@ -4,6 +4,11 @@ import { performance } from "node:perf_hooks";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { startTraceDatabase } from "../../../packages/traces/test/support.js";
 import { TraceFixtures } from "../../../packages/traces/test/fixtures.js";
+import {
+  PUSHED_CONTROL_IDS,
+  sessionIdsBound,
+} from "../../../packages/traces/src/views/base.js";
+import { createTraceClient } from "@agentcommons/traces";
 import { SessionService } from "../src/services/session.js";
 import { CursorCodec } from "../src/services/cursor.js";
 import type { ServiceContext } from "../src/services/context.js";
@@ -208,3 +213,45 @@ for (const admin of [true, false])
         })}\n`,
       );
   }, 600_000);
+
+// @req R-GET-11
+it("sends a bounded control read to PostgreSQL as a keyed read", async () => {
+  // The migration principal reads control without a caller's policy. What ClickHouse read
+  // from the PostgreSQL-engine table is what PostgreSQL returned.
+  const administrator = createTraceClient({
+    url: db.traceMigration.url,
+    username: db.traceMigration.username,
+    password: db.traceMigration.password,
+  });
+  defer(() => administrator.close());
+  const controlRowsRead = async (ids: readonly string[]) => {
+    const result = await administrator.query({
+      query: `SELECT count() FROM ${db.traceConfig.database}.control_session_scope WHERE organization_id={organization:String} AND ${sessionIdsBound("ids").control(["session_id", "parent_session_id"])}`,
+      query_params: { organization: org, ids: [...ids] },
+      format: "JSONCompact",
+    });
+    const body: { data: [string][] } = await result.json();
+    const summary = result.response_headers["x-clickhouse-summary"];
+    if (typeof summary !== "string") throw new Error("no query summary");
+    const read = (JSON.parse(summary) as { read_rows: string }).read_rows;
+    return { matched: Number(body.data[0]?.[0]), read: Number(read) };
+  };
+  const child = SESSIONS - 5;
+  // A parent: its own row and the row of its one child.
+  expect(await controlRowsRead([sessionId(child - 1)])).toEqual({
+    matched: 2,
+    read: 2,
+  });
+  const most = Array.from({ length: PUSHED_CONTROL_IDS }, (_unused, step) =>
+    sessionId(step * 10),
+  );
+  expect(await controlRowsRead(most)).toEqual({
+    matched: PUSHED_CONTROL_IDS,
+    read: PUSHED_CONTROL_IDS,
+  });
+  // One id more than the list holds: the array form, as correct, reads the organization.
+  expect(await controlRowsRead([...most, sessionId(child - 1)])).toEqual({
+    matched: PUSHED_CONTROL_IDS + 2,
+    read: SESSIONS,
+  });
+}, 600_000);

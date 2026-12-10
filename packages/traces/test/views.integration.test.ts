@@ -8,6 +8,7 @@ import { provisionOrganization } from "../../../apps/api/test/support.js";
 import { cleanup } from "../../../scripts/cleanup.js";
 import { createTraceClient, type TraceParameters } from "../src/index.js";
 import { tracePrincipal } from "../src/client.js";
+import { PUSHED_CONTROL_IDS } from "../src/views/base.js";
 import { NO_TARGET_SESSION_ID } from "../src/reads.js";
 import { callerContextSchema } from "@agentcommons/core/schemas/common";
 
@@ -187,6 +188,20 @@ it("returns from each bounded session relation exactly the rows the unbounded on
     fixture.ids,
     [fixture.childOfPrivate, fixture.childOfPurged, unknown],
     [unknown],
+    // Past the ids a control read sends to PostgreSQL as a list (ADR 0112): the array
+    // form answers, with the fixture's sessions on both sides of the cut.
+    [
+      ...fixture.ids.slice(0, 2),
+      ...Array.from({ length: PUSHED_CONTROL_IDS }, () => randomUUID()),
+      ...fixture.ids.slice(2),
+    ],
+    // Exactly at the cut, where every element of the list is a named id.
+    [
+      ...Array.from({ length: PUSHED_CONTROL_IDS - fixture.ids.length }, () =>
+        randomUUID(),
+      ),
+      ...fixture.ids,
+    ],
   ];
   const relations = [
     ["sessions", "sessions_by_id"],
@@ -210,19 +225,6 @@ it("returns from each bounded session relation exactly the rows the unbounded on
           expected.rows,
         );
       }
-      const children = await select(
-        authority,
-        "SELECT * FROM session_details WHERE parent_session_id IN {ids:Array(UUID)} ORDER BY session_id",
-        { ids },
-      );
-      const boundedChildren = await select(
-        authority,
-        "SELECT * FROM session_details_by_parent(parent_ids={ids:Array(UUID)}) WHERE parent_session_id IN {ids:Array(UUID)} ORDER BY session_id",
-        { ids },
-      );
-      expect(boundedChildren.rows, `children of ${ids.join(",")}`).toEqual(
-        children.rows,
-      );
     }
   }
   // The fixture exercises what the bound must not change: a member sees no private or

@@ -4,6 +4,7 @@ Date: 2026-12-09
 Status: Accepted. Adds the parameterized relations `sessions_by_id`,
 `session_details_by_id`, `session_details_by_parent` and `session_state_by_id`, changes
 how `GET /sessions` builds a page (§7.6) and adds R-GET-11. No response changes.
+Refined by ADR 0112, which removes `session_details_by_parent` and makes a header one query.
 
 ## Context
 

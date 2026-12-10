@@ -1907,18 +1907,21 @@ but not the text order), as one `ORDER BY` on the page's own scan. Its cursor is
 page continues the same order without repeating or skipping a row, and a cursor issued for
 one sort or order is refused (`INVALID_CURSOR`) under another.
 
-Reads by id are bounded (ADR 0111). A read that already knows its session ids (the `get`
-header with its parent and children, the page of a list or search, the tree's nodes) takes
-them from the parameterized relations `sessions_by_id(session_ids)`,
-`session_details_by_id(session_ids)`, `session_details_by_parent(parent_ids)` and
-`session_state_by_id(session_ids)`. Each is the SQL of the relation it is named after with
-the ids applied to every scan inside it, so its cost follows the ids and not the size of
-the organization; row policies and visibility are those of the unbounded relation, and
-both return the same rows for the same sessions. `GET /sessions` runs its predicate, order
-and totals as one scan of `api_ro.sessions` that selects only `session_id` and the totals,
-then reads the page's rows from `sessions_by_id`. Verification holds 30,000 sessions of five
-stored revisions each, where a `get`, a tree and a list page succeed as admin and member
-under the unchanged reader limits.
+Reads by id are bounded (ADR 0111, ADR 0112). A read that already knows its session ids
+(the `get` header with its parent and children, the page of a list or search, the tree's
+nodes) takes them from the parameterized relations `sessions_by_id(session_ids)`,
+`session_details_by_id(session_ids)` and `session_state_by_id(session_ids)`. Each is the SQL
+of the relation it is named after with the ids applied to every scan inside it, so its cost
+follows the ids and not the size of the organization; row policies and visibility are those
+of the unbounded relation, and both return the same rows for the same sessions. A filter
+of up to 128 ids reaches the control tables as a keyed PostgreSQL read. A header's row,
+parent and children are one such query: the API names the children from control in the
+read's fenced transaction, as candidates the relation's policies then admit or hide.
+`GET /sessions` runs its predicate, order and totals as one scan of `api_ro.sessions` that
+selects only `session_id` and the totals, then reads the page's rows and their relatives in
+one bounded query. Verification holds 30,000 sessions of five stored revisions each, where
+a `get`, a tree and a list page succeed as admin and member under the unchanged reader
+limits.
 
 Recall ranking. `GET /api/v1/sessions?recall=true` orders the page for the install hook's
 cache by proven value — `reuse_count` descending, then `started_at` descending, `session_id`

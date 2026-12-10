@@ -336,58 +336,69 @@ function relativeSelect(aggregated: boolean): string {
     ),
   ].join(",");
 }
+/** How many children a session header lists. */
+const CHILDREN_PER_SESSION = 10;
+/**
+ * The control children of a batch of sessions, as candidates: the bounded view that reads
+ * them decides which the caller sees. Control answers this from one keyed PostgreSQL read
+ * in the fenced transaction, where the views would read the organization's control rows.
+ */
+async function childCandidates(
+  control: Prisma.TransactionClient,
+  caller: CallerContext,
+  ids: readonly string[],
+): Promise<string[]> {
+  if (!ids.length) return [];
+  const rows = await control.$queryRaw<{ id: string }[]>`
+    SELECT s.id FROM public.trace_session_control s
+    WHERE s.organization_id=${caller.organizationId} AND s.published_revision>0
+      AND s.parent_session_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`;
+  return rows.map((row) => row.id);
+}
 /**
  * The relatives of a batch of sessions: the `sessions` rows of `self` (a get reads its
  * header and its visibility answer in the same scan), the parent rows and up to ten
- * children per session from `session_details`. Each branch names its relation and reads
- * the bounded form of its view, so the query costs what the batch costs, not what the
- * organization holds (ADR 0111).
+ * children per session. One query of the bounded view reads all three, so the batch pays
+ * the caller's visibility lookup once (ADR 0112) and costs what the batch holds, not what
+ * the organization does (ADR 0111).
  */
 async function sessionRelatives(
-  client: TraceQueryClient,
+  client: TraceReadClient,
+  caller: CallerContext,
   scope: {
     self: readonly string[];
     parents: readonly string[];
     ids: readonly string[];
   },
 ) {
-  const branches = [
-    ...(scope.self.length
-      ? [
-          `SELECT 'self' AS relation,${relativeSelect(true)} FROM api_ro.sessions_by_id(session_ids={self:Array(UUID)}) s`,
-        ]
-      : []),
-    ...(scope.parents.length
-      ? [
-          `SELECT 'parent' AS relation,${relativeSelect(false)} FROM api_ro.session_details_by_id(session_ids={parents:Array(UUID)}) s`,
-        ]
-      : []),
-    `SELECT 'child' AS relation,${relativeSelect(false)} FROM (SELECT * FROM api_ro.session_details_by_parent(parent_ids={ids:Array(UUID)}) WHERE parent_session_id IN {ids:Array(UUID)} AND purged_at IS NULL ORDER BY started_at,session_id LIMIT 10 BY parent_session_id) s`,
+  const candidates = await childCandidates(client.control, caller, scope.ids);
+  const sessionIds = [
+    ...new Set([...scope.self, ...scope.parents, ...candidates]),
   ];
-  // One query per branch, together: each branch pays the caller's visibility lookup on
-  // its own, so a UNION ALL of them took their sum and running them side by side takes
-  // the slowest (ADR 0111).
-  const parameters = {
-    self: [...scope.self],
-    parents: [...scope.parents],
-    ids: [...scope.ids],
-  };
-  const result = {
-    rows: (
-      await Promise.all(
-        branches.map((branch) => client.query(branch, parameters)),
-      )
-    ).flatMap((branch) => branch.rows),
-  };
   const self = new Map<string, Record<string, unknown>>();
   const parents = new Map<unknown, Record<string, unknown>>();
   const children = new Map<unknown, Record<string, unknown>[]>();
+  if (!sessionIds.length) return { self, parents, children };
+  // Only a `self` row shows its read aggregates, so a batch without one reads the
+  // narrower relation. The order is the children's: first started, ten per parent.
+  const result = await client.query(
+    `SELECT ${relativeSelect(scope.self.length > 0)} FROM api_ro.${scope.self.length ? "sessions_by_id" : "session_details_by_id"}(session_ids={session_ids:Array(UUID)}) s ORDER BY s.started_at,s.session_id`,
+    { session_ids: sessionIds },
+  );
+  const selfIds = new Set(scope.self);
+  const parentIds = new Set(scope.parents);
+  const ids = new Set(scope.ids);
   for (const row of result.rows) {
-    if (row.relation === "self") self.set(String(row.session_id), row);
-    else if (row.relation === "parent") parents.set(row.session_id, row);
-    else {
+    const id = String(row.session_id);
+    if (selfIds.has(id)) self.set(id, row);
+    if (parentIds.has(id)) parents.set(row.session_id, row);
+    if (
+      typeof row.parent_session_id === "string" &&
+      ids.has(row.parent_session_id) &&
+      row.purged_at === null
+    ) {
       const siblings = children.get(row.parent_session_id) ?? [];
-      siblings.push(row);
+      if (siblings.length < CHILDREN_PER_SESSION) siblings.push(row);
       children.set(row.parent_session_id, siblings);
     }
   }
@@ -449,7 +460,7 @@ export async function sessionHeaderById(
 ): Promise<SessionHeader> {
   const links = await sessionLinks(client.control, caller, [sessionId]);
   const parent = links.get(sessionId)?.parent_session_id ?? null;
-  const relatives = await sessionRelatives(client, {
+  const relatives = await sessionRelatives(client, caller, {
     self: [sessionId],
     parents: parent === null ? [] : [parent],
     ids: [sessionId],
@@ -457,6 +468,32 @@ export async function sessionHeaderById(
   const row = relatives.self.get(sessionId);
   if (!row) throw sessionNotFound();
   return assembleHeader(row, relatives, links, caller);
+}
+/**
+ * The `sessions` rows and headers of a page of sessions by id, in the order given: the
+ * rows, their parents and their children in one ClickHouse query, with the links from
+ * control. A session the caller cannot see has no entry.
+ */
+export async function sessionPageById(
+  client: TraceReadClient,
+  caller: CallerContext,
+  ids: readonly string[],
+): Promise<{ row: Record<string, unknown>; header: SessionHeader }[]> {
+  if (!ids.length) return [];
+  const links = await sessionLinks(client.control, caller, ids);
+  const relatives = await sessionRelatives(client, caller, {
+    self: ids,
+    parents: [...links.values()].flatMap((link) =>
+      link.parent_session_id === null ? [] : [link.parent_session_id],
+    ),
+    ids,
+  });
+  return ids.flatMap((id) => {
+    const row = relatives.self.get(id);
+    return row
+      ? [{ row, header: assembleHeader(row, relatives, links, caller) }]
+      : [];
+  });
 }
 /**
  * Headers for `sessions` rows already read: one ClickHouse query for every parent and
@@ -473,7 +510,7 @@ export async function sessionHeaders(
     typeof row.parent_session_id === "string" ? [row.parent_session_id] : [],
   );
   const [relatives, links] = await Promise.all([
-    sessionRelatives(client, { self: [], parents, ids }),
+    sessionRelatives(client, caller, { self: [], parents, ids }),
     sessionLinks(client.control, caller, ids),
   ]);
   return rows.map((row) => assembleHeader(row, relatives, links, caller));

@@ -407,6 +407,7 @@ model TraceSessionControl {
   @@id([organizationId, id])
   @@unique([organizationId, harness, nativeIdentity])
   @@index([organizationId, publishedRevision])
+  @@index([organizationId, parentSessionId])
   @@map("trace_session_control")
 }
 
