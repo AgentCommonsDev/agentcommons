@@ -1015,6 +1015,12 @@ even during an outage; the uploader reads and deduplicates the full journal. Thi
 while the uploader awaits the network. A complete fsynced file is published exclusively
 with an atomic hard link, then the directory is fsynced; atomic replacement uses rename.
 Owner sidecars include PID, process birth identity, acquisition time, and a random token.
+An owner is dead only when the operating system says no process has its id, or names a
+different birth for it. When the system does not answer in the caller's time (macOS `ps`
+on a busy machine; hook mode waits 40 ms, the uploader 5 s), a process that holds the id
+counts as the owner, so a live uploader is never taken for dead. A lifecycle event whose
+launch cannot be read in hook mode's time names the launch the session last recorded while
+a process holds that id, else the hook process itself.
 Recovery serializes on the old token, rechecks it before unlinking, and waits for an
 expired live owner to terminate before claiming the session (ADR0023).
 

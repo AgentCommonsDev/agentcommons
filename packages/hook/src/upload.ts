@@ -974,7 +974,7 @@ function childWaiting(path: string): boolean {
     // last line) leaves `hasWork` true after a drain that reads nothing.
     return (
       !state.suspended &&
-      !liveOwner(ownerPath(path)) &&
+      !liveOwner(ownerPath(path), "uploader") &&
       journalEntries(path, state.processed).length > 0 &&
       hasWork(path, state)
     );
