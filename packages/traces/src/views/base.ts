@@ -52,17 +52,21 @@ export const PUSHED_CONTROL_IDS = 128;
 /** The sessions a view parameter names. */
 export function sessionIdsBound(parameter: string): SessionBound {
   const set = `{${parameter}:Array(UUID)}`;
+  // The list's elements index the array under one name. Spelled out per element the array
+  // is copied per element, and the read then costs the square of a long id list (ADR
+  // 0112). The array form names the parameter itself: it is filtered in ClickHouse.
+  const ids = sqlIdentifier(`${parameter}_bound`);
   // An index past the array's end yields the zero UUID, which names no session.
   const elements = Array.from(
     { length: PUSHED_CONTROL_IDS },
-    (_unused, index) => `${set}[${String(index + 1)}]`,
+    (_unused, index) => `${ids}[${String(index + 1)}]`,
   ).join(",");
-  const any = (columns: readonly string[], ids: string) =>
-    columns.map((column) => `${column} IN ${ids}`).join(" OR ");
+  const any = (columns: readonly string[], values: string) =>
+    columns.map((column) => `${column} IN ${values}`).join(" OR ");
   return {
     set,
     control: (columns) =>
-      `if(length(${set})>${String(PUSHED_CONTROL_IDS)},${any(columns, set)},${any(columns, `(${elements})`)})`,
+      `if(length(${set} AS ${ids})>${String(PUSHED_CONTROL_IDS)},${any(columns, set)},${any(columns, `(${elements})`)})`,
   };
 }
 

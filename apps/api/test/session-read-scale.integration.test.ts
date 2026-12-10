@@ -268,6 +268,13 @@ it("sends a bounded control read to PostgreSQL as a keyed read", async () => {
     const read = (JSON.parse(summary) as { read_rows: string }).read_rows;
     return { matched: Number(body.data[0]?.[0]), read: Number(read) };
   };
+  // The filter names its array a fixed number of times. Copied per list element, a read
+  // of a long id list costs the square of its length (ADR 0112).
+  expect(
+    sessionIdsBound("ids")
+      .control(["session_id", "parent_session_id"])
+      .split("{ids:Array(UUID)}").length - 1,
+  ).toBe(3);
   const child = SESSIONS - 5;
   // A parent: its own row and the row of its one child.
   expect(await controlRowsRead([sessionId(child - 1)])).toEqual({

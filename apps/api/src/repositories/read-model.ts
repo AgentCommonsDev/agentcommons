@@ -3,7 +3,6 @@ import {
   type TraceQueryClient,
   type TraceReadClient,
   type TraceParameters,
-  PUSHED_CONTROL_IDS,
 } from "@agentcommons/traces";
 import { hasAdminAuthority, Prisma } from "@agentcommons/db";
 import {
@@ -376,45 +375,23 @@ async function sessionRelatives(
   const self = new Map<string, Record<string, unknown>>();
   const parents = new Map<unknown, Record<string, unknown>>();
   const children = new Map<unknown, Record<string, unknown>[]>();
-  // Only a `self` row shows its read aggregates, so parents and children read the
-  // narrower relation whenever they are read apart. The order is the children's: first
-  // started, ten per parent.
-  const read = (relation: string, aggregated: boolean, ids: string[]) =>
-    ids.length
-      ? client.query(
-          `SELECT ${relativeSelect(aggregated)} FROM api_ro.${relation}(session_ids={session_ids:Array(UUID)}) s ORDER BY s.started_at,s.session_id`,
-          { session_ids: ids },
-        )
-      : { rows: [] };
-  const relatives = [...new Set([...scope.parents, ...candidates])];
-  const together = [...new Set([...scope.self, ...relatives])];
-  // One query pays the caller's visibility lookup once, while its control reads stay
-  // keyed (ADR 0112). A batch with more relatives than that (a session with hundreds of
-  // subagents) reads them apart, so their read aggregates are never computed.
-  const results =
-    !scope.self.length || together.length <= PUSHED_CONTROL_IDS
-      ? [
-          await read(
-            scope.self.length ? "sessions_by_id" : "session_details_by_id",
-            scope.self.length > 0,
-            together,
-          ),
-        ]
-      : await Promise.all([
-          read("sessions_by_id", true, [...scope.self]),
-          read("session_details_by_id", false, relatives),
-        ]);
-  // Read apart, the first result holds the `self` rows and the second every relative in
-  // the children's order (a session can be both); read together, one result holds both.
+  const sessionIds = [
+    ...new Set([...scope.self, ...scope.parents, ...candidates]),
+  ];
+  if (!sessionIds.length) return { self, parents, children };
+  // Only a `self` row shows its read aggregates, so a batch without one reads the
+  // narrower relation. The order is the children's: first started, ten per parent.
+  const result = await client.query(
+    `SELECT ${relativeSelect(scope.self.length > 0)} FROM api_ro.${scope.self.length ? "sessions_by_id" : "session_details_by_id"}(session_ids={session_ids:Array(UUID)}) s ORDER BY s.started_at,s.session_id`,
+    { session_ids: sessionIds },
+  );
   const selfIds = new Set(scope.self);
   const parentIds = new Set(scope.parents);
   const ids = new Set(scope.ids);
-  for (const row of results[0]?.rows ?? []) {
+  for (const row of result.rows) {
     const id = String(row.session_id);
     if (selfIds.has(id)) self.set(id, row);
-  }
-  for (const row of results.at(-1)?.rows ?? []) {
-    if (parentIds.has(String(row.session_id))) parents.set(row.session_id, row);
+    if (parentIds.has(id)) parents.set(row.session_id, row);
     if (
       typeof row.parent_session_id === "string" &&
       ids.has(row.parent_session_id) &&
