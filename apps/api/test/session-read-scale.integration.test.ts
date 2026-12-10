@@ -42,9 +42,19 @@ const sessionId = (index: number) =>
   `00000000-0000-4000-8000-${(index + 1).toString(16).padStart(12, "0")}`;
 const sessionIdSql = (index: string) =>
   `toUUID(concat('00000000-0000-4000-8000-',leftPad(lower(hex(toUInt64(${index})+1)),12,'0')))`;
-/** Every tenth session is a subagent of the one before it. */
+/** One session has more subagents than a control read names as a list (ADR 0112). */
+const WIDE_PARENT = 999;
+const WIDE_CHILDREN = 200;
+/**
+ * Every tenth session is a subagent of the one before it; the sessions after
+ * `WIDE_PARENT` are otherwise its subagents.
+ */
 const parentOf = (index: number) =>
-  index % 10 === 5 ? sessionId(index - 1) : null;
+  index % 10 === 5
+    ? sessionId(index - 1)
+    : index > WIDE_PARENT && index <= WIDE_PARENT + WIDE_CHILDREN
+      ? sessionId(WIDE_PARENT)
+      : null;
 const startedAt = (index: number) => new Date(started.getTime() + index * 1000);
 const context = (admin: boolean): ServiceContext =>
   syntheticContext(org, { admin });
@@ -197,7 +207,28 @@ for (const admin of [true, false])
         sort: "reuse_count",
       }),
     );
-    expect(filtered.value.result.total.sessions).toBe(SESSIONS / 2);
+    // Half the sessions are in the repository; the wide parent's are not roots.
+    expect(filtered.value.result.total.sessions).toBe(
+      SESSIONS / 2 - WIDE_CHILDREN / 2,
+    );
+    // A session with more children than one bounded read names: its header still lists
+    // the first ten started, and counts them all.
+    const wideChildren = Array.from(
+      { length: WIDE_CHILDREN },
+      (_unused, step) => WIDE_PARENT + 1 + step,
+    ).filter((index) => index % 10 !== 5);
+    expect(wideChildren.length).toBeGreaterThan(PUSHED_CONTROL_IDS);
+    const wide = await timed(() =>
+      sessions.get(context(admin), { session_id: sessionId(WIDE_PARENT) }),
+    );
+    expect(wide.value.result.header).toMatchObject({
+      session_id: sessionId(WIDE_PARENT),
+      title: `Scale session ${String(WIDE_PARENT)} r${String(REVISIONS)}`,
+      child_count: wideChildren.length,
+      children: wideChildren
+        .slice(0, 10)
+        .map((index) => ({ session_id: sessionId(index) })),
+    });
     // Wall-clock numbers on shared hardware are a report, not a bound: SCALE_TIMINGS
     // names a file to append them to. The bound is that every read above succeeded under
     // the reader's memory and time limits.
@@ -210,6 +241,7 @@ for (const admin of [true, false])
           tree: Math.round(tree.ms),
           list: Math.round(list.ms),
           list_filtered: Math.round(filtered.ms),
+          get_wide: Math.round(wide.ms),
         })}\n`,
       );
   }, 600_000);
