@@ -172,7 +172,7 @@ describe("single-node resource contract", () => {
       associatePublicIpAddress: true,
       iamInstanceProfile: "agentcommons-zpghl",
       metadataOptions: { httpTokens: "required", httpPutResponseHopLimit: 1 },
-      rootBlockDevice: { volumeType: "gp3", volumeSize: 60, encrypted: true },
+      rootBlockDevice: { volumeType: "gp3", volumeSize: 120, encrypted: true },
       tags: { Backup: "agentcommons-zpghl" },
     });
     expect(find("aws:ec2/eip:Eip")).toMatchObject({ domain: "vpc" });

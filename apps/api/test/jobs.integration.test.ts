@@ -1,6 +1,7 @@
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { JOB_QUEUES, Prisma } from "@agentcommons/db";
+import { ClickHouseError } from "@agentcommons/traces";
 import { startTraceDatabase } from "../../../packages/traces/test/support.js";
 import { traceServices, waitForJob } from "./trace-services.js";
 import { requireCaller } from "../src/services/context.js";
@@ -739,3 +740,47 @@ it("applies anchored policies to stored JSON values during ingestion, rescan and
   });
   expect(workerErrors).toEqual([]);
 });
+// @req R-ING-02
+it("reports why a publication failed and publishes it on the retry", async () => {
+  const org = await provisionOrganization(database, "jobs-publish-cause");
+  const failure = vi
+    .spyOn(database.traces, "writeProjection")
+    .mockRejectedValueOnce(
+      new Error("The sink refused the write.", {
+        cause: new ClickHouseError({
+          message: "Cannot reserve 1.00 MiB, not enough space",
+          code: "243",
+          type: "NOT_ENOUGH_SPACE",
+        }),
+      }),
+    );
+  const { sessionId } = (
+    await services.ingest.execute(
+      org.context,
+      request([textRecord("A publication that fails once")]),
+    )
+  ).result;
+  await expect
+    .poll(() => workerErrors.map((error) => error.message), {
+      timeout: 20_000,
+      interval: 100,
+    })
+    .toEqual([
+      `Trace publication failed for session ${sessionId}: {"name":"Error","code":"243","type":"NOT_ENOUGH_SPACE"}`,
+    ]);
+  failure.mockRestore();
+  // The failure was this test's own; the shared list must be empty for the tests after it.
+  workerErrors.length = 0;
+  await expect
+    .poll(
+      async () =>
+        (
+          await database.prisma.traceSessionControl.findFirstOrThrow({
+            where: { id: sessionId },
+          })
+        ).publishedRevision,
+      { timeout: 60_000, interval: 250 },
+    )
+    .toBeGreaterThan(0);
+  expect(workerErrors).toEqual([]);
+}, 90_000);

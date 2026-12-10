@@ -3425,7 +3425,7 @@ The `clickhouseInstanceId` and `clickhouseVolumeId` outputs identify these opera
 resources. No cloud deployment is required to validate the local replacement.
 Self-host without AWS: `docker-compose.yml` runs `api`, PostgreSQL and ClickHouse.
 Single-node AWS (`deployment: single-node` in stack config; ADR 0055): one arm64 Ubuntu 24.04
-`t4g.large` in the default VPC's public subnet with an Elastic IP, a 60 GiB encrypted gp3
+`t4g.large` in the default VPC's public subnet with an Elastic IP, a 120 GiB encrypted gp3
 root volume, IMDSv2, a security group admitting only 80/443, and SSM Session Manager
 instead of SSH. It runs `docker-compose.yml` plus `docker-compose.caddy.yml` (Caddy:
 automatic TLS for `PUBLIC_URL`, plain HTTP on the address, `TRUST_PROXY=uniquelocal`).
@@ -3478,6 +3478,9 @@ successful CI run on `main` (and on manual dispatch from `main`) and publishes o
 `sha-<12-hex commit>` and `stable`, with OCI `source`, `revision` and `created` labels,
 the commit baked in as `AGENTCOMMONS_VERSION`, and a Sigstore keyless signature on the
 pushed digest; its only credential is the workflow token and it touches no cloud account.
+Each architecture is built on a runner of that architecture and pushed untagged; a second
+job writes both tags on the one manifest that names the two builds, so a tag never names
+half a release.
 `docker-compose.yml` runs `${AGENTCOMMONS_IMAGE:-ghcr.io/agentcommonsdev/agentcommons:stable}`
 for `api` and `migrate` and keeps its `build:` block. Every self-hosted install runs
 `scripts/self-host/agentcommons-update.sh` from an hourly systemd timer

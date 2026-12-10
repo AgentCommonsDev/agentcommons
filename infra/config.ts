@@ -143,7 +143,9 @@ const singleNodeHost = z.object({
   instanceType: z
     .enum(["t4g.medium", "t4g.large", "t4g.xlarge"])
     .default("t4g.large"),
-  volumeSize: z.coerce.number().int().min(40).max(1000).default(60),
+  // ClickHouse merges need free space of about the size of the parts they rewrite, so the
+  // disk fills well before the data does: 31 GiB of live traces filled 60 GiB (ADR 0110).
+  volumeSize: z.coerce.number().int().min(40).max(1000).default(120),
   snapshotRetention: z.coerce.number().int().min(1).max(35).default(7),
   alarmEmail: z.email().optional(),
   /**
