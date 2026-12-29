@@ -586,7 +586,11 @@ never a 401: an overloaded server is a retry, not a lost session.
   at the current published revision as a receipt-only publication (fence and control
   row, no rebuild) when no revision is pending, or with the pending publish otherwise,
   so receipt-derived analytics (§10 active windows, the persisted lifecycle decision of
-  R-ING-07) see them on the worker's next run like any other receipt. Everything else
+  R-ING-07) see them on the worker's next run like any other receipt. Those jobs are
+  coalesced to one per session and 60 s slot, started once the slot is over, so a client resending records already held
+  cannot delay other sessions' publication; a job that finds nothing pending returns
+  without the fence, and one that waits for the fence outlasts a reader's budget.
+  Everything else
   (`start`, `end`, new records, a changed pi leaf or Gemini document metadata, a new
   parent hint) takes the full path.
 - A worker claims a bounded source revision and reconstructs the canonical session

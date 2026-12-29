@@ -363,3 +363,72 @@ it("serializes concurrent accepts per session with consecutive revisions and exa
     (await services.messages(organizationId, id)).map((row) => row.content),
   ).toEqual(Array.from({ length: 10 }, (_, pos) => `Message ${String(pos)}`));
 });
+
+// @req R-ING-19
+it("coalesces the publication jobs of duplicate-only batches and still queues one per revision", async () => {
+  const initial = firstBatch(2);
+  const accepted = await services.ingest.execute(organization.context, initial);
+  const id = accepted.result.sessionId;
+  const queued = async () => {
+    const rows = await db.prisma.$queryRaw<
+      { jobs: bigint }[]
+    >`SELECT count(*) AS jobs FROM pgboss.job WHERE name='trace-projection' AND data->>'sessionId'=${id}`;
+    return Number(rows[0]?.jobs ?? 0n);
+  };
+  expect(await queued()).toBe(1);
+  for (let batch = 0; batch < 8; batch++)
+    expect(
+      (
+        await services.ingest.execute(
+          organization.context,
+          later(initial, initial.records, 2),
+        )
+      ).result,
+    ).toMatchObject({ accepted: 0, duplicates: 2 });
+  const afterDuplicates = await queued();
+  // The revision's job and one for the slot; a run that crosses a slot boundary adds one more.
+  expect(afterDuplicates).toBeGreaterThanOrEqual(2);
+  expect(afterDuplicates).toBeLessThanOrEqual(3);
+  await services.ingest.execute(
+    organization.context,
+    later(initial, [textRecord(2, "Message 2")], 3),
+  );
+  expect(await queued()).toBe(afterDuplicates + 1);
+  await services.projection.process(organizationId, id);
+  expect(
+    await db.prisma.traceReceipt.count({
+      where: { organizationId, sessionId: id, publishedAt: null },
+    }),
+  ).toBe(0);
+});
+
+// @req R-ING-02
+it("publishes behind a fence held longer than Prisma's default timeout, and skips it with nothing to publish", async () => {
+  const initial = firstBatch(2);
+  const accepted = await services.ingest.execute(organization.context, initial);
+  const id = accepted.result.sessionId;
+  const reader = await hold((tx) =>
+    lockTracePublication(tx, organizationId, "read"),
+  );
+  const publishing = services.projection.process(organizationId, id);
+  await Promise.race([publishing, delay(6500)]);
+  await reader.release();
+  await publishing;
+  expect(await control(id)).toMatchObject({
+    publishedRevision: 1n,
+    projectionState: "published",
+  });
+
+  const fence = await hold((tx) =>
+    lockTracePublication(tx, organizationId, "write"),
+  );
+  try {
+    const finished = await Promise.race([
+      services.projection.process(organizationId, id).then(() => true),
+      delay(3000).then(() => false),
+    ]);
+    expect(finished).toBe(true);
+  } finally {
+    await fence.release();
+  }
+}, 40_000);

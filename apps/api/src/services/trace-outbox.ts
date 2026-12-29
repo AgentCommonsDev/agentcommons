@@ -14,6 +14,8 @@ export interface TraceQueue {
   enqueue(
     tx: Prisma.TransactionClient,
     data: { organizationId: string; sessionId: string; outboxId: string },
+    /** `receipt` when the batch added no revision: such publications are coalesced per session. */
+    kind?: "revision" | "receipt",
   ): Promise<void>;
 }
 const recordSchema = z.strictObject({
