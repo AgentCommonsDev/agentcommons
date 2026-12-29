@@ -16,6 +16,12 @@ const day = (timestamp: string) => timestamp.slice(0, 10);
 const minute = (timestamp: string) =>
   `${day(timestamp)} ${timestamp.slice(11, 16)}`;
 
+/** An excerpt with its cut ends marked, so a mid-JSON fragment reads as one. */
+export function excerptText({ content, content_range: range }: Hit): string {
+  return range
+    ? `${range.start > 0 ? "…" : ""}${content}${range.end < range.total ? "…" : ""}`
+    : content;
+}
 function match(hit: Hit) {
   const range = hit.content_range;
   return {
@@ -23,9 +29,7 @@ function match(hit: Hit) {
     ...(hit.timestamp ? { at: minute(hit.timestamp) } : {}),
     role: hit.role,
     ...(hit.tool_name ? { tool_name: hit.tool_name } : {}),
-    excerpt: range
-      ? `${range.start > 0 ? "…" : ""}${hit.content}${range.end < range.total ? "…" : ""}`
-      : hit.content,
+    excerpt: excerptText(hit),
     ...(range && range.total > contentSliceBytes(responseBytes.read, hit.kind)
       ? { offset: range.start }
       : {}),
@@ -39,30 +43,26 @@ function row(
   const [best] = hits;
   if (!best) return [];
   const [first, last] = [day(block.started_at), day(block.last_activity_at)];
-  const session = {
-    title: block.title ?? "Untitled session",
-    user_email: block.user_email,
-    // The start is the client's clock and the activity the server's, so a session that
-    // began just before midnight can seem to end the day before.
-    active: last > first ? `${first} to ${last}` : first,
-    message_count: block.message_count,
-    ...(block.branch ? { branch: block.branch } : {}),
-  };
-  const ids = {
-    session_id: block.session_id,
-    ...(block.root_session_id === block.session_id
-      ? {}
-      : { root_session_id: block.root_session_id }),
-  };
   return [
-    namedSessions
-      ? {
-          ...session,
-          total_matches: block.hits,
-          matches: [...hits].sort((a, b) => a.seq - b.seq).map(match),
-          ...ids,
-        }
-      : { ...session, match: match(best), ...ids },
+    {
+      title: block.title ?? "Untitled session",
+      user_email: block.user_email,
+      // The start is the client's clock and the activity the server's, so a session that
+      // began just before midnight can seem to end the day before.
+      active: last > first ? `${first} to ${last}` : first,
+      message_count: block.message_count,
+      ...(block.branch ? { branch: block.branch } : {}),
+      ...(namedSessions
+        ? {
+            total_matches: block.hits,
+            matches: [...hits].sort((a, b) => a.seq - b.seq).map(match),
+          }
+        : { match: match(best) }),
+      session_id: block.session_id,
+      ...(block.root_session_id === block.session_id
+        ? {}
+        : { root_session_id: block.root_session_id }),
+    },
   ];
 }
 function note(result: SearchOutput): string {
@@ -73,13 +73,12 @@ function note(result: SearchOutput): string {
 }
 /**
  * A search result as an agent reads it (ADR 0113): one row per session, best match first,
- * without the empty, repeated and transcript-window fields the dashboard uses. Every MCP
- * client gets this one shape, as `structuredContent` and as the same JSON in the text.
+ * without the empty, repeated and transcript-window fields the dashboard uses.
  */
-export function formatAgentSearch(
+export function agentSearchOutput(
   result: SearchOutput,
   options: { publicUrl: string; namedSessions: boolean },
-): Formatted<AgentSearchOutput> {
+): AgentSearchOutput {
   // Hits of one session that are not neighbours arrive as separate blocks.
   const sessions = new Map<string, { block: SearchBlock; hits: Hit[] }>();
   for (const block of result.blocks) {
@@ -99,8 +98,13 @@ export function formatAgentSearch(
     results,
     ...(result.cursor === null ? {} : { cursor: result.cursor }),
   };
-  const output: AgentSearchOutput = result.partial
+  return result.partial
     ? { complete: false, ...page }
     : { complete: true, total_sessions: result.total.sessions, ...page };
+}
+/** The text is the same JSON as `structuredContent`, so every client's model reads one shape. */
+export function formatAgentSearch(
+  output: AgentSearchOutput,
+): Formatted<AgentSearchOutput> {
   return { text: JSON.stringify(output), structuredContent: output };
 }

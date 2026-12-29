@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentSearchOutput,
   formatAgentSearch,
   formatGet,
   formatMessage,
@@ -144,19 +145,17 @@ const search: SearchOutput = {
 };
 // @req R-MCP-16
 describe("the search result an agent reads", () => {
-  const options = {
-    publicUrl: "https://commons.example",
-    namedSessions: false,
-  };
   const [block] = search.blocks;
   if (!block) throw new Error("The search fixture has no block.");
   const [hit] = block.messages;
   if (!hit) throw new Error("The search fixture has no message.");
   const agent = (result: SearchOutput, namedSessions = false) => {
-    const { text, structuredContent } = formatAgentSearch(result, {
-      ...options,
-      namedSessions,
-    });
+    const { text, structuredContent } = formatAgentSearch(
+      agentSearchOutput(result, {
+        publicUrl: "https://commons.example",
+        namedSessions,
+      }),
+    );
     // Every client reads the same JSON, whichever form it shows its model.
     expect(JSON.parse(text)).toEqual(structuredContent);
     return agentSearchOutputSchema.parse(structuredContent);

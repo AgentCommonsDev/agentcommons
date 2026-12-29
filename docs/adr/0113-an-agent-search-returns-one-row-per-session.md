@@ -22,7 +22,7 @@ poor thing for an agent to read:
 
 ## Decision
 
-1. **The tool has its own output.** `formatAgentSearch` in `packages/core/format` builds it
+1. **The tool has its own output.** `agentSearchOutput` in `packages/core/format` builds it
    from the REST output. A result is one session with its best match; empty fields are left
    out. The dashboard and the SDKs keep the blocks.
 2. **`limit` counts what is listed.** That is sessions, or matches when
@@ -49,7 +49,7 @@ poor thing for an agent to read:
   compatibility shape. A call that still sends `context` is refused with the field's name.
 - A page names up to five sessions by default instead of up to five messages.
 - For the same sessions the result is smaller. 3,502 recorded results from one deployment,
-  converted with `formatAgentSearch`, averaged 4,211 characters instead of 10,675 (39%);
+  converted with `agentSearchOutput`, averaged 4,211 characters instead of 10,675 (39%);
   message counts, last activity and message times were not in the recordings and were
   filled with stand-ins of the same length.
 - `get` and `sql` results are unchanged. Merging copies of one piece of work, ranking

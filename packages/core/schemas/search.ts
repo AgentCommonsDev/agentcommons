@@ -276,8 +276,8 @@ export function createSearchInputSchema(
 }
 export const searchInputSchema = createSearchInputSchema();
 /**
- * What the `search` tool advertises: the compact condition shape, and no `context`,
- * since a tool result holds one row per session and `get` reads around it (ADR 0113). Calls are also parsed with the strict schema.
+ * What the `search` tool advertises: the compact condition shape and no `context`
+ * (ADR 0113). Calls are also parsed with the strict schema.
  */
 export const searchToolInputSchema = z.strictObject({
   query: searchInputSchema.shape.query,
@@ -439,7 +439,7 @@ const agentMatchSchema = z.strictObject({
       "Byte where the excerpt starts, when get returns the message in parts; read on with get(session_id, cursor: {seq, offset})",
     ),
 });
-const agentSessionSchema = z.strictObject({
+const agentSession = {
   title: z.string().describe(catalogDescription("sessions", "title")),
   user_email: searchBlockSchema.shape.user_email,
   active: z
@@ -450,7 +450,7 @@ const agentSessionSchema = z.strictObject({
     .string()
     .optional()
     .describe(catalogDescription("sessions", "branch")),
-});
+};
 const agentSessionIds = {
   session_id: searchBlockSchema.shape.session_id,
   root_session_id: sessionIdSchema
@@ -460,12 +460,12 @@ const agentSessionIds = {
 /** One session of an agent's result: its best match, or its matches when the call named sessions. */
 export const agentSearchRowSchema = z.union([
   z.strictObject({
-    ...agentSessionSchema.shape,
+    ...agentSession,
     match: agentMatchSchema,
     ...agentSessionIds,
   }),
   z.strictObject({
-    ...agentSessionSchema.shape,
+    ...agentSession,
     total_matches: searchBlockSchema.shape.hits,
     matches: z.array(agentMatchSchema).min(1),
     ...agentSessionIds,

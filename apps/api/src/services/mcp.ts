@@ -7,6 +7,7 @@ import {
 import type { CallerContext, KeyToolGroup } from "@agentcommons/core";
 import * as schema from "@agentcommons/core/schemas";
 import {
+  agentSearchOutput,
   formatAgentSearch,
   formatGet,
   formatSql,
@@ -109,8 +110,8 @@ interface Definition<
     context: ServiceContext,
     input: z.output<I>,
   ): Promise<ServiceResult<unknown>>;
-  /** Renders both forms of the result; `input` lets a formatter know what was asked (a continuation page). */
-  format(value: z.output<O>, input: z.output<I>): Formatted<unknown>;
+  /** Renders the text form; `input` lets a formatter know what was asked (a continuation page). */
+  format(value: z.output<O>, input: z.output<I>): Formatted<z.output<O>>;
 }
 /** Types one tool's input and output from its schemas; the catalog holds the erased form. */
 const define = <I extends z.ZodType, O extends z.ZodType>(
@@ -271,20 +272,25 @@ export class McpService {
         destructive: false,
         input: schema.searchInputSchema,
         toolInput: schema.searchToolInputSchema,
-        output: schema.searchOutputSchema,
+        output: schema.agentSearchOutputSchema,
         // An agent reads one row per session, or up to `limit` matches of the sessions
         // it names (ADR 0113); the transcript window is the dashboard's.
-        execute: (ctx, input) =>
-          services.search.execute(
+        execute: async (ctx, input) => {
+          const namedSessions = input.filters.session_id !== undefined;
+          const { result, ...rest } = await services.search.execute(
             ctx,
             { ...input, context: 0 },
-            { hitsPerSession: input.filters.session_id ? input.limit : 1 },
-          ),
-        format: (result, input) =>
-          formatAgentSearch(result, {
-            publicUrl: options.publicUrl,
-            namedSessions: input.filters.session_id !== undefined,
-          }),
+            { hitsPerSession: namedSessions ? input.limit : 1 },
+          );
+          return {
+            ...rest,
+            result: agentSearchOutput(result, {
+              publicUrl: options.publicUrl,
+              namedSessions,
+            }),
+          };
+        },
+        format: formatAgentSearch,
       }),
       define({
         name: "get",

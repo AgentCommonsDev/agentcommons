@@ -4,10 +4,11 @@ export {
   spawnPlacements,
 } from "./session-navigation.js";
 export type { SpawnedRun } from "./session-navigation.js";
-export { formatAgentSearch } from "./agent-search.js";
+export { agentSearchOutput, formatAgentSearch } from "./agent-search.js";
 export { searchNextStep } from "./search-next.js";
 export type { SearchNextInput } from "./search-next.js";
 import type { SearchOutput } from "../schemas/search.js";
+import { excerptText } from "./agent-search.js";
 import type { GetOutput, Message, SessionHeader } from "../schemas/get.js";
 import type { SqlOutput } from "../schemas/sql.js";
 import type { JsonValue } from "../schemas/common.js";
@@ -70,12 +71,7 @@ export function formatSearch(result: SearchOutput): Formatted<SearchOutput> {
           ? [`truncated_fields=${JSON.stringify(message.truncated_fields)}`]
           : []),
       ];
-      // An excerpt marks its cut ends inline so a mid-JSON fragment reads as one.
-      const range = message.content_range;
-      const content = range
-        ? `${range.start > 0 ? "…" : ""}${message.content}${range.end < range.total ? "…" : ""}`
-        : message.content;
-      return `${metadata.join(" ")}\n${content}`;
+      return `${metadata.join(" ")}\n${excerptText(message)}`;
     });
     return [
       `session_id: ${block.session_id} | ${inline(block.title ?? "Untitled session")}`,

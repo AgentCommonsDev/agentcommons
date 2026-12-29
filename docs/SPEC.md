@@ -1637,7 +1637,7 @@ tool_name?, tool_use_id?, content, hit, truncated, truncated_fields }], truncate
   message tool name and tool identity previews, are bounded to 256 UTF-8 bytes,
   including an ellipsis when shortened. Each object's `truncated_fields` identifies
   shortened metadata. Full stored values remain available through SQL.
-- The `search` tool returns a smaller shape built from this output by `formatAgentSearch`
+- The `search` tool returns a smaller shape built from this output by `agentSearchOutput`
   (§8.2, ADR 0113); REST and the dashboard keep the blocks.
 
 ### 7.3 `get`
