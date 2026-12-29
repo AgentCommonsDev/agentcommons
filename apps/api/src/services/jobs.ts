@@ -67,6 +67,8 @@ const traceProjectionJobSchema = z.strictObject({
 type TraceProjectionJob = z.infer<typeof traceProjectionJobSchema>;
 /** Jobs fetched per poll by the projection worker; each poll publishes every distinct session once. */
 const TRACE_PROJECTION_FETCH = 25;
+/** Receipt-only publications of one session are queued at most once per slot of this length. */
+const RECEIPT_PUBLICATION_SLOT_SECONDS = 60;
 const welcomeJobSchema = z.strictObject({ userId: z.string().min(1) });
 const catchupJobSchema = z.strictObject({ organizationId: z.string().min(1) });
 /** Callers who rendered a dashboard within this window get their dashboards pre-rendered (§10). */
@@ -117,13 +119,27 @@ export class JobService implements AdminJobs {
   async enqueue(
     tx: Prisma.TransactionClient,
     data: TraceProjectionJob,
+    kind: "revision" | "receipt" = "revision",
   ): Promise<void> {
-    const id = await this.boss.send(JOB_QUEUES.traceProjection, data, {
+    const options = {
       db: prismaJobDatabase(tx),
       retryLimit: 10,
       retryDelay: 10,
       retryBackoff: true,
-    });
+    };
+    if (kind === "receipt") {
+      // One publish appends every waiting receipt of a session, so a client that resends
+      // records already held queues one job per session and slot. It starts once its slot is
+      // over and so covers every receipt of the slot; null means the slot already has its job.
+      await this.boss.send(JOB_QUEUES.traceProjection, data, {
+        ...options,
+        singletonKey: `receipt:${data.sessionId}`,
+        singletonSeconds: RECEIPT_PUBLICATION_SLOT_SECONDS,
+        startAfter: RECEIPT_PUBLICATION_SLOT_SECONDS,
+      });
+      return;
+    }
+    const id = await this.boss.send(JOB_QUEUES.traceProjection, data, options);
     if (!id) throw new Error("The accepted trace could not be queued.");
   }
   private async recoverTraceOutboxes(): Promise<void> {
@@ -203,7 +219,9 @@ export class JobService implements AdminJobs {
       JOB_QUEUES.traceAudit,
       "* * * * *",
       {},
-      { retryLimit: 5, retryDelay: 10, expireInSeconds: 180 },
+      // The next minute's tick is the retry. A failed flush held the shared publication fence
+      // for a whole read budget, so repeating it at once would starve publication.
+      { retryLimit: 0, expireInSeconds: 180 },
     );
     await this.boss.send(
       JOB_QUEUES.traceAudit,

@@ -537,11 +537,15 @@ export class IngestService {
             // The worker appends the receipt to ClickHouse at the current published revision
             // (a receipt-only publication), so receipt-derived analytics see its lifecycle
             // decision as promptly as any other batch's.
-            await this.dependencies.traces.enqueue(tx, {
-              organizationId: caller.organizationId,
-              sessionId: session.id,
-              outboxId: created.id,
-            });
+            await this.dependencies.traces.enqueue(
+              tx,
+              {
+                organizationId: caller.organizationId,
+                sessionId: session.id,
+                outboxId: created.id,
+              },
+              "receipt",
+            );
             await persistRedactionCounts(
               tx,
               caller.organizationId,

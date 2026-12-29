@@ -130,6 +130,12 @@ async function drainPages<P extends { after: string | null }>(
     after = value.after;
   } while (after);
 }
+/**
+ * Every projection transaction that takes the organization's publication fence waits behind
+ * readers, which may each hold it for their whole read budget. Prisma's 5 s default is
+ * shorter than that budget, so a slow read would otherwise expire the publish.
+ */
+const FENCED_TRANSACTION = { timeout: 40_000, maxWait: 10_000 } as const;
 export class TraceProjectionService {
   constructor(
     private readonly dependencies: {
@@ -155,6 +161,17 @@ export class TraceProjectionService {
       return;
     }
     await this.cleanupGenerations(organizationId, sessionId, control);
+    // One publish covers many accepted batches, so most of their jobs find nothing left.
+    // They return before the exclusive fence: a batch accepted after this read has its own job.
+    if (
+      control &&
+      control.acceptedRevision === control.publishedRevision &&
+      !(await this.dependencies.prisma.traceReceipt.findFirst({
+        where: { organizationId, sessionId, publishedAt: null },
+        select: { id: true },
+      }))
+    )
+      return;
     const plan = await this.reserve(organizationId, sessionId);
     if (!plan) {
       await this.publishReceipts(organizationId, sessionId);
@@ -372,7 +389,7 @@ export class TraceProjectionService {
         lease,
         revision: last.revision,
       };
-    });
+    }, FENCED_TRANSACTION);
   }
   /**
    * Write the plan's raw records, projection and receipts to the sink under its lease.
@@ -823,7 +840,7 @@ export class TraceProjectionService {
         },
       });
       return true;
-    });
+    }, FENCED_TRANSACTION);
   }
   /**
    * Copies the search corpus's metadata columns into the rows that lack them (ADR 0098), a
@@ -981,7 +998,7 @@ export class TraceProjectionService {
           changed_files: 0,
         },
       });
-    });
+    }, FENCED_TRANSACTION);
   }
   /**
    * Receipts accepted without a revision (empty syncs, §5.2) are appended at the current
@@ -994,64 +1011,61 @@ export class TraceProjectionService {
     sessionId: string,
   ): Promise<void> {
     const { prisma, repository } = this.dependencies;
-    await prisma.$transaction(
-      async (tx) => {
-        await lockSession(tx, organizationId, sessionId);
-        const control = await tx.traceSessionControl.findUnique({
-          where: { organizationId_id: { organizationId, id: sessionId } },
-        });
-        if (
-          !control ||
-          control.purgedAt ||
-          control.publishedRevision === 0n ||
-          control.acceptedRevision !== control.publishedRevision
-        )
-          return;
-        const receipts = await tx.traceReceipt.findMany({
-          where: { organizationId, sessionId, publishedAt: null },
-          include: { redactions: true },
-        });
-        if (!receipts.length) return;
-        await repository.appendReceipts(
-          {
-            organizationId,
-            sessionId,
-            revision: control.publishedRevision,
-            generation: control.redactionGeneration,
-          },
-          receipts,
-          receipts.flatMap((receipt) =>
-            receipt.redactions.map((hit) => ({
-              receiptId: receipt.id,
-              policyId: hit.policyId,
-              count: hit.count,
-            })),
-          ),
-        );
-        await tx.traceReceipt.updateMany({
-          where: {
-            organizationId,
-            sessionId,
-            id: { in: receipts.map((receipt) => receipt.id) },
-            publishedAt: null,
-          },
-          data: { publishedAt: new Date() },
-        });
-        await this.audit(tx, organizationId, {
-          action: "trace.publish",
-          resourceType: "session",
-          resourceIds: [sessionId],
-          detail: {
-            revision: String(control.publishedRevision),
-            receipts: receipts.length,
-            changed_messages: 0,
-            changed_files: 0,
-            projection_ready: control.projectionState === "published",
-          },
-        });
-      },
-      { timeout: 40_000, maxWait: 10_000 },
-    );
+    await prisma.$transaction(async (tx) => {
+      await lockSession(tx, organizationId, sessionId);
+      const control = await tx.traceSessionControl.findUnique({
+        where: { organizationId_id: { organizationId, id: sessionId } },
+      });
+      if (
+        !control ||
+        control.purgedAt ||
+        control.publishedRevision === 0n ||
+        control.acceptedRevision !== control.publishedRevision
+      )
+        return;
+      const receipts = await tx.traceReceipt.findMany({
+        where: { organizationId, sessionId, publishedAt: null },
+        include: { redactions: true },
+      });
+      if (!receipts.length) return;
+      await repository.appendReceipts(
+        {
+          organizationId,
+          sessionId,
+          revision: control.publishedRevision,
+          generation: control.redactionGeneration,
+        },
+        receipts,
+        receipts.flatMap((receipt) =>
+          receipt.redactions.map((hit) => ({
+            receiptId: receipt.id,
+            policyId: hit.policyId,
+            count: hit.count,
+          })),
+        ),
+      );
+      await tx.traceReceipt.updateMany({
+        where: {
+          organizationId,
+          sessionId,
+          id: { in: receipts.map((receipt) => receipt.id) },
+          publishedAt: null,
+        },
+        data: { publishedAt: new Date() },
+      });
+      await this.audit(tx, organizationId, {
+        action: "trace.publish",
+        resourceType: "session",
+        resourceIds: [sessionId],
+        detail: {
+          revision: String(control.publishedRevision),
+          receipts: receipts.length,
+          changed_messages: 0,
+          changed_files: 0,
+          projection_ready: control.projectionState === "published",
+        },
+      });
+    }, FENCED_TRANSACTION);
   }
   /** Release the lease and mark the failure; the accepted upload stays queued for a retry. */
   private async fail(plan: Plan, error: unknown): Promise<never> {
@@ -1075,7 +1089,7 @@ export class TraceProjectionService {
           resourceIds: [sessionId],
           detail: { failed: true, retained: true },
         });
-    });
+    }, FENCED_TRANSACTION);
     throw new Error("Trace publication failed; retry the durable outbox.", {
       cause: error,
     });
@@ -1096,36 +1110,33 @@ export class TraceProjectionService {
       return;
     const { organizationId, sessionId } = plan;
     const { prisma, repository } = this.dependencies;
-    await prisma.$transaction(
-      async (tx) => {
-        await lockTraceSink(tx, organizationId, sessionId, "write");
-        const locked = await tx.traceSessionControl.findUnique({
-          where: { organizationId_id: { organizationId, id: sessionId } },
-        });
-        if (
-          !locked ||
-          locked.purgedAt ||
-          locked.publishedRevision < plan.revision
-        )
-          return;
-        await repository.deleteSupersededRevisions({
-          organizationId,
-          sessionId,
-          revision: locked.publishedRevision,
-          generation: locked.redactionGeneration,
-        });
-        await this.audit(tx, organizationId, {
-          action: "trace.revision.cleanup",
-          resourceType: "session",
-          resourceIds: [sessionId],
-          detail: {
-            revision: String(locked.publishedRevision),
-            changed_rows: changed,
-          },
-        });
-      },
-      { timeout: 40_000, maxWait: 10_000 },
-    );
+    await prisma.$transaction(async (tx) => {
+      await lockTraceSink(tx, organizationId, sessionId, "write");
+      const locked = await tx.traceSessionControl.findUnique({
+        where: { organizationId_id: { organizationId, id: sessionId } },
+      });
+      if (
+        !locked ||
+        locked.purgedAt ||
+        locked.publishedRevision < plan.revision
+      )
+        return;
+      await repository.deleteSupersededRevisions({
+        organizationId,
+        sessionId,
+        revision: locked.publishedRevision,
+        generation: locked.redactionGeneration,
+      });
+      await this.audit(tx, organizationId, {
+        action: "trace.revision.cleanup",
+        resourceType: "session",
+        resourceIds: [sessionId],
+        detail: {
+          revision: String(locked.publishedRevision),
+          changed_rows: changed,
+        },
+      });
+    }, FENCED_TRANSACTION);
   }
   /** Drop superseded redaction generations; `pending` is the control row when the caller already read it. */
   private async cleanupGenerations(
@@ -1146,70 +1157,64 @@ export class TraceProjectionService {
       current.redactionCleanedGeneration >= current.redactionGeneration
     )
       return;
-    await prisma.$transaction(
-      async (tx) => {
-        await lockTraceSink(tx, organizationId, sessionId, "write");
-        const locked = await tx.traceSessionControl.findUniqueOrThrow({
-          where: { organizationId_id: { organizationId, id: sessionId } },
-        });
-        if (
-          locked.purgedAt ||
-          locked.redactionCleanedGeneration >= locked.redactionGeneration
-        )
-          return;
-        await repository.cleanupGenerations({
-          organizationId,
-          sessionId,
-          revision: locked.publishedRevision,
-          generation: locked.redactionGeneration,
-        });
-        await tx.traceSessionControl.update({
-          where: { organizationId_id: { organizationId, id: sessionId } },
-          data: { redactionCleanedGeneration: locked.redactionGeneration },
-        });
-        await this.audit(tx, organizationId, {
-          action: "trace.redaction.cleanup",
-          resourceType: "session",
-          resourceIds: [sessionId],
-          detail: { generation: String(locked.redactionGeneration) },
-        });
-      },
-      { timeout: 40_000, maxWait: 10_000 },
-    );
+    await prisma.$transaction(async (tx) => {
+      await lockTraceSink(tx, organizationId, sessionId, "write");
+      const locked = await tx.traceSessionControl.findUniqueOrThrow({
+        where: { organizationId_id: { organizationId, id: sessionId } },
+      });
+      if (
+        locked.purgedAt ||
+        locked.redactionCleanedGeneration >= locked.redactionGeneration
+      )
+        return;
+      await repository.cleanupGenerations({
+        organizationId,
+        sessionId,
+        revision: locked.publishedRevision,
+        generation: locked.redactionGeneration,
+      });
+      await tx.traceSessionControl.update({
+        where: { organizationId_id: { organizationId, id: sessionId } },
+        data: { redactionCleanedGeneration: locked.redactionGeneration },
+      });
+      await this.audit(tx, organizationId, {
+        action: "trace.redaction.cleanup",
+        resourceType: "session",
+        resourceIds: [sessionId],
+        detail: { generation: String(locked.redactionGeneration) },
+      });
+    }, FENCED_TRANSACTION);
   }
   private async purge(
     organizationId: string,
     sessionId: string,
   ): Promise<void> {
     const { prisma, repository } = this.dependencies;
-    await prisma.$transaction(
-      async (tx) => {
-        await lockTraceSink(tx, organizationId, sessionId, "write");
-        const control = await tx.traceSessionControl.findUniqueOrThrow({
-          where: { organizationId_id: { organizationId, id: sessionId } },
+    await prisma.$transaction(async (tx) => {
+      await lockTraceSink(tx, organizationId, sessionId, "write");
+      const control = await tx.traceSessionControl.findUniqueOrThrow({
+        where: { organizationId_id: { organizationId, id: sessionId } },
+      });
+      if (!control.purgedAt || control.purgeCompletedAt) return;
+      const manifest = purgeOutputSchema.shape.manifest.parse(
+        control.purgeManifest,
+      );
+      if (manifest.deleted.raw_records === null) {
+        const counts = await repository.sessionCounts({
+          organizationId,
+          sessionId,
         });
-        if (!control.purgedAt || control.purgeCompletedAt) return;
-        const manifest = purgeOutputSchema.shape.manifest.parse(
-          control.purgeManifest,
-        );
-        if (manifest.deleted.raw_records === null) {
-          const counts = await repository.sessionCounts({
-            organizationId,
-            sessionId,
-          });
-          await tx.traceSessionControl.update({
-            where: { organizationId_id: { organizationId, id: sessionId } },
-            data: {
-              purgeManifest: {
-                ...manifest,
-                deleted: { ...manifest.deleted, ...counts },
-              },
+        await tx.traceSessionControl.update({
+          where: { organizationId_id: { organizationId, id: sessionId } },
+          data: {
+            purgeManifest: {
+              ...manifest,
+              deleted: { ...manifest.deleted, ...counts },
             },
-          });
-        }
-      },
-      { timeout: 40_000, maxWait: 10_000 },
-    );
+          },
+        });
+      }
+    }, FENCED_TRANSACTION);
     // The durable manifest commits before destructive sink work so a retry retains
     // the original logical counts even if some native deletes already completed.
     await prisma.$transaction(
