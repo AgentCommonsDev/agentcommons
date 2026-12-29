@@ -213,6 +213,7 @@ function blockFor(
               seq,
               role: row.role,
               kind: row.kind,
+              timestamp: wireValue(row.timestamp),
               tool_name: row.tool_name,
               tool_use_id: row.tool_use_id,
               ...excerpts.get(row.message_id),
@@ -233,7 +234,12 @@ export class SearchService {
   ) {
     this.inputSchema = createSearchInputSchema(defaults);
   }
-  execute(context: ServiceContext, input: unknown) {
+  /** `hitsPerSession` is the most hits one session adds to a page, best first. */
+  execute(
+    context: ServiceContext,
+    input: unknown,
+    { hitsPerSession }: { hitsPerSession: number } = { hitsPerSession: 3 },
+  ) {
     return readOperation(
       this.dependencies.audit,
       context,
@@ -252,6 +258,7 @@ export class SearchService {
           filters: request.filters,
           context: request.context,
           limit: request.limit,
+          hits_per_session: hitsPerSession,
         });
         const after = request.cursor
           ? this.dependencies.cursors.decode(
@@ -354,12 +361,12 @@ export class SearchService {
                 : after.strategy === "browse"
                   ? `(time < ${params.add(after.time, "DateTime64(6, 'UTC')")} OR (time = ${params.add(after.time, "DateTime64(6, 'UTC')")} AND session_id > ${params.add(after.session_id, "UUID")}))`
                   : `(rank < ${params.add(after.rank, "Float64")} OR (rank = ${params.add(after.rank, "Float64")} AND (session_id,seq) > (${params.add(after.session_id, "UUID")},${params.add(after.seq, "UInt32")})))`;
-            // One row per session: its best candidates in the page order (three per query,
-            // one per browse) and its share of the totals, so ranking holds memory per
+            // One row per session: its best candidates in the page order (hitsPerSession
+            // per query, one per browse) and its share of the totals, so ranking holds memory per
             // session however many messages match (ADR 0098). The totals count every
             // candidate before the per-session cap, the cursor and the limit cut the page.
             const best = lexical
-              ? "groupArraySorted(3)((-rank,seq))"
+              ? `groupArraySorted(${String(hitsPerSession)})((-rank,seq))`
               : "groupArraySorted(1)((-toUnixTimestamp64Micro(time),-toInt64(seq),seq,time))";
             // Cross-user reuse boost (ADR 0090): a session the caller did not write has its
             // rank scaled by TEAMMATE_RANK_BOOST before the page limit, so one member's prior
@@ -369,15 +376,15 @@ export class SearchService {
             // applied after that cut; the boosted value is the rank the page order and the
             // keyset cursor use. Only the rank-ordered query boosts.
             const page = lexical
-              ? `SELECT session_id,tupleElement(b,2) AS seq,-tupleElement(b,1)*if(author!=${params.add(caller.userId)} AND author!='',${String(TEAMMATE_RANK_BOOST)},1.0) AS rank,total_hits,total_sessions
+              ? `SELECT session_id,tupleElement(b,2) AS seq,-tupleElement(b,1)*if(author!=${params.add(caller.userId)} AND author!='',${String(TEAMMATE_RANK_BOOST)},1.0) AS rank,session_hits,total_hits,total_sessions
                 FROM (SELECT p.*,a.user_id AS author FROM per_session p LEFT JOIN (
                   SELECT session_id,any(user_id) AS user_id FROM api_ro.session_authors WHERE session_id IN (SELECT session_id FROM per_session) GROUP BY session_id
                 ) a ON a.session_id=p.session_id) ARRAY JOIN best AS b`
-              : `SELECT session_id,tupleElement(b,3) AS seq,tupleElement(b,4) AS time,total_hits,total_sessions
+              : `SELECT session_id,tupleElement(b,3) AS seq,tupleElement(b,4) AS time,session_hits,total_hits,total_sessions
                 FROM per_session ARRAY JOIN best AS b`;
             const result = await client.query(
               `WITH candidates AS (${candidates}), per_session AS MATERIALIZED (
-                SELECT session_id,${best} AS best,sum(count()) OVER () AS total_hits,count() OVER () AS total_sessions
+                SELECT session_id,${best} AS best,count() AS session_hits,sum(count()) OVER () AS total_hits,count() OVER () AS total_sessions
                 FROM candidates GROUP BY session_id
               ) SELECT * FROM (${page}) WHERE ${continuation}
               ORDER BY ${order} LIMIT ${params.add(request.limit + 1, "UInt32")}`,
@@ -395,6 +402,12 @@ export class SearchService {
                     strategy: "browse",
                   });
             });
+            const sessionHits = new Map(
+              result.rows.map((row) => [
+                String(row.session_id),
+                Number(row.session_hits),
+              ]),
+            );
             // A continuation past the last hit carries no aggregate; only then is a count
             // of the candidates (with no window) needed to state the totals.
             const first = result.rows[0];
@@ -435,12 +448,12 @@ export class SearchService {
               ids.length
                 ? client.query(
                     `WITH ordered AS MATERIALIZED (
-              SELECT message_id,session_id,seq,role,kind,tool_name,tool_use_id,payload_bytes,
+              SELECT message_id,session_id,seq,role,kind,timestamp,tool_name,tool_use_id,payload_bytes,
                 has(arrayZip({anchor_ids:Array(UUID)},{anchor_seqs:Array(UInt32)}),(session_id,seq)) AS is_anchor,
                 row_number() OVER(PARTITION BY session_id ORDER BY seq) AS ordinal
               FROM api_ro.message_metadata WHERE session_id IN {ids:Array(UUID)} AND kind!='THINKING' AND (kind!='META' OR is_anchor)
             ), anchors AS (SELECT session_id,seq,ordinal FROM ordered WHERE is_anchor)
-            SELECT o.message_id AS message_id,o.session_id AS session_id,o.seq AS seq,o.role AS role,o.kind AS kind,o.tool_name AS tool_name,
+            SELECT o.message_id AS message_id,o.session_id AS session_id,o.seq AS seq,o.role AS role,o.kind AS kind,o.timestamp AS timestamp,o.tool_name AS tool_name,
               o.tool_use_id AS tool_use_id,o.payload_bytes AS payload_bytes,o.ordinal AS ordinal,
               a.seq AS anchor_seq,a.ordinal AS anchor_ordinal
             FROM ordered o JOIN anchors a ON o.session_id=a.session_id
@@ -456,7 +469,7 @@ export class SearchService {
                 : Promise.resolve({ rows: [] }),
               ids.length
                 ? client.query(
-                    "SELECT session_id,parent_relation,agent_type,parent_tool_use_id,title,harness,model,repo_name,branch,user_email,user_id,started_at FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})",
+                    "SELECT session_id,parent_relation,agent_type,parent_tool_use_id,title,harness,model,repo_name,branch,user_email,user_id,started_at,last_activity_at,message_count FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})",
                     { ids },
                   )
                 : Promise.resolve({ rows: [] }),
@@ -474,6 +487,8 @@ export class SearchService {
                   compactMetadata(
                     {
                       ...header,
+                      message_count: Number(header.message_count),
+                      hits: sessionHits.get(String(row.session_id)),
                       root_session_id:
                         links.get(String(row.session_id))?.root_session_id ??
                         String(row.session_id),

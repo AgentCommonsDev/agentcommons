@@ -1542,7 +1542,7 @@ Input (`packages/core/schemas/search.ts`):
   GET requests can JSON-encode `filters` to preserve primitive types and literal JSON
   path keys; the generated dashboard client uses that encoding.
 - `limit` = hit messages before window merging (default 5, max 50), with at most 3 hits
-  per session so one noisy session cannot fill a page. `context` 0–3 (default 1) counts
+  per session so one noisy session cannot fill a page (the `search` tool asks for one, §8.2). `context` 0–3 (default 1) counts
   normalized messages either side, skipping thinking records and META records other than the
   anchoring message itself (a META record is never a ranked hit; a filter-only browse may
   anchor on one; ADR 0106).
@@ -1611,8 +1611,9 @@ Input (`packages/core/schemas/search.ts`):
   (ADR 0090).
 - Empty `query` with filters: one most-recent anchor message per matching session.
 - Output: blocks `{ session_id, title, harness, model, repo_name, branch, user_email, by_teammate,
-started_at, messages: [{ seq, role, kind, tool_name?, tool_use_id?, content, hit,
-truncated, truncated_fields }], truncated_fields }`,
+started_at, last_activity_at, message_count, hits, messages: [{ seq, role, kind, timestamp,
+tool_name?, tool_use_id?, content, hit, truncated, truncated_fields }], truncated_fields }`
+  (`hits` counts the session's matching messages before the per-session cap and paging),
   `cursor` (opaque, query-bound; same in REST and MCP), `truncated_response`, and
   `total: { sessions, hits }`: the distinct sessions and the matching messages of the
   whole query under the caller's visibility, counted over the same filtered candidate
@@ -1636,6 +1637,8 @@ truncated, truncated_fields }], truncated_fields }`,
   message tool name and tool identity previews, are bounded to 256 UTF-8 bytes,
   including an ellipsis when shortened. Each object's `truncated_fields` identifies
   shortened metadata. Full stored values remain available through SQL.
+- The `search` tool returns a smaller shape built from this output by `formatAgentSearch`
+  (§8.2, ADR 0113); REST and the dashboard keep the blocks.
 
 ### 7.3 `get`
 
@@ -2117,6 +2120,19 @@ stays under 1,200 bytes. Claude Code 2.1.266 hands the model a tool
 result's `structuredContent` JSON, not its text rendering (Appendix A), so the text form
 serves other clients and people; guidance for the agent belongs in the descriptions and
 the hint, not in result text.
+
+`search` gives an agent its own result, not the REST blocks (ADR 0113): the same JSON as
+`structuredContent` and as the text. `complete` comes first; a search that ran out of time
+or memory has `complete: false`, no `total_sessions`, and a `note` saying what it covered
+and how to narrow it. Each entry of `results` is one session: `title`, `user_email`,
+`active` (its first and last UTC day), `message_count`, `branch`, its best `match` (`seq`,
+`at`, `role`, `tool_name`, `excerpt`) and `session_id`, with `root_session_id` when the
+match is inside a subagent. `limit` counts sessions. When `filters.session_id` names the
+sessions, `limit` counts matches and each entry carries `matches` in `seq` order and
+`total_matches`. A match carries `offset` only when `get` would return its message in
+parts. `link` is the one address pattern for every match, on the deployment's `PUBLIC_URL`.
+Fields without a value are left out. The tool does not take `context`;
+`get` reads the messages around a match.
 
 Search, get, SQL and administrative history descriptions open with this governing sentence:
 _"Use this to check whether earlier sessions already worked on what your task names, and
@@ -4265,7 +4281,7 @@ the byte budgets of §8.2.
 [
   {
     "name": "search",
-    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one session with its best match; open it with get at that seq. complete: false means the search stopped early. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4530,16 +4546,9 @@ the byte budgets of §8.2.
           },
           "additionalProperties": false
         },
-        "context": {
-          "default": 1,
-          "description": "Neighbouring messages either side of each hit, skipping thinking and META records",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 3
-        },
         "limit": {
           "default": 5,
-          "description": "Hit messages per page; at most 3 hits per session",
+          "description": "Sessions per page; matches per page when filters.session_id is set",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -5057,16 +5066,31 @@ the complete schemas are the route's in the OpenAPI document.
 | `admin_tool_policy_set`             | Replace the organization's tool and command policy.                                        | `enabled`, `rules`                                                                      |
 | `admin_tool_policy_violations_list` | List recorded tool-policy violations: session, rule, decision, severity and time.          | `limit`, `cursor`, `sort`, `order`, `filters`                                           |
 
-`search` text rendering; structuredContent contains the corresponding schema-validated fixture value.
+`search` result, the same JSON in the text and in structuredContent (ADR 0113), indented here.
 
-```text
-1 hit in 1 session
-
-session_id: 00000000-0000-4000-8000-000000000001 | Investigate the transport session index
-repo_name: github.com/rek7/agentcommons | branch: main | user_email: transport-primary@example.com
-harness: CLAUDE_CODE | model: null | started_at: 2026-09-07T01:00:00.000Z
-seq 0 USER TEXT [hit]
-Investigate the transport session index
+```json
+{
+  "complete": true,
+  "total_sessions": 1,
+  "note": "Times are UTC.",
+  "link": "http://localhost:3000/app/sessions/{session_id}#{seq}",
+  "results": [
+    {
+      "title": "Investigate the transport session index",
+      "user_email": "transport-primary@example.com",
+      "active": "2026-09-07",
+      "message_count": 1,
+      "branch": "main",
+      "match": {
+        "seq": 0,
+        "at": "2026-09-07 01:00",
+        "role": "USER",
+        "excerpt": "Investigate the transport session index"
+      },
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ]
+}
 ```
 
 `get` text rendering; structuredContent contains the corresponding schema-validated fixture value.

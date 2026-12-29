@@ -10,7 +10,10 @@ import {
   type GetOutput,
 } from "../packages/core/schemas/get.js";
 import { treeOutputSchema } from "../packages/core/schemas/rest.js";
-import { searchOutputSchema } from "../packages/core/schemas/search.js";
+import {
+  agentSearchOutputSchema,
+  searchOutputSchema,
+} from "../packages/core/schemas/search.js";
 
 /** Real producer children must expose their own file read, not a parent summary, and a
  * Claude Code or Codex subagent must hang from the parent's recorded spawning call. */
@@ -139,14 +142,12 @@ export async function verifyNativeTree(input: {
       arguments: search,
     });
     assert.notEqual(mcpSearch.isError, true);
-    for (const value of [
-      await searchResponse.json(),
-      mcpSearch.structuredContent,
+    for (const found of [
+      searchOutputSchema.parse(await searchResponse.json()).blocks,
+      agentSearchOutputSchema.parse(mcpSearch.structuredContent).results,
     ])
       assert.ok(
-        searchOutputSchema
-          .parse(value)
-          .blocks.some((block) => block.session_id === childId),
+        found.some((session) => session.session_id === childId),
         "The actual child must be independently searchable.",
       );
 

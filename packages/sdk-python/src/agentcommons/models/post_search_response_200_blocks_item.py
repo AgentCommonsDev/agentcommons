@@ -46,6 +46,9 @@ class PostSearchResponse200BlocksItem:
         user_email (str): Email of the member who ran it
         by_teammate (bool): true when this session's author is another member of your organization Default: False.
         started_at (datetime.datetime): When the session started (UTC)
+        last_activity_at (datetime.datetime): Last captured activity
+        message_count (int): Rows in messages for this session
+        hits (int): Matching messages in this session, before the per-session cap and paging
         messages (list[PostSearchResponse200BlocksItemMessagesItem]): Matched messages and their context, in seq order
         truncated_fields (list[str]): Fields shortened to fit the response
     """
@@ -62,6 +65,9 @@ class PostSearchResponse200BlocksItem:
     branch: None | str
     user_email: str
     started_at: datetime.datetime
+    last_activity_at: datetime.datetime
+    message_count: int
+    hits: int
     messages: list[PostSearchResponse200BlocksItemMessagesItem]
     truncated_fields: list[str]
     by_teammate: bool = False
@@ -103,6 +109,12 @@ class PostSearchResponse200BlocksItem:
 
         started_at = self.started_at.isoformat()
 
+        last_activity_at = self.last_activity_at.isoformat()
+
+        message_count = self.message_count
+
+        hits = self.hits
+
         messages = []
         for messages_item_data in self.messages:
             messages_item = messages_item_data.to_dict()
@@ -127,6 +139,9 @@ class PostSearchResponse200BlocksItem:
                 "user_email": user_email,
                 "by_teammate": by_teammate,
                 "started_at": started_at,
+                "last_activity_at": last_activity_at,
+                "message_count": message_count,
+                "hits": hits,
                 "messages": messages,
                 "truncated_fields": truncated_fields,
             }
@@ -216,6 +231,12 @@ class PostSearchResponse200BlocksItem:
 
         started_at = datetime.datetime.fromisoformat(d.pop("started_at"))
 
+        last_activity_at = datetime.datetime.fromisoformat(d.pop("last_activity_at"))
+
+        message_count = d.pop("message_count")
+
+        hits = d.pop("hits")
+
         messages = []
         _messages = d.pop("messages")
         for messages_item_data in _messages:
@@ -241,6 +262,9 @@ class PostSearchResponse200BlocksItem:
             user_email=user_email,
             by_teammate=by_teammate,
             started_at=started_at,
+            last_activity_at=last_activity_at,
+            message_count=message_count,
+            hits=hits,
             messages=messages,
             truncated_fields=truncated_fields,
         )

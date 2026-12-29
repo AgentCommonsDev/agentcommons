@@ -29,9 +29,10 @@ import {
   getOutputSchema,
   messageRowSchema,
   sqlInputSchema,
+  agentSearchOutputSchema,
   searchOutputSchema,
 } from "@agentcommons/core/schemas";
-import { formatCsv, formatSearch } from "@agentcommons/core/format";
+import { formatCsv } from "@agentcommons/core/format";
 import { createAuth } from "../src/auth/config.js";
 import { createApp } from "../src/app.js";
 import {
@@ -1101,8 +1102,9 @@ it("uses the official stateless MCP client with permission-filtered tools, struc
   expect(result.content).toEqual([
     {
       type: "text",
-      text: formatSearch(searchOutputSchema.parse(result.structuredContent))
-        .text,
+      text: JSON.stringify(
+        agentSearchOutputSchema.parse(result.structuredContent),
+      ),
     },
   ]);
   const denied = await client.callTool({
@@ -1582,10 +1584,20 @@ it("applies the same typed live tool conditions through REST, MCP and session CS
   try {
     const mcp = await client.callTool({
       name: "search",
-      arguments: { query: "", filters, context: 0 },
+      arguments: { query: "", filters },
     });
     expect(mcp.isError).not.toBe(true);
-    expect(mcp.structuredContent).toEqual(result);
+    expect(
+      agentSearchOutputSchema
+        .parse(mcp.structuredContent)
+        .results.map((row) => row.session_id),
+    ).toEqual([sessionId]);
+    // The transcript window belongs to REST; the tool does not take it (ADR 0113).
+    const windowed = await client.callTool({
+      name: "search",
+      arguments: { query: "", filters, context: 0 },
+    });
+    expect(windowed.isError).toBe(true);
     const invalid = await client.callTool({
       name: "search",
       arguments: {

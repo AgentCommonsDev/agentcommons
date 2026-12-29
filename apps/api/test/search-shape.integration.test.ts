@@ -617,3 +617,69 @@ it("finds a session by every branch it worked on, not only its last one", async 
   });
   expect(anchor(byCurrent.result.blocks)).toEqual([switchSessionId]);
 });
+
+// @req R-SRCH-07 @req R-MCP-16
+it("caps a session at the hits the caller asks for and counts all of its hits", async () => {
+  // Two common words, so a session holds many matching messages.
+  const query = "deployed policies";
+  const one = await search.execute(
+    admin,
+    {
+      query,
+      filters: { repo_name: "repo-3" },
+      limit: 6,
+      context: 0,
+    },
+    { hitsPerSession: 1 },
+  );
+  const ids = one.result.blocks.map((block) => block.session_id);
+  // One hit each: the page's hits are that many different sessions.
+  expect(ids).toHaveLength(6);
+  expect(new Set(ids).size).toBe(6);
+  const busiest = one.result.blocks.reduce((a, b) => (b.hits > a.hits ? b : a));
+  expect(busiest.hits).toBeGreaterThan(3);
+  for (const block of one.result.blocks)
+    expect(block.message_count).toBeGreaterThanOrEqual(block.hits);
+  // The next page names other sessions, not the second-best hit of these.
+  const following = await search.execute(
+    admin,
+    {
+      query,
+      filters: { repo_name: "repo-3" },
+      limit: 6,
+      context: 0,
+      cursor: one.result.cursor,
+    },
+    { hitsPerSession: 1 },
+  );
+  expect(following.result.blocks).toHaveLength(6);
+  for (const block of following.result.blocks)
+    expect(ids).not.toContain(block.session_id);
+  // Naming the session and raising the cap reads every hit, over as many pages as the
+  // response budget needs.
+  const seqs: number[] = [];
+  let cursor: string | null = null;
+  do {
+    const { result } = await search.execute(
+      admin,
+      {
+        query,
+        filters: { session_id: busiest.session_id },
+        limit: 50,
+        context: 0,
+        cursor,
+      },
+      { hitsPerSession: 50 },
+    );
+    expect(result.total.hits).toBe(busiest.hits);
+    seqs.push(
+      ...result.blocks.flatMap((block) =>
+        block.messages.map((message) => message.seq),
+      ),
+    );
+    cursor = result.cursor;
+  } while (cursor !== null);
+  expect(busiest.hits).toBeLessThanOrEqual(50);
+  expect(seqs).toHaveLength(busiest.hits);
+  expect(new Set(seqs).size).toBe(busiest.hits);
+});

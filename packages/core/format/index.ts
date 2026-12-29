@@ -4,6 +4,7 @@ export {
   spawnPlacements,
 } from "./session-navigation.js";
 export type { SpawnedRun } from "./session-navigation.js";
+export { formatAgentSearch } from "./agent-search.js";
 export { searchNextStep } from "./search-next.js";
 export type { SearchNextInput } from "./search-next.js";
 import type { SearchOutput } from "../schemas/search.js";

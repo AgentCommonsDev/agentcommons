@@ -7,7 +7,7 @@ import {
 import type { CallerContext, KeyToolGroup } from "@agentcommons/core";
 import * as schema from "@agentcommons/core/schemas";
 import {
-  formatSearch,
+  formatAgentSearch,
   formatGet,
   formatSql,
   formatJson,
@@ -109,8 +109,8 @@ interface Definition<
     context: ServiceContext,
     input: z.output<I>,
   ): Promise<ServiceResult<unknown>>;
-  /** Renders the text form; `input` lets a formatter know what was asked (a continuation page). */
-  format(value: z.output<O>, input: z.output<I>): Formatted<z.output<O>>;
+  /** Renders both forms of the result; `input` lets a formatter know what was asked (a continuation page). */
+  format(value: z.output<O>, input: z.output<I>): Formatted<unknown>;
 }
 /** Types one tool's input and output from its schemas; the catalog holds the erased form. */
 const define = <I extends z.ZodType, O extends z.ZodType>(
@@ -251,12 +251,14 @@ export class McpService {
   constructor(
     private readonly services: Services,
     features: RouteFeatures,
-    /** `handshakeWindowMs` 0 audits every handshake; `now` is the clock, injectable for tests. */
+    /**
+     * `publicUrl` is the dashboard origin results link to; `handshakeWindowMs` 0 audits
+     * every handshake; `now` is the clock, injectable for tests.
+     */
     private readonly options: {
+      publicUrl: string;
       handshakeWindowMs: number;
       now?: () => number;
-    } = {
-      handshakeWindowMs: 0,
     },
   ) {
     this.now = options.now ?? Date.now;
@@ -270,8 +272,19 @@ export class McpService {
         input: schema.searchInputSchema,
         toolInput: schema.searchToolInputSchema,
         output: schema.searchOutputSchema,
-        execute: (ctx, input) => services.search.execute(ctx, input),
-        format: formatSearch,
+        // An agent reads one row per session, or up to `limit` matches of the sessions
+        // it names (ADR 0113); the transcript window is the dashboard's.
+        execute: (ctx, input) =>
+          services.search.execute(
+            ctx,
+            { ...input, context: 0 },
+            { hitsPerSession: input.filters.session_id ? input.limit : 1 },
+          ),
+        format: (result, input) =>
+          formatAgentSearch(result, {
+            publicUrl: options.publicUrl,
+            namedSessions: input.filters.session_id !== undefined,
+          }),
       }),
       define({
         name: "get",

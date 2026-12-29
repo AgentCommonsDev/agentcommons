@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "search",
-      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one session with its best match; open it with get at that seq. complete: false means the search stopped early. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -295,16 +295,9 @@
             },
             "additionalProperties": false
           },
-          "context": {
-            "default": 1,
-            "description": "Neighbouring messages either side of each hit, skipping thinking and META records",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 3
-          },
           "limit": {
             "default": 5,
-            "description": "Hit messages per page; at most 3 hits per session",
+            "description": "Sessions per page; matches per page when filters.session_id is set",
             "type": "integer",
             "minimum": 1,
             "maximum": 50
@@ -2454,46 +2447,26 @@
     }
   ],
   "search": {
-    "blocks": [
+    "complete": true,
+    "total_sessions": 1,
+    "note": "Times are UTC.",
+    "link": "http://localhost:3000/app/sessions/{session_id}#{seq}",
+    "results": [
       {
-        "session_id": "00000000-0000-4000-8000-000000000001",
-        "root_session_id": "00000000-0000-4000-8000-000000000001",
-        "parent_relation": null,
-        "agent_type": null,
-        "parent_tool_use_id": null,
         "title": "Investigate the transport session index",
-        "harness": "CLAUDE_CODE",
-        "model": null,
-        "repo_name": "github.com/rek7/agentcommons",
-        "branch": "main",
         "user_email": "transport-primary@example.com",
-        "by_teammate": false,
-        "started_at": "2026-09-07T01:00:00.000Z",
-        "messages": [
-          {
-            "seq": 0,
-            "role": "USER",
-            "kind": "TEXT",
-            "tool_name": null,
-            "tool_use_id": null,
-            "content": "Investigate the transport session index",
-            "hit": true,
-            "truncated": false,
-            "content_range": null,
-            "truncated_fields": []
-          }
-        ],
-        "truncated_fields": []
+        "active": "2026-09-07",
+        "message_count": 1,
+        "branch": "main",
+        "match": {
+          "seq": 0,
+          "at": "2026-09-07 01:00",
+          "role": "USER",
+          "excerpt": "Investigate the transport session index"
+        },
+        "session_id": "00000000-0000-4000-8000-000000000001"
       }
-    ],
-    "cursor": null,
-    "truncated_response": false,
-    "total": {
-      "sessions": 1,
-      "hits": 1
-    },
-    "partial": null,
-    "next": null
+    ]
   },
   "get": {
     "header": {

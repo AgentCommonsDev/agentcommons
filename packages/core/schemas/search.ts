@@ -275,15 +275,25 @@ export function createSearchInputSchema(
     );
 }
 export const searchInputSchema = createSearchInputSchema();
-/** Catalog rendering of `searchInputSchema` with the compact condition shape; calls parse the strict one. */
+/**
+ * What the `search` tool advertises: the compact condition shape, and no `context`,
+ * since a tool result holds one row per session and `get` reads around it (ADR 0113). Calls are also parsed with the strict schema.
+ */
 export const searchToolInputSchema = z.strictObject({
-  ...searchInputSchema.shape,
+  query: searchInputSchema.shape.query,
   filters: searchToolFiltersSchema.default({}).describe(filtersDescription),
+  limit: searchInputSchema.shape.limit.describe(
+    "Sessions per page; matches per page when filters.session_id is set",
+  ),
+  cursor: searchInputSchema.shape.cursor,
 });
 export const searchMessageSchema = z.strictObject({
   seq: nonnegativeIntegerSchema.describe(catalogDescription("messages", "seq")),
   role: messageRoleSchema.describe(catalogDescription("messages", "role")),
   kind: messageKindSchema.describe(catalogDescription("messages", "kind")),
+  timestamp: utcDateTimeSchema
+    .nullable()
+    .describe(catalogDescription("messages", "timestamp")),
   tool_name: nullableTextSchema
     .optional()
     .describe(catalogDescription("messages", "tool_name")),
@@ -354,6 +364,15 @@ export const searchBlockSchema = z.strictObject({
   started_at: utcDateTimeSchema.describe(
     catalogDescription("sessions", "started_at"),
   ),
+  last_activity_at: utcDateTimeSchema.describe(
+    catalogDescription("sessions", "last_activity_at"),
+  ),
+  message_count: nonnegativeIntegerSchema.describe(
+    catalogDescription("sessions", "message_count"),
+  ),
+  hits: nonnegativeIntegerSchema.describe(
+    "Matching messages in this session, before the per-session cap and paging",
+  ),
   messages: z
     .array(searchMessageSchema)
     .describe("Matched messages and their context, in seq order"),
@@ -400,6 +419,88 @@ export const searchOutputSchema = z.strictObject({
       "What to try when this page has no hit: the shorter query, the filter to drop or the sql that lists the indexed repositories; null when the page has hits",
     ),
 });
+const agentMatchSchema = z.strictObject({
+  seq: searchMessageSchema.shape.seq,
+  at: z
+    .string()
+    .optional()
+    .describe("When the message was written, YYYY-MM-DD HH:MM in UTC"),
+  role: searchMessageSchema.shape.role,
+  tool_name: z
+    .string()
+    .optional()
+    .describe(catalogDescription("messages", "tool_name")),
+  excerpt: z
+    .string()
+    .describe("Text around the match, with … where it was cut"),
+  offset: nonnegativeIntegerSchema
+    .optional()
+    .describe(
+      "Byte where the excerpt starts, when get returns the message in parts; read on with get(session_id, cursor: {seq, offset})",
+    ),
+});
+const agentSessionSchema = z.strictObject({
+  title: z.string().describe(catalogDescription("sessions", "title")),
+  user_email: searchBlockSchema.shape.user_email,
+  active: z
+    .string()
+    .describe("UTC day, or first and last day, the session was active"),
+  message_count: searchBlockSchema.shape.message_count,
+  branch: z
+    .string()
+    .optional()
+    .describe(catalogDescription("sessions", "branch")),
+});
+const agentSessionIds = {
+  session_id: searchBlockSchema.shape.session_id,
+  root_session_id: sessionIdSchema
+    .optional()
+    .describe("Root of the session tree, when the match is inside a subagent"),
+};
+/** One session of an agent's result: its best match, or its matches when the call named sessions. */
+export const agentSearchRowSchema = z.union([
+  z.strictObject({
+    ...agentSessionSchema.shape,
+    match: agentMatchSchema,
+    ...agentSessionIds,
+  }),
+  z.strictObject({
+    ...agentSessionSchema.shape,
+    total_matches: searchBlockSchema.shape.hits,
+    matches: z.array(agentMatchSchema).min(1),
+    ...agentSessionIds,
+  }),
+]);
+const agentPage = {
+  note: z
+    .string()
+    .describe("How to read this page and, when it falls short, what to try"),
+  link: z
+    .string()
+    .optional()
+    .describe(
+      "Dashboard address of a match: fill in its {session_id} and {seq}",
+    ),
+  results: z.array(agentSearchRowSchema),
+  cursor: z
+    .string()
+    .optional()
+    .describe("Pass to the same call for the next page; absent on the last"),
+};
+/**
+ * What an agent receives from `search` (ADR 0113). `complete` comes first and an unfinished
+ * search has no total, so it cannot be read as "nothing exists".
+ */
+export const agentSearchOutputSchema = z.discriminatedUnion("complete", [
+  z.strictObject({
+    complete: z.literal(true),
+    total_sessions: searchTotalSchema.shape.sessions,
+    ...agentPage,
+  }),
+  z.strictObject({ complete: z.literal(false), ...agentPage }),
+]);
+export type AgentSearchOutput = z.infer<typeof agentSearchOutputSchema>;
+export type AgentSearchRow = z.infer<typeof agentSearchRowSchema>;
 export type SearchTotal = z.infer<typeof searchTotalSchema>;
 export type SearchFilters = z.infer<typeof searchFiltersSchema>;
 export type SearchOutput = z.infer<typeof searchOutputSchema>;

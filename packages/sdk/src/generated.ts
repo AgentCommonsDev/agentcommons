@@ -3948,6 +3948,15 @@ export interface operations {
                * @description When the session started (UTC)
                */
               started_at: string;
+              /**
+               * Format: date-time
+               * @description Last captured activity
+               */
+              last_activity_at: string;
+              /** @description Rows in messages for this session */
+              message_count: number;
+              /** @description Matching messages in this session, before the per-session cap and paging */
+              hits: number;
               /** @description Matched messages and their context, in seq order */
               messages: {
                 /** @description Position of the block within the session, ascending */
@@ -3962,6 +3971,8 @@ export interface operations {
                  * @enum {string}
                  */
                 kind: "TEXT" | "THINKING" | "TOOL_USE" | "TOOL_RESULT" | "META";
+                /** @description When the harness recorded the block */
+                timestamp: string | null;
                 /** @description Tool called or answered, for TOOL_USE and TOOL_RESULT */
                 tool_name?: string | null;
                 /** @description Harness id pairing a tool call with its result */
