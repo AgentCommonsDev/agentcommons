@@ -2128,8 +2128,8 @@ and how to narrow it. Each entry of `results` is one session: `title`, `user_ema
 `active` (its first and last UTC day), `message_count`, `branch`, its best `match` (`seq`,
 `at`, `role`, `tool_name`, `excerpt`) and `session_id`, with `root_session_id` when the
 match is inside a subagent. `limit` counts sessions. When `filters.session_id` names the
-sessions, `limit` counts matches and each entry carries `matches` in `seq` order and
-`total_matches`. A match carries `offset` only when `get` would return its message in
+sessions, `limit` counts matches, `cursor` pages through all of them, and each entry
+carries `matches` in `seq` order and `total_matches`. A match carries `offset` only when `get` would return its message in
 parts. `link` is the one address pattern for every match, on the deployment's `PUBLIC_URL`.
 Fields without a value are left out. The tool does not take `context`;
 `get` reads the messages around a match.

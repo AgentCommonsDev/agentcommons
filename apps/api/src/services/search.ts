@@ -147,6 +147,8 @@ export function firstMatch(content: string, query: string): number | undefined {
     .filter((part) => part.length >= 3);
   return earliest(words) ?? earliest(parts);
 }
+/** A `hitsPerSession` above any session's message count, so paging reaches every hit. */
+export const everyHit = 1_000_000;
 function excerpt(
   value: string,
   query: string,

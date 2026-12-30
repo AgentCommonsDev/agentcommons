@@ -15,7 +15,7 @@ import {
 } from "../../../packages/traces/src/rows.js";
 import { CursorCodec } from "../src/services/cursor.js";
 import { requireCaller, type ServiceContext } from "../src/services/context.js";
-import { SearchService } from "../src/services/search.js";
+import { everyHit, SearchService } from "../src/services/search.js";
 import { provisionMember, provisionOrganization, releaser } from "./support.js";
 
 /**
@@ -655,8 +655,7 @@ it("caps a session at the hits the caller asks for and counts all of its hits", 
   expect(following.result.blocks).toHaveLength(6);
   for (const block of following.result.blocks)
     expect(ids).not.toContain(block.session_id);
-  // Naming the session and raising the cap reads every hit, over as many pages as the
-  // response budget needs.
+  // Without the cap, paging through the named session reads every hit.
   const seqs: number[] = [];
   let cursor: string | null = null;
   do {
@@ -665,11 +664,11 @@ it("caps a session at the hits the caller asks for and counts all of its hits", 
       {
         query,
         filters: { session_id: busiest.session_id },
-        limit: 50,
+        limit: 3,
         context: 0,
         cursor,
       },
-      { hitsPerSession: 50 },
+      { hitsPerSession: everyHit },
     );
     expect(result.total.hits).toBe(busiest.hits);
     seqs.push(
@@ -679,7 +678,6 @@ it("caps a session at the hits the caller asks for and counts all of its hits", 
     );
     cursor = result.cursor;
   } while (cursor !== null);
-  expect(busiest.hits).toBeLessThanOrEqual(50);
   expect(seqs).toHaveLength(busiest.hits);
   expect(new Set(seqs).size).toBe(busiest.hits);
 });

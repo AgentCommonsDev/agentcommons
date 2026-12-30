@@ -29,6 +29,7 @@ import {
   type RouteObject,
 } from "../routes/admin-routes.js";
 import { auditedOperation } from "./audit.js";
+import { everyHit } from "./search.js";
 import {
   identities,
   requireCaller,
@@ -273,14 +274,14 @@ export class McpService {
         input: schema.searchInputSchema,
         toolInput: schema.searchToolInputSchema,
         output: schema.agentSearchOutputSchema,
-        // An agent reads one row per session, or up to `limit` matches of the sessions
-        // it names (ADR 0113); the transcript window is the dashboard's.
+        // An agent reads one row per session, or pages through every match of the
+        // sessions it names (ADR 0113); the transcript window is the dashboard's.
         execute: async (ctx, input) => {
           const namedSessions = input.filters.session_id !== undefined;
           const { result, ...rest } = await services.search.execute(
             ctx,
             { ...input, context: 0 },
-            { hitsPerSession: namedSessions ? input.limit : 1 },
+            { hitsPerSession: namedSessions ? everyHit : 1 },
           );
           return {
             ...rest,
