@@ -24,6 +24,7 @@ import {
   searchBlockSchema,
   searchConditionToolSchema,
   searchFilterKeys,
+  agentSearchInputSchema,
   searchFiltersSchema,
   searchInputSchema,
   searchMessageSchema,
@@ -173,6 +174,40 @@ describe("shared search contract", () => {
         searchFiltersSchema.safeParse({ since: [timestamp, since] }).success,
       ).toBe(false);
     }
+  });
+  // @req R-SRCH-27
+  it("reads an agent's plain dates as whole UTC days and its PERSON role and first names as given", () => {
+    const parse = (filters: Record<string, unknown>) =>
+      agentSearchInputSchema.parse({ query: "", filters }).filters;
+    expect(parse({ since: "2026-12-31", until: "2026-12-31" })).toEqual({
+      since: "2026-12-31T00:00:00Z",
+      until: "2027-01-01T00:00:00.000Z",
+    });
+    expect(parse({ until: [timestamp, "2028-02-28"] })).toEqual({
+      until: [timestamp, "2028-02-29T00:00:00.000Z"],
+    });
+    const words = { user_email: "Ada", role: ["PERSON", "ASSISTANT"] };
+    expect(parse(words)).toEqual(words);
+    for (const since of [
+      "2026-02-30",
+      "yesterday",
+      "2026-08-01T01:00:00+01:00",
+    ])
+      expect(
+        agentSearchInputSchema.safeParse({ query: "x", filters: { since } })
+          .success,
+        since,
+      ).toBe(false);
+    expect(agentSearchInputSchema.safeParse({ query: " " }).success).toBe(
+      false,
+    );
+    // The dashboard's search takes exact values only.
+    expect(searchFiltersSchema.safeParse({ role: "PERSON" }).success).toBe(
+      false,
+    );
+    expect(searchFiltersSchema.safeParse({ user_email: "Ada" }).success).toBe(
+      false,
+    );
   });
   it("validates defaults, bounds, empty queries, and transport-independent cursors", () => {
     expect(searchInputSchema.parse({ query: "test" })).toMatchObject({

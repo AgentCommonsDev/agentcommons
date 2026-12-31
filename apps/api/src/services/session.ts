@@ -487,7 +487,7 @@ export class SessionService {
           caller,
           async (client) => ({
             first: await this.readPage(caller, client, request),
-            descendantIds: await sessionDescendants(client, caller, rootId),
+            descendantIds: await sessionDescendants(client, caller, [rootId]),
           }),
         );
         return {

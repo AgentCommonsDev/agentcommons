@@ -34,7 +34,11 @@ import {
 } from "../services/read-budget.js";
 
 export class Parameters {
-  readonly values: TraceParameters = {};
+  constructor(readonly values: TraceParameters = {}) {}
+  /** These parameters for one more statement, which may add its own without changing them. */
+  fork(): Parameters {
+    return new Parameters({ ...this.values });
+  }
   add(value: TraceParameters[string], type?: string): string {
     const name = `p${String(Object.keys(this.values).length + 1)}`;
     this.values[name] = value;
@@ -57,7 +61,7 @@ export class Parameters {
     return `{${name}:${type ?? inferred}}`;
   }
 }
-function array<T>(value: T | readonly T[]): readonly T[] {
+export function array<T>(value: T | readonly T[]): readonly T[] {
   return Array.isArray(value) ? value : [value as T];
 }
 export function traceJson(value: unknown) {
@@ -125,7 +129,7 @@ function conditionSql(condition: SearchCondition, params: Parameters): string {
  * One filter set split by the relation each predicate reads (`FilterRelation`), so a caller
  * scans each relation once and reads payload only for a payload condition.
  */
-type FilterPlan = Record<FilterRelation, string[]>;
+export type FilterPlan = Record<FilterRelation, string[]>;
 /** Predicates joined with AND; `true` when there are none. */
 export function andSql(predicates: readonly string[]): string {
   return predicates.length
@@ -332,7 +336,7 @@ export async function sessionSummary(
  * session's skeleton through `get` and the Moderation route, which read control directly.
  * Private (non-public, unpurged) sessions stay admin-visible, as the native row policies do.
  */
-function visibleControlSql(caller: CallerContext): Prisma.Sql {
+export function visibleControlSql(caller: CallerContext): Prisma.Sql {
   const admin = hasAdminAuthority(caller);
   return Prisma.sql`(s.published_revision>0 AND s.purged_at IS NULL AND (s.visibility='PUBLIC' OR ${admin}))`;
 }
@@ -711,16 +715,15 @@ export async function sessionTreePage(
 /** One control page of a subtree walk; larger than a subtree is deep, small enough to bound one query. */
 const DESCENDANT_PAGE = 500;
 /**
- * The ids of every caller-visible session in the subtree rooted at `rootId`, excluding the
- * root itself, in `(started_at,id)` order. Graph traversal reads only compact control, so a
- * hidden middle node does not hide its visible children (the same gap handling the tree
- * endpoint uses). The read is paged with a keyset so one control query never scans an
+ * The ids of every caller-visible session below any of `rootIds`, each once, in
+ * `(started_at,id)` order. Graph traversal reads only compact control, so a hidden middle
+ * node does not hide its visible children (the same gap handling the tree endpoint uses). The read is paged with a keyset so one control query never scans an
  * unbounded subtree; the CSV export walks these ids under its own fence per session.
  */
 export async function sessionDescendants(
   client: TraceReadClient,
   caller: CallerContext,
-  rootId: string,
+  rootIds: readonly string[],
 ): Promise<string[]> {
   const visible = visibleControlSql(caller);
   const ids: string[] = [];
@@ -734,12 +737,12 @@ export async function sessionDescendants(
       .control.$queryRaw`
       WITH RECURSIVE descendants AS (
         SELECT s.id,ARRAY[s.id] path,${visible} visible FROM public.trace_session_control s
-        WHERE s.organization_id=${caller.organizationId} AND s.id=${rootId}::uuid
+        WHERE s.organization_id=${caller.organizationId} AND s.id=ANY(${[...rootIds]}::uuid[])
         UNION ALL SELECT s.id,d.path||s.id,${visible} visible FROM public.trace_session_control s JOIN descendants d ON s.parent_session_id=d.id
         WHERE s.organization_id=${caller.organizationId} AND NOT s.id=ANY(d.path)
-      ) SELECT s.id session_id,s.started_at::text started_at FROM descendants d
-      JOIN public.trace_session_control s ON s.id=d.id AND s.organization_id=${caller.organizationId}
-      WHERE d.visible AND s.id<>${rootId}::uuid AND (${afterTime}::timestamptz IS NULL OR (s.started_at,s.id)>(${afterTime}::timestamptz,${afterId}::uuid))
+      ) SELECT s.id session_id,s.started_at::text started_at FROM public.trace_session_control s
+      WHERE s.organization_id=${caller.organizationId}
+      AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND cardinality(d.path)>1) AND (${afterTime}::timestamptz IS NULL OR (s.started_at,s.id)>(${afterTime}::timestamptz,${afterId}::uuid))
       ORDER BY s.started_at,s.id LIMIT ${DESCENDANT_PAGE + 1}`;
     for (const row of rows.slice(0, DESCENDANT_PAGE)) ids.push(row.session_id);
     const last = rows[DESCENDANT_PAGE - 1];

@@ -409,9 +409,9 @@ export function baseViews(database: string): TraceViewDefinition[] {
       "session_details_by_id",
       sessionDetailsSql(database, sessionIdsBound("session_ids")),
     ),
-    // The session→member map the search teammate boost joins (ADR 0090), with the key that
-    // is equal for copies of one session (ADR 0114): one scan of the sessions projection,
-    // four columns wide, fenced by the same row policy as every other
+    // What search ranks and groups sessions by (ADR 0090, ADR 0119): the member who ran a
+    // session, the key that is equal for its copies and how many replies the model wrote.
+    // One scan of the sessions projection, fenced by the same row policy as every other
     // session relation. Search bounds it to the candidate session ids, so it reads only
     // those rows and never scans the whole corpus.
     traceView(
@@ -421,7 +421,15 @@ export function baseViews(database: string): TraceViewDefinition[] {
         session_id: sessionColumns.session_id,
         user_id: sessionColumns.user_id,
         copy_key: sessionColumns.copy_key,
+        assistant_message_count: sessionColumns.assistant_message_count,
       }),
+    ),
+    // Where each caller-visible session sits: the root of its visible chain, how its parent
+    // started it and when it was last active. Read from control alone, so it costs one
+    // PostgreSQL read and no scan of the sessions table (ADR 0119).
+    traceView(
+      "session_places",
+      `SELECT session_id,arrayElement(visible_roots,if(${traceScopeSql.admin},1,2)) AS root_session_id,parent_relation,started_at,last_activity_at FROM ${controlTableSql(database, "session_scope")} WHERE organization_id=${traceScopeSql.organization} AND purged=0`,
     ),
     traceView(
       "message_metadata",

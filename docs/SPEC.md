@@ -1618,7 +1618,8 @@ Input (`packages/core/schemas/search.ts`):
   GET requests can JSON-encode `filters` to preserve primitive types and literal JSON
   path keys; the generated dashboard client uses that encoding.
 - `limit` = hit messages before window merging (default 5, max 50), with at most 3 hits
-  per session so one noisy session cannot fill a page (the `search` tool asks for one, §8.2). `context` 0–3 (default 1) counts
+  per session so one noisy session cannot fill a page (the `search` tool counts pieces of
+  work, §8.2). `context` 0–3 (default 1) counts
   normalized messages either side, skipping thinking records and META records other than the
   anchoring message itself (a META record is never a ranked hit; a filter-only browse may
   anchor on one; ADR 0106).
@@ -1639,12 +1640,18 @@ Input (`packages/core/schemas/search.ts`):
   query, the search retries once with a session-level matcher (ADR 0081): a session matches when its
   messages together carry every query token, so a natural-language query whose words are
   spread across a session still finds it. A search that already returned hits is untouched,
-  a cursor continuation stays on its page's strategy, and a genuine miss stays empty. The search box is a text query, with structured filters for conditions; SQL
+  a cursor continuation stays on its page's strategy and matcher, and a genuine miss stays
+  empty. The search box is a text query, with structured filters for conditions; SQL
   uses native ClickHouse syntax. PostgreSQL websearch operators are superseded by ADR0047.
   Rank is weighted matching-token frequency divided by `1 + log(1 + token_count)`;
   weights are user text 1.0, assistant text 0.4, tool input 0.2 and tool result 0.1.
+  A match in text whose `author` is AGENT counts one fifth of that
+  (`AGENT_RANK_WEIGHT = 0.2`); a SUMMARY, and a message without a recorded author, count in
+  full (ADR 0119).
   Embeddings, when enabled, fuse native cosine neighbors with lexical rank. Ordering is
-  `(rank desc, session_id, seq)`. Candidates are read and filtered on the corpus alone
+  `(rank desc, session_id, seq)`. The cursor carries the time of the first page, and later
+  pages leave out messages received after it, so no row repeats or is skipped while sessions
+  go on writing (ADR 0119). Candidates are read and filtered on the corpus alone
   (ADR 0098): `search_messages` returns each match's `message_id`, `role`, `kind`,
   `message_time`, `tool_name`, `tool_use_id` and `model`, the internal `search_corpus`
   relation gives every live corpus message for a search without a query and for
@@ -1702,8 +1709,8 @@ tool_name?, tool_use_id?, content, hit, truncated, truncated_fields }], truncate
   null when the page has hits or is a bounded page. Claude Code hands its model the
   structured result, not the text, so the step is a field of the output and the text
   form prints the same sentence as `Next: …` (ADR 0078).
-  `content` is a match-centered excerpt (~300 chars around the first match; tool text
-  300 chars); when it is an excerpt, `content_range` gives its `{start, end, total}` in
+  `content` is an excerpt of about 300 characters: the passage that holds the most distinct
+  query words, inflected forms included (ADR 0119); when it is an excerpt, `content_range` gives its `{start, end, total}` in
   UTF-8 bytes of the full content (the unit `get` cursors use) and the text rendering
   shows `[truncated <start>-<end> of <total>]` after `[hit]` with an ellipsis at each cut
   end, so a mid-message fragment is recognisable and readable on with
@@ -1713,8 +1720,8 @@ tool_name?, tool_use_id?, content, hit, truncated, truncated_fields }], truncate
   message tool name and tool identity previews, are bounded to 256 UTF-8 bytes,
   including an ellipsis when shortened. Each object's `truncated_fields` identifies
   shortened metadata. Full stored values remain available through SQL.
-- The `search` tool returns a smaller shape built from this output by `agentSearchOutput`
-  (§8.2, ADR 0113); REST and the dashboard keep the blocks.
+- The `search` tool takes the friendlier input and returns the smaller shape of §8.2
+  (ADR 0113, ADR 0119); REST and the dashboard keep this input and the blocks.
 
 ### 7.3 `get`
 
@@ -1844,15 +1851,14 @@ QUERY_MEMORY_LIMIT` and `400 QUERY_RESULT_LIMIT`.
    `TIMEOUT_EXCEEDED`, or the read budget around it) is `READ_TIME_LIMIT` (retry; narrow
    the time range or filters; for text search run `sql` over `search_messages(q=…)`);
    the memory limit is `READ_MEMORY_LIMIT` and the result limit `READ_RESULT_LIMIT`
-   (narrow the range). A first-page `search` whose read hits the time or memory limit
-   makes one bounded second attempt in a fresh fenced read before failing: the same query
-   and filters over the 50 most recently active matching sessions (one `session_details`
-   scan resolves the set; the array bounds the corpus scan by primary key, ADR 0098),
-   `context` 0, no cursor; its result
-   carries `partial: { sessions_searched }` and the text rendering says what the page
-   covered and how to narrow. The same shape is never retried: the scan cost does not
-   depend on `context` or `limit`, and the fenced budget leaves no room for it.
-   Continuation pages surface the limit they hit and a failing bounded attempt its own (ADR 0074);
+   (narrow the range). A first-page `search` that hits the time or memory limit goes on in
+   the same fenced read (ADR 0119): it picks the sessions the dates and filters allow, most
+   recently active first, and searches them in batches of 50 doubling to 1,000 until its time
+   is spent. One 6.5 second budget covers everything: at most 3.5 seconds for the whole
+   search, and one second kept for reading the rows. The result carries
+   `partial: { sessions_searched }`, or is complete when the batches reached every session, and
+   the text says what was covered and how to narrow. When not even one batch finishes, and on a
+   continuation page, the search fails with the limit it hit (ADR 0074);
    a PostgreSQL lock or statement timeout, serialization failure,
    deadlock or exhausted pool during the read is `READ_BUSY` (retry); an unreachable,
    cancelled or saturated trace database is `TRACE_QUERY_UNAVAILABLE`. A caller's own
@@ -2213,16 +2219,35 @@ the hint, not in result text.
 
 `search` gives an agent its own result, not the REST blocks (ADR 0113): the same JSON as
 `structuredContent` and as the text. `complete` comes first; a search that ran out of time
-or memory has `complete: false`, no `total_sessions`, and a `note` saying what it covered
-and how to narrow it. Each entry of `results` is one session: `title`, `user_email`,
-`active` (its first and last UTC day), `message_count`, `branch`, its best `match` (`seq`,
-`at`, `role`, `tool_name`, `excerpt`) and `session_id`, with `root_session_id` when the
-match is inside a subagent. `limit` counts sessions. When `filters.session_id` names the
+or memory has `complete: false`, no `total_sessions`, and a `note` saying how many sessions
+it covered, between which days, and how to narrow it.
+
+Each entry of `results` is one piece of work (ADR 0119): a session, its subagent runs and its
+copies share a row. It has `title`, `user_email`, `active` (first and last UTC day),
+`message_count`, `branch`, its best `match` (`seq`, `at`, `role`, `author` for USER text,
+`tool_name`, `excerpt`) and `session_id`, the session that holds the match, with
+`root_session_id` when that is a run of another session and `copies_hidden` when copies were
+merged. `total_sessions`, `limit` and `cursor` count rows. When `filters.session_id` names the
 sessions, `limit` counts matches, `cursor` pages through all of them, and each entry
-carries `matches` in `seq` order and `total_matches`. A match carries `offset` only when `get` would return its message in
-parts. `link` is the one address pattern for every match, on the deployment's `PUBLIC_URL`.
-Fields without a value are left out. The tool does not take `context`;
-`get` reads the messages around a match.
+carries `matches` in `seq` order and `total_matches`. A match carries `offset` only when `get`
+would return its message in parts. `link` is the one address pattern for every match, on the
+deployment's `PUBLIC_URL`. Fields without a value are left out. The tool does not take
+`context`; `get` reads the messages around a match.
+
+The tool also reads what an agent naturally writes. `since` and `until` accept a plain date,
+meaning that UTC day, all of it included. `user_email` accepts a first or full name; no match is
+`400 UNKNOWN_MEMBER` and several `400 AMBIGUOUS_MEMBER`, naming the candidates the caller may
+see. `role` accepts `PERSON`, text a person typed (`author = 'PERSON'`, or the shared guess for
+a session projected before authors were stored); `hidden.messages_not_by_person` counts the
+USER matches it left out.
+
+An empty `query` lists the work with messages in the dates asked for, latest first, 20 a page.
+There `active` and `message_count` cover only the messages the filters match, and `started`
+is given when the session began on an earlier day. Subagent runs and sessions without a model
+reply are left out and counted in `hidden` (`subagent_runs`, `empty_sessions`).
+`include_subagents: true` lists the runs, and with `filters.session_id` only the runs of those sessions. On a first page,
+`active_on_this_machine` gives up to five other root sessions active now on the installation the
+key belongs to, as `title` and `session_id`.
 
 `get` gives an agent its own input and result too (ADR 0118), again the same JSON as
 `structuredContent` and as the text.
@@ -4408,13 +4433,13 @@ the byte budgets of §8.2.
 [
   {
     "name": "search",
-    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one session with its best match; open it with get at that seq. complete: false means the search stopped early. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one piece of work, a session with its subagents and copies, and its best match; open it with get at that seq. An empty query lists sessions instead: who did what on which days. complete: false means the search stopped early. Filters must all hold: user_email and since narrow to who and when; file_prefix with file_operation selects sessions that touched a file; role PERSON is what people typed. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "query": {
           "type": "string",
-          "description": "Words to find; every word must appear (English stems match). May be empty when a filter is given"
+          "description": "Words to find; every word must appear (English stems match). Empty lists the sessions with messages the filters match, latest first"
         },
         "filters": {
           "default": {},
@@ -4456,24 +4481,24 @@ the byte budgets of §8.2.
               ]
             },
             "user_email": {
-              "description": "Sessions run by these members (exact email)",
+              "description": "Sessions run by these members: email or first name",
               "anyOf": [
                 {
                   "type": "string",
-                  "format": "email"
+                  "minLength": 1
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "format": "email"
+                    "minLength": 1
                   }
                 }
               ]
             },
             "ingest_api_key_id": {
-              "description": "Sessions uploaded with these ingest API keys (key id, exact); the Install page uses it to show one machine's sessions",
+              "description": "Sessions uploaded with these ingest API keys (key id, exact)",
               "anyOf": [
                 {
                   "type": "string",
@@ -4541,18 +4566,30 @@ the byte budgets of §8.2.
               ]
             },
             "role": {
-              "description": "Messages with these roles",
+              "description": "Messages with these roles; PERSON is what someone typed, USER also what agents and the harness sent",
               "anyOf": [
                 {
                   "type": "string",
-                  "enum": ["USER", "ASSISTANT", "TOOL_RESULT", "SYSTEM"]
+                  "enum": [
+                    "USER",
+                    "ASSISTANT",
+                    "TOOL_RESULT",
+                    "SYSTEM",
+                    "PERSON"
+                  ]
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "enum": ["USER", "ASSISTANT", "TOOL_RESULT", "SYSTEM"]
+                    "enum": [
+                      "USER",
+                      "ASSISTANT",
+                      "TOOL_RESULT",
+                      "SYSTEM",
+                      "PERSON"
+                    ]
                   }
                 }
               ]
@@ -4575,41 +4612,37 @@ the byte budgets of §8.2.
               ]
             },
             "since": {
-              "description": "Messages at or after this UTC time (inclusive)",
+              "description": "Messages from this UTC date (2026-08-01) or time (2026-08-01T09:00:00Z) on",
               "anyOf": [
                 {
-                  "type": "string",
-                  "format": "date-time"
+                  "type": "string"
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   }
                 }
               ]
             },
             "until": {
-              "description": "Messages before this UTC time (exclusive)",
+              "description": "Messages to the end of this UTC date, or before this time",
               "anyOf": [
                 {
-                  "type": "string",
-                  "format": "date-time"
+                  "type": "string"
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   }
                 }
               ]
             },
             "where": {
-              "description": "Up to 10 extra conditions that must all hold, on a message field (tool_name, tool_use_id, content, role, kind, model, or a JSON path inside tool_input) or a session field (harness, title, repo_name, branch, user_email, status)",
+              "description": "Up to 10 extra conditions that must all hold, on a message or its session",
               "minItems": 1,
               "maxItems": 10,
               "type": "array",
@@ -4638,10 +4671,10 @@ the byte budgets of §8.2.
                   "op": {
                     "type": "string",
                     "enum": ["eq", "contains", "starts_with", "exists"],
-                    "description": "eq: exact, case-sensitive, null matches missing; contains and starts_with: literal, case-insensitive; exists: non-null, takes no value"
+                    "description": "eq is exact and null matches missing; contains and starts_with are literal and ignore case; exists takes no value"
                   },
                   "path": {
-                    "description": "JSON keys or array positions inside tool_input; only with field tool_input",
+                    "description": "JSON keys or array positions, only with field tool_input",
                     "type": "array",
                     "items": {
                       "type": "string"
@@ -4673,9 +4706,12 @@ the byte budgets of §8.2.
           },
           "additionalProperties": false
         },
+        "include_subagents": {
+          "description": "Empty query only: list subagent runs too, or only the runs of filters.session_id",
+          "type": "boolean"
+        },
         "limit": {
-          "default": 5,
-          "description": "Sessions per page; matches per page when filters.session_id is set",
+          "description": "Results per page; 20 by default for an empty query",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -5241,6 +5277,7 @@ the complete schemas are the route's in the OpenAPI document.
         "seq": 0,
         "at": "2026-09-07 01:00",
         "role": "USER",
+        "author": "PERSON",
         "excerpt": "Investigate the transport session index"
       },
       "session_id": "00000000-0000-4000-8000-000000000001"

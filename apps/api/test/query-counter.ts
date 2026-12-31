@@ -24,12 +24,14 @@ export function countingReaders(readers: TraceReaders) {
         target.read(caller, (client) =>
           operation({
             control: client.control,
+            remainingMs: () => client.remainingMs(),
             query: <Row extends Record<string, unknown>>(
               sql: string,
               parameters?: TraceParameters,
+              options?: { timeoutMs: number },
             ) => {
               queries.push({ sql, parameters: parameters ?? {} });
-              return client.query<Row>(sql, parameters);
+              return client.query<Row>(sql, parameters, options);
             },
           } satisfies TraceReadClient),
         );

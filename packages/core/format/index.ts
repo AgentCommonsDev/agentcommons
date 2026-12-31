@@ -5,9 +5,17 @@ export {
 } from "./session-navigation.js";
 export type { SpawnedRun } from "./session-navigation.js";
 export {
+  agentListOutput,
   agentSearchOutput,
   formatAgentSearch,
+  hitKey,
   messageLink,
+} from "./agent-search.js";
+export type {
+  AgentListing,
+  AgentPageDetails,
+  AgentSearchDetails,
+  SearchCoverage,
 } from "./agent-search.js";
 export {
   agentGetMessage,

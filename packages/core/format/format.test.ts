@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentListOutput,
   agentSearchOutput,
   formatAgentSearch,
   formatMessage,
@@ -7,6 +8,9 @@ import {
   formatSessionHeader,
   formatSql,
   searchNextStep,
+  hitKey,
+  type AgentListing,
+  type AgentSearchDetails,
 } from "./index.js";
 import {
   messageSchema,
@@ -15,6 +19,7 @@ import {
 } from "../schemas/get.js";
 import {
   agentSearchOutputSchema,
+  type AgentSearchOutput,
   searchOutputSchema,
   type SearchOutput,
 } from "../schemas/search.js";
@@ -129,7 +134,7 @@ const search: SearchOutput = {
           content: "FAILED retry.test.ts",
           hit: true,
           truncated: true,
-          content_range: { start: 4096, end: 4396, total: 13745 },
+          content_range: { start: 4096, end: 4396, total: 40000 },
           truncated_fields: [],
         },
       ],
@@ -147,17 +152,35 @@ describe("the search result an agent reads", () => {
   if (!block) throw new Error("The search fixture has no block.");
   const [hit] = block.messages;
   if (!hit) throw new Error("The search fixture has no message.");
-  const agent = (result: SearchOutput, namedSessions = false) => {
-    const { text, structuredContent } = formatAgentSearch(
-      agentSearchOutput(result, {
-        publicUrl: "https://commons.example",
-        namedSessions,
-      }),
-    );
+  const details: AgentSearchDetails = {
+    coverage: null,
+    notByPerson: { left_out: 0, unknown: 0 },
+    activeHere: [],
+    authors: new Map(),
+    copies: new Map(),
+  };
+  const read = (output: AgentSearchOutput) => {
+    const { text, structuredContent } = formatAgentSearch(output);
     // Every client reads the same JSON, whichever form it shows its model.
     expect(JSON.parse(text)).toEqual(structuredContent);
     return agentSearchOutputSchema.parse(structuredContent);
   };
+  const agent = (
+    result: SearchOutput,
+    {
+      namedSessions = false,
+      ...more
+    }: Partial<AgentSearchDetails> & {
+      namedSessions?: boolean;
+    } = {},
+  ) =>
+    read(
+      agentSearchOutput(
+        result,
+        { ...details, ...more },
+        { publicUrl: "https://commons.example", namedSessions },
+      ),
+    );
 
   it("is one row per session with its best match and nothing empty", () => {
     expect(agent(search)).toEqual({
@@ -234,7 +257,7 @@ describe("the search result an agent reads", () => {
           },
         ],
       },
-      true,
+      { namedSessions: true },
     );
     expect(result.results).toEqual([
       expect.objectContaining({
@@ -248,20 +271,122 @@ describe("the search result an agent reads", () => {
     ]);
   });
 
-  it("says first that a search did not finish, and gives no total", () => {
+  // @req R-SRCH-28
+  it("says first that a search did not finish, what it covered, and gives no total", () => {
     const partial = {
       ...search,
       cursor: null,
-      partial: { sessions_searched: 50 },
+      partial: { sessions_searched: 350 },
     };
-    const found = agent(partial);
+    const coverage = {
+      searched: 350,
+      sessions: 4100,
+      newest: "2026-08-20T10:00:00Z",
+      oldest: "2026-08-12T10:00:00Z",
+    };
+    const found = agent(partial, { coverage });
     expect(Object.keys(found)[0]).toBe("complete");
     expect(found.complete).toBe(false);
     expect(found).not.toHaveProperty("total_sessions");
-    expect(found.note).toContain("only the 50 most recently active sessions");
+    expect(found.note).toContain(
+      "covered the 350 most recently active of 4100 sessions the filters match, last active 2026-08-12 to 2026-08-20",
+    );
     expect(found.note).toContain("More matches may exist");
-    expect(agent({ ...partial, blocks: [] }).note).toContain(
+    expect(agent({ ...partial, blocks: [] }, { coverage }).note).toContain(
       "does not mean nothing exists",
+    );
+  });
+
+  // @req R-SRCH-26 @req R-SRCH-29 @req R-SRCH-31
+  it("names who wrote a USER match, merged copies, what PERSON left out and other active sessions", () => {
+    const found = agent(
+      {
+        ...search,
+        blocks: [{ ...block, messages: [{ ...hit, role: "USER" }] }],
+      },
+      {
+        authors: new Map([[hitKey(sessionId, hit.seq), "SUMMARY"]]),
+        copies: new Map([[sessionId, 2]]),
+        notByPerson: { left_out: 6, unknown: 1 },
+        activeHere: [{ title: null, session_id: nestedSessionId }],
+      },
+    );
+    expect(found.results).toEqual([
+      expect.objectContaining({
+        copies_hidden: 2,
+        match: expect.objectContaining({
+          role: "USER",
+          author: "SUMMARY",
+        }) as unknown,
+      }),
+    ]);
+    expect(found.hidden).toEqual({ messages_not_by_person: 6 });
+    expect(found.note).toContain("1 of them have no recorded author");
+    expect(found.active_on_this_machine).toEqual([
+      { title: "Untitled session", session_id: nestedSessionId },
+    ]);
+  });
+
+  // @req R-SRCH-30
+  it("lists sessions with the times and counts of the messages asked for", () => {
+    const listed = {
+      title: "Retry work",
+      user_email: header.user_email,
+      first: "2026-08-02T00:05:10Z",
+      last: "2026-08-02T04:52:59Z",
+      started_at: "2026-08-01T22:00:00Z",
+      message_count: 12,
+      branch: null,
+      session_id: sessionId,
+      root_session_id: sessionId,
+      copies: 0,
+    };
+    const listing: AgentListing = {
+      ...details,
+      sessions: [
+        listed,
+        { ...listed, last: "2026-08-03T01:00:00Z", started_at: listed.first },
+        { ...listed, last: listed.first, copies: 1 },
+      ],
+      total: 3,
+      hidden: { subagent_runs: 5, empty_sessions: 0 },
+      runsHidden: true,
+      next: null,
+      cursor: "next",
+    };
+    const options = { publicUrl: "https://commons.example" };
+    const output = read(agentListOutput(listing, options));
+    expect(output).toMatchObject({
+      complete: true,
+      total_sessions: 3,
+      hidden: { subagent_runs: 5 },
+      link: "https://commons.example/app/sessions/{session_id}",
+      cursor: "next",
+    });
+    expect(output.results).toEqual([
+      {
+        title: "Retry work",
+        user_email: header.user_email,
+        active: "2026-08-02 00:05 to 04:52",
+        started: "2026-08-01",
+        message_count: 12,
+        session_id: sessionId,
+      },
+      expect.objectContaining({
+        active: "2026-08-02 00:05 to 2026-08-03 01:00",
+      }),
+      expect.objectContaining({ active: "2026-08-02 00:05", copies_hidden: 1 }),
+    ]);
+    expect(output.results[1]).not.toHaveProperty("started");
+    expect(output.hidden).not.toHaveProperty("empty_sessions");
+    expect(output.note).toContain("include_subagents: true");
+    expect(
+      agentListOutput({ ...listing, runsHidden: false }, options).note,
+    ).not.toContain("include_subagents");
+    expect(
+      agentListOutput({ ...listing, sessions: [], total: 0 }, options).note,
+    ).toBe(
+      "Every session the filters match is hidden. include_subagents: true lists subagent runs.",
     );
   });
 

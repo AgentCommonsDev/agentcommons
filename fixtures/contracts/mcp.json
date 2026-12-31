@@ -2,13 +2,13 @@
   "tools": [
     {
       "name": "search",
-      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one session with its best match; open it with get at that seq. complete: false means the search stopped early. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one piece of work, a session with its subagents and copies, and its best match; open it with get at that seq. An empty query lists sessions instead: who did what on which days. complete: false means the search stopped early. Filters must all hold: user_email and since narrow to who and when; file_prefix with file_operation selects sessions that touched a file; role PERSON is what people typed. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Words to find; every word must appear (English stems match). May be empty when a filter is given"
+            "description": "Words to find; every word must appear (English stems match). Empty lists the sessions with messages the filters match, latest first"
           },
           "filters": {
             "default": {},
@@ -50,24 +50,24 @@
                 ]
               },
               "user_email": {
-                "description": "Sessions run by these members (exact email)",
+                "description": "Sessions run by these members: email or first name",
                 "anyOf": [
                   {
                     "type": "string",
-                    "format": "email"
+                    "minLength": 1
                   },
                   {
                     "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "format": "email"
+                      "minLength": 1
                     }
                   }
                 ]
               },
               "ingest_api_key_id": {
-                "description": "Sessions uploaded with these ingest API keys (key id, exact); the Install page uses it to show one machine's sessions",
+                "description": "Sessions uploaded with these ingest API keys (key id, exact)",
                 "anyOf": [
                   {
                     "type": "string",
@@ -145,7 +145,7 @@
                 ]
               },
               "role": {
-                "description": "Messages with these roles",
+                "description": "Messages with these roles; PERSON is what someone typed, USER also what agents and the harness sent",
                 "anyOf": [
                   {
                     "type": "string",
@@ -153,7 +153,8 @@
                       "USER",
                       "ASSISTANT",
                       "TOOL_RESULT",
-                      "SYSTEM"
+                      "SYSTEM",
+                      "PERSON"
                     ]
                   },
                   {
@@ -165,7 +166,8 @@
                         "USER",
                         "ASSISTANT",
                         "TOOL_RESULT",
-                        "SYSTEM"
+                        "SYSTEM",
+                        "PERSON"
                       ]
                     }
                   }
@@ -189,41 +191,37 @@
                 ]
               },
               "since": {
-                "description": "Messages at or after this UTC time (inclusive)",
+                "description": "Messages from this UTC date (2026-08-01) or time (2026-08-01T09:00:00Z) on",
                 "anyOf": [
                   {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   },
                   {
                     "minItems": 1,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "format": "date-time"
+                      "type": "string"
                     }
                   }
                 ]
               },
               "until": {
-                "description": "Messages before this UTC time (exclusive)",
+                "description": "Messages to the end of this UTC date, or before this time",
                 "anyOf": [
                   {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   },
                   {
                     "minItems": 1,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "format": "date-time"
+                      "type": "string"
                     }
                   }
                 ]
               },
               "where": {
-                "description": "Up to 10 extra conditions that must all hold, on a message field (tool_name, tool_use_id, content, role, kind, model, or a JSON path inside tool_input) or a session field (harness, title, repo_name, branch, user_email, status)",
+                "description": "Up to 10 extra conditions that must all hold, on a message or its session",
                 "minItems": 1,
                 "maxItems": 10,
                 "type": "array",
@@ -257,10 +255,10 @@
                         "starts_with",
                         "exists"
                       ],
-                      "description": "eq: exact, case-sensitive, null matches missing; contains and starts_with: literal, case-insensitive; exists: non-null, takes no value"
+                      "description": "eq is exact and null matches missing; contains and starts_with are literal and ignore case; exists takes no value"
                     },
                     "path": {
-                      "description": "JSON keys or array positions inside tool_input; only with field tool_input",
+                      "description": "JSON keys or array positions, only with field tool_input",
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -295,9 +293,12 @@
             },
             "additionalProperties": false
           },
+          "include_subagents": {
+            "description": "Empty query only: list subagent runs too, or only the runs of filters.session_id",
+            "type": "boolean"
+          },
           "limit": {
-            "default": 5,
-            "description": "Sessions per page; matches per page when filters.session_id is set",
+            "description": "Results per page; 20 by default for an empty query",
             "type": "integer",
             "minimum": 1,
             "maximum": 50
@@ -2495,6 +2496,7 @@
           "seq": 0,
           "at": "2026-09-07 01:00",
           "role": "USER",
+          "author": "PERSON",
           "excerpt": "Investigate the transport session index"
         },
         "session_id": "00000000-0000-4000-8000-000000000001"

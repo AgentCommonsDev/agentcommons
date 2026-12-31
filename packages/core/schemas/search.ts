@@ -4,6 +4,7 @@ import {
   emailSchema,
   fileOperationSchema,
   harnessSchema,
+  messageAuthorSchema,
   messageKindSchema,
   messageRoleSchema,
   nullableTextSchema,
@@ -183,10 +184,56 @@ export const searchFilterKeys: string[] = [
 ];
 const filtersDescription =
   "Narrow by session or message fields. Each key takes one value or a list (any of); every key given must hold";
-function filtersSchema<Where extends z.ZodOptional<z.ZodType>>(where: Where) {
+/** The role an agent asks for to read what people typed: messages whose author is PERSON. */
+export const PERSON_ROLE = "PERSON";
+const dayStart = (day: string) => `${day}T00:00:00Z`;
+const dayAfter = (day: string) => {
+  const next = new Date(dayStart(day));
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString();
+};
+/** A time, or a plain date that `at` turns into one end of that UTC day. */
+const dayOrTime = (at: (day: string) => string) =>
+  z.union([
+    z.iso.date().transform(at).pipe(utcDateTimeSchema),
+    utcDateTimeSchema,
+  ]);
+/** The filters an agent gives in its own words: a first name, a plain date, a person's messages. */
+const agentFilterShape = {
+  ...filterShape,
+  user_email: filter(z.string().trim().min(1))
+    .optional()
+    .describe("Sessions run by these members: email or first name"),
+  role: filter(z.enum([...messageRoleSchema.options, PERSON_ROLE]))
+    .optional()
+    .describe(
+      "Messages with these roles; PERSON is what someone typed, USER also what agents and the harness sent",
+    ),
+  since: filter(dayOrTime(dayStart)).optional(),
+  until: filter(dayOrTime(dayAfter)).optional(),
+};
+/** The same filters as the catalog shows them: a date or time is text with one description. */
+const toolFilterShape = {
+  ...agentFilterShape,
+  ingest_api_key_id: filterShape.ingest_api_key_id.describe(
+    "Sessions uploaded with these ingest API keys (key id, exact)",
+  ),
+  since: filter(z.string())
+    .optional()
+    .describe(
+      "Messages from this UTC date (2026-08-01) or time (2026-08-01T09:00:00Z) on",
+    ),
+  until: filter(z.string())
+    .optional()
+    .describe("Messages to the end of this UTC date, or before this time"),
+};
+function filtersSchema<
+  Shape extends z.ZodRawShape,
+  Where extends z.ZodOptional<z.ZodType>,
+>(shape: Shape, where: Where) {
   return z
     .strictObject(
-      { ...filterShape, where },
+      { ...shape, where },
       {
         error: (issue) =>
           issue.code === "unrecognized_keys"
@@ -196,14 +243,13 @@ function filtersSchema<Where extends z.ZodOptional<z.ZodType>>(where: Where) {
     )
     .describe(filtersDescription);
 }
-export const searchFiltersSchema = filtersSchema(
-  z
-    .array(searchConditionSchema)
-    .min(1)
-    .max(10)
-    .optional()
-    .describe(whereDescription),
-);
+const whereSchema = z
+  .array(searchConditionSchema)
+  .min(1)
+  .max(10)
+  .optional()
+  .describe(whereDescription);
+export const searchFiltersSchema = filtersSchema(filterShape, whereSchema);
 /**
  * The condition shape advertised in the MCP catalog: one object instead of four
  * discriminated variants, so `tools/list` stays inside its budget (§8.2). Calls are still
@@ -214,14 +260,12 @@ export const searchConditionToolSchema = z.strictObject({
   op: z
     .enum(searchConditionSchema.options.map((option) => option.shape.op.value))
     .describe(
-      "eq: exact, case-sensitive, null matches missing; contains and starts_with: literal, case-insensitive; exists: non-null, takes no value",
+      "eq is exact and null matches missing; contains and starts_with are literal and ignore case; exists takes no value",
     ),
   path: z
     .array(z.string())
     .optional()
-    .describe(
-      "JSON keys or array positions inside tool_input; only with field tool_input",
-    ),
+    .describe("JSON keys or array positions, only with field tool_input"),
   // A bounded string keeps the union rendered as anyOf branches (one type each), which
   // Gemini's function-declaration schema accepts; a bare primitive union flattens to a type array.
   value: z
@@ -230,13 +274,32 @@ export const searchConditionToolSchema = z.strictObject({
     .describe("Text for text fields; any JSON primitive for a tool_input path"),
 });
 export const searchToolFiltersSchema = filtersSchema(
+  toolFilterShape,
   z
     .array(searchConditionToolSchema)
     .min(1)
     .max(10)
     .optional()
-    .describe(whereDescription),
+    .describe(
+      "Up to 10 extra conditions that must all hold, on a message or its session",
+    ),
 );
+const queryField = z
+  .string()
+  .describe(
+    "Words to find; every word must appear (English stems match). May be empty when a filter is given",
+  );
+/** A call names words or a filter; with neither it would ask for everything. */
+const namesSomething = (input: {
+  query: string;
+  filters: Record<string, unknown>;
+}) =>
+  input.query.trim().length > 0 ||
+  Object.values(input.filters).some((value) => value !== undefined);
+const namesNothing = {
+  path: ["query"],
+  error: "Enter a search query or choose a filter.",
+};
 export function createSearchInputSchema(
   defaults: { context: number; limit: number } = { context: 1, limit: 5 },
 ) {
@@ -246,11 +309,7 @@ export function createSearchInputSchema(
   limit.parse(defaults.limit);
   return z
     .strictObject({
-      query: z
-        .string()
-        .describe(
-          "Words to find; every word must appear (English stems match). May be empty when a filter is given",
-        ),
+      query: queryField,
       filters: searchFiltersSchema.default({}).describe(filtersDescription),
       context: context
         .default(defaults.context)
@@ -264,29 +323,44 @@ export function createSearchInputSchema(
         "Cursor from the previous page; null for the first page",
       ),
     })
-    .refine(
-      (input) =>
-        input.query.trim().length > 0 ||
-        Object.values(input.filters).some((value) => value !== undefined),
-      {
-        path: ["query"],
-        error: "Enter a search query or choose a filter.",
-      },
-    );
+    .refine(namesSomething, namesNothing);
 }
 export const searchInputSchema = createSearchInputSchema();
-/**
- * What the `search` tool advertises: the compact condition shape and no `context`
- * (ADR 0113). Calls are also parsed with the strict schema.
- */
-export const searchToolInputSchema = z.strictObject({
-  query: searchInputSchema.shape.query,
-  filters: searchToolFiltersSchema.default({}).describe(filtersDescription),
-  limit: searchInputSchema.shape.limit.describe(
-    "Sessions per page; matches per page when filters.session_id is set",
-  ),
-  cursor: searchInputSchema.shape.cursor,
-});
+/** Rows an empty query lists on a page when the call names no limit (ADR 0119). */
+export const LISTED_SESSIONS = 20;
+/** The input of the `search` tool around one rendering of its filters. */
+const agentInputSchema = <Filters extends z.ZodType>(filters: Filters) =>
+  z.strictObject({
+    query: queryField.describe(
+      "Words to find; every word must appear (English stems match). Empty lists the sessions with messages the filters match, latest first",
+    ),
+    filters,
+    include_subagents: z
+      .boolean()
+      .optional()
+      .describe(
+        "Empty query only: list subagent runs too, or only the runs of filters.session_id",
+      ),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(50)
+      .optional()
+      .describe(
+        `Results per page; ${String(LISTED_SESSIONS)} by default for an empty query`,
+      ),
+    cursor: searchInputSchema.shape.cursor,
+  });
+/** What the `search` tool advertises (ADR 0113): the input below in fewer bytes. */
+export const searchToolInputSchema = agentInputSchema(
+  searchToolFiltersSchema.default({}).describe(filtersDescription),
+);
+/** What a call of the `search` tool is parsed with; plain dates come out as UTC times. */
+export const agentSearchInputSchema = agentInputSchema(
+  filtersSchema(agentFilterShape, whereSchema).default({}),
+).refine(namesSomething, namesNothing);
+export type AgentSearchInput = z.output<typeof agentSearchInputSchema>;
 export const searchMessageSchema = z.strictObject({
   seq: nonnegativeIntegerSchema.describe(catalogDescription("messages", "seq")),
   role: messageRoleSchema.describe(catalogDescription("messages", "role")),
@@ -426,13 +500,18 @@ const agentMatchSchema = z.strictObject({
     .optional()
     .describe("When the message was written, YYYY-MM-DD HH:MM in UTC"),
   role: searchMessageSchema.shape.role,
+  author: messageAuthorSchema
+    .optional()
+    .describe("Who wrote a USER message; absent for every other"),
   tool_name: z
     .string()
     .optional()
     .describe(catalogDescription("messages", "tool_name")),
   excerpt: z
     .string()
-    .describe("Text around the match, with … where it was cut"),
+    .describe(
+      "The passage with the most search words, with … where it was cut",
+    ),
   offset: nonnegativeIntegerSchema
     .optional()
     .describe(
@@ -455,9 +534,15 @@ const agentSessionIds = {
   session_id: searchBlockSchema.shape.session_id,
   root_session_id: sessionIdSchema
     .optional()
-    .describe("Root of the session tree, when the match is inside a subagent"),
+    .describe("Root of the session tree, when the session is not its own root"),
+  copies_hidden: nonnegativeIntegerSchema
+    .optional()
+    .describe("Copies of this work, such as forks, that share this row"),
 };
-/** One session of an agent's result: its best match, or its matches when the call named sessions. */
+/**
+ * One row of an agent's result: a piece of work with its best match, a named session with
+ * its matches, or a listed session (ADR 0119).
+ */
 export const agentSearchRowSchema = z.union([
   z.strictObject({
     ...agentSession,
@@ -470,18 +555,54 @@ export const agentSearchRowSchema = z.union([
     matches: z.array(agentMatchSchema).min(1),
     ...agentSessionIds,
   }),
+  z.strictObject({
+    ...agentSession,
+    active: z
+      .string()
+      .describe("UTC time of the first and last message the filters match"),
+    started: z
+      .string()
+      .optional()
+      .describe("UTC day the session started, when that is an earlier one"),
+    message_count: nonnegativeIntegerSchema.describe(
+      "Messages the filters match",
+    ),
+    ...agentSessionIds,
+  }),
 ]);
+const hiddenCount = nonnegativeIntegerSchema.positive().optional();
 const agentPage = {
   note: z
     .string()
     .describe("How to read this page and, when it falls short, what to try"),
+  hidden: z
+    .strictObject({
+      subagent_runs: hiddenCount.describe(
+        "Subagent runs the filters match that the list leaves out",
+      ),
+      empty_sessions: hiddenCount.describe(
+        "Sessions the filters match in which the model never answered",
+      ),
+      messages_not_by_person: hiddenCount.describe(
+        "Matching USER messages that role PERSON leaves out",
+      ),
+    })
+    .optional()
+    .describe("What matched and is not in results; absent when nothing is"),
   link: z
     .string()
     .optional()
     .describe(
-      "Dashboard address of a match: fill in its {session_id} and {seq}",
+      "Dashboard address of a row: fill in its {session_id} and, for a match, {seq}",
     ),
   results: z.array(agentSearchRowSchema),
+  active_on_this_machine: z
+    .array(z.strictObject({ title: z.string(), session_id: sessionIdSchema }))
+    .min(1)
+    .optional()
+    .describe(
+      "Other sessions active now on the machine this key belongs to, latest first; one may be the caller's own",
+    ),
   cursor: z
     .string()
     .optional()
@@ -494,7 +615,9 @@ const agentPage = {
 export const agentSearchOutputSchema = z.discriminatedUnion("complete", [
   z.strictObject({
     complete: z.literal(true),
-    total_sessions: searchTotalSchema.shape.sessions,
+    total_sessions: nonnegativeIntegerSchema.describe(
+      "Rows across every page: pieces of work, or sessions when the call named them",
+    ),
     ...agentPage,
   }),
   z.strictObject({ complete: z.literal(false), ...agentPage }),

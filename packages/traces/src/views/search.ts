@@ -39,6 +39,34 @@ function normalizeTokenSql(token: string): string {
   );
 }
 
+/** What ClickHouse's `tokens()` splits text into: runs of ASCII letters, digits and non-ASCII. */
+const SEARCH_TOKEN = /[A-Za-z0-9\u0080-\uffff]+/g;
+const inflectionPatterns = englishInflectionRules.map(
+  ([pattern, replacement]) =>
+    [new RegExp(pattern), replacement.replaceAll("\\", "$")] as const,
+);
+/**
+ * The tokens of a text as the index holds them, each with its place in the text, so an
+ * excerpt finds the words that matched and not only the words as the query spelled them.
+ */
+export function* searchTokens(
+  text: string,
+): Generator<{ term: string; start: number; end: number }, void> {
+  const terms = new Map<string, string>();
+  for (const match of text.matchAll(SEARCH_TOKEN)) {
+    const [token] = match;
+    let term = terms.get(token);
+    if (term === undefined) {
+      term = inflectionPatterns.reduce(
+        (value, [pattern, replacement]) => value.replace(pattern, replacement),
+        token.toLowerCase(),
+      );
+      terms.set(token, term);
+    }
+    yield { term, start: match.index, end: match.index + token.length };
+  }
+}
+
 /** Lowercase tokens with their inflections normalized, joined for the text index. */
 export function searchTermsSql(expression: string): string {
   return `arrayStringConcat(arrayMap(token -> ${normalizeTokenSql("token")},tokens(lowerUTF8(${expression}))),' ')`;

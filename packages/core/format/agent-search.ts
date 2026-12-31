@@ -1,5 +1,5 @@
-import { contentSliceBytes } from "../schemas/get.js";
 import { responseBytes } from "../schemas/common.js";
+import type { MessageAuthor } from "../metadata/author.js";
 import type {
   AgentSearchOutput,
   AgentSearchRow,
@@ -8,7 +8,7 @@ import type {
 } from "../schemas/search.js";
 import type { Formatted } from "./index.js";
 
-/** Past this many matching sessions a page suggests narrowing the search. */
+/** Past this many rows a page suggests narrowing the search. */
 const BROAD_SEARCH_SESSIONS = 500;
 type Hit = SearchBlock["messages"][number];
 
@@ -26,6 +26,56 @@ export function activeDays(startedAt: string, lastActivityAt: string): string {
 /** The dashboard address of a message, with the parts a reader fills in left in braces. */
 export const messageLink = (publicUrl: string, sessionId = "{session_id}") =>
   `${publicUrl}/app/sessions/${sessionId}#{seq}`;
+/** What a search that ran out of time covered: the newest `searched` of `sessions`. */
+export interface SearchCoverage {
+  searched: number;
+  sessions: number;
+  /** Last activity of the newest and the oldest session covered. */
+  newest: string;
+  oldest: string;
+}
+/** What an agent's result says about any page, whichever rows it holds. */
+export interface AgentPageDetails {
+  /** Null when the search covered every session. */
+  coverage: SearchCoverage | null;
+  /** Matching USER messages left out by role PERSON, and those of them with no known author. */
+  notByPerson: { left_out: number; unknown: number };
+  activeHere: readonly { title: string | null; session_id: string }[];
+}
+/** What an agent reads of a query's result beside the rows the dashboard also shows. */
+export interface AgentSearchDetails extends AgentPageDetails {
+  /** Who wrote each USER hit, by `hitKey`. */
+  authors: ReadonlyMap<string, MessageAuthor>;
+  /** Copies merged into a session's row, by session id. */
+  copies: ReadonlyMap<string, number>;
+}
+export const hitKey = (sessionId: string, seq: number) =>
+  `${sessionId}:${String(seq)}`;
+/** A session as a list row, with its first and last matching message. */
+export interface ListedSession {
+  title: string | null;
+  user_email: string;
+  first: string;
+  last: string;
+  started_at: string;
+  message_count: number;
+  branch: string | null;
+  session_id: string;
+  root_session_id: string;
+  copies: number;
+}
+export interface AgentListing extends AgentPageDetails {
+  sessions: readonly ListedSession[];
+  total: number;
+  hidden: { subagent_runs: number; empty_sessions: number };
+  /** Whether the list leaves subagent runs out. */
+  runsHidden: boolean;
+  /** What to try when nothing matches; null otherwise. */
+  next: string | null;
+  cursor: string | null;
+}
+
+const titled = (title: string | null) => title ?? "Untitled session";
 
 /** An excerpt with its cut ends marked, so a mid-JSON fragment reads as one. */
 export function excerptText({ content, content_range: range }: Hit): string {
@@ -33,29 +83,45 @@ export function excerptText({ content, content_range: range }: Hit): string {
     ? `${range.start > 0 ? "…" : ""}${content}${range.end < range.total ? "…" : ""}`
     : content;
 }
-function match(hit: Hit) {
+function match(hit: Hit, author: MessageAuthor | undefined) {
   const range = hit.content_range;
   return {
     seq: hit.seq,
     ...(hit.timestamp ? { at: minute(hit.timestamp) } : {}),
     role: hit.role,
+    ...(author ? { author } : {}),
     ...(hit.tool_name ? { tool_name: hit.tool_name } : {}),
     excerpt: excerptText(hit),
-    ...(range && range.total > contentSliceBytes(responseBytes.read, hit.kind)
+    ...(range && range.total > responseBytes.read
       ? { offset: range.start }
       : {}),
+  };
+}
+function sessionIds(
+  session: Pick<SearchBlock, "session_id" | "root_session_id">,
+  copies: number,
+) {
+  return {
+    session_id: session.session_id,
+    ...(session.root_session_id === session.session_id
+      ? {}
+      : { root_session_id: session.root_session_id }),
+    ...(copies > 0 ? { copies_hidden: copies } : {}),
   };
 }
 function row(
   block: SearchBlock,
   hits: readonly Hit[],
+  details: AgentSearchDetails,
   namedSessions: boolean,
 ): AgentSearchRow[] {
   const [best] = hits;
   if (!best) return [];
+  const shown = (hit: Hit) =>
+    match(hit, details.authors.get(hitKey(block.session_id, hit.seq)));
   return [
     {
-      title: block.title ?? "Untitled session",
+      title: titled(block.title),
       user_email: block.user_email,
       active: activeDays(block.started_at, block.last_activity_at),
       message_count: block.message_count,
@@ -63,28 +129,122 @@ function row(
       ...(namedSessions
         ? {
             total_matches: block.hits,
-            matches: [...hits].sort((a, b) => a.seq - b.seq).map(match),
+            matches: [...hits].sort((a, b) => a.seq - b.seq).map(shown),
           }
-        : { match: match(best) }),
-      session_id: block.session_id,
-      ...(block.root_session_id === block.session_id
-        ? {}
-        : { root_session_id: block.root_session_id }),
+        : { match: shown(best) }),
+      ...sessionIds(block, details.copies.get(block.session_id) ?? 0),
     },
   ];
 }
-function note(result: SearchOutput): string {
-  if (result.partial)
-    return `This search did not finish: it ran out of time or memory and covered only the ${String(result.partial.sessions_searched)} most recently active sessions that match the filters. ${result.blocks.length ? "More matches may exist" : "It found nothing there, which does not mean nothing exists"}. Add user_email, repo_name, since or until, or use a rarer word.`;
-  if (result.next) return result.next;
-  return `${result.total.sessions > BROAD_SEARCH_SESSIONS ? "Many sessions match; add user_email or since to narrow. " : ""}Times are UTC.`;
+function listedRow(session: ListedSession): AgentSearchRow {
+  const [first, last] = [minute(session.first), minute(session.last)];
+  const end = day(first) === day(last) ? last.slice(11) : last;
+  return {
+    title: titled(session.title),
+    user_email: session.user_email,
+    active: first === last ? first : `${first} to ${end}`,
+    ...(day(session.started_at) < day(session.first)
+      ? { started: day(session.started_at) }
+      : {}),
+    message_count: session.message_count,
+    ...(session.branch ? { branch: session.branch } : {}),
+    ...sessionIds(session, session.copies),
+  };
+}
+/** What a search that did not finish says before anything else. */
+function unfinishedNote(coverage: SearchCoverage, found: boolean): string {
+  const days = `${day(coverage.oldest)} to ${day(coverage.newest)}`;
+  return `This search did not finish: it covered the ${String(coverage.searched)} most recently active of ${String(coverage.sessions)} sessions the filters match, last active ${days}. ${found ? "More matches may exist" : "It found nothing there, which does not mean nothing exists"} in the rest. Narrow since and until to other dates, add user_email or repo_name, or use a rarer word.`;
+}
+function personNote({ left_out, unknown }: AgentPageDetails["notByPerson"]) {
+  return [
+    ...(left_out > 0
+      ? [
+          "hidden.messages_not_by_person counts matching USER messages an agent or the harness wrote; role USER shows them.",
+        ]
+      : []),
+    ...(unknown > 0
+      ? [
+          `${String(unknown)} of them have no recorded author and may be a person's.`,
+        ]
+      : []),
+  ];
+}
+function searchNote(result: SearchOutput, details: AgentPageDetails): string {
+  return [
+    ...(details.coverage
+      ? [unfinishedNote(details.coverage, result.blocks.length > 0)]
+      : result.next
+        ? [result.next]
+        : [
+            ...(result.total.sessions > BROAD_SEARCH_SESSIONS
+              ? ["Many sessions match; add user_email or since to narrow."]
+              : []),
+            "Times are UTC.",
+          ]),
+    ...personNote(details.notByPerson),
+  ].join(" ");
+}
+function listNote(listing: AgentListing): string {
+  return [
+    ...(listing.coverage
+      ? [unfinishedNote(listing.coverage, listing.sessions.length > 0)]
+      : listing.next
+        ? [listing.next]
+        : []),
+    ...(listing.sessions.length
+      ? [
+          "Latest first. Times are UTC. active and message_count cover only the messages the filters match.",
+        ]
+      : listing.total === 0 &&
+          listing.hidden.subagent_runs + listing.hidden.empty_sessions > 0
+        ? ["Every session the filters match is hidden."]
+        : []),
+    ...(listing.runsHidden && listing.hidden.subagent_runs > 0
+      ? ["include_subagents: true lists subagent runs."]
+      : []),
+    ...personNote(listing.notByPerson),
+  ].join(" ");
+}
+/** The counts that are not zero, or nothing when all are. */
+function hiddenCounts(counts: Record<string, number>) {
+  const hidden = Object.fromEntries(
+    Object.entries(counts).filter(([, count]) => count),
+  );
+  return Object.keys(hidden).length ? { hidden } : {};
+}
+function page(
+  details: AgentPageDetails,
+  total: number,
+  parts: Omit<AgentSearchOutput, "complete" | "active_on_this_machine">,
+): AgentSearchOutput {
+  const { note, hidden, link, results, cursor } = parts;
+  const ordered = {
+    note,
+    ...(hidden ? { hidden } : {}),
+    ...(link && results.length ? { link } : {}),
+    results,
+    ...(details.activeHere.length
+      ? {
+          active_on_this_machine: details.activeHere.map((session) => ({
+            title: titled(session.title),
+            session_id: session.session_id,
+          })),
+        }
+      : {}),
+    ...(cursor === undefined ? {} : { cursor }),
+  };
+  return details.coverage
+    ? { complete: false, ...ordered }
+    : { complete: true, total_sessions: total, ...ordered };
 }
 /**
- * A search result as an agent reads it (ADR 0113): one row per session, best match first,
- * without the empty, repeated and transcript-window fields the dashboard uses.
+ * A query's result as an agent reads it (ADR 0113): one row per piece of work, best match
+ * first, without the empty, repeated and transcript-window fields the dashboard uses.
  */
 export function agentSearchOutput(
   result: SearchOutput,
+  details: AgentSearchDetails,
   options: { publicUrl: string; namedSessions: boolean },
 ): AgentSearchOutput {
   // Hits of one session that are not neighbours arrive as separate blocks.
@@ -95,18 +255,31 @@ export function agentSearchOutput(
     if (session) session.hits.push(...hits);
     else sessions.set(block.session_id, { block, hits });
   }
-  const results = [...sessions.values()].flatMap(({ block, hits }) =>
-    row(block, hits, options.namedSessions),
-  );
-  const page = {
-    note: note(result),
-    ...(results.length ? { link: messageLink(options.publicUrl) } : {}),
-    results,
+  return page(details, result.total.sessions, {
+    note: searchNote(result, details),
+    ...hiddenCounts({ messages_not_by_person: details.notByPerson.left_out }),
+    link: messageLink(options.publicUrl),
+    results: [...sessions.values()].flatMap(({ block, hits }) =>
+      row(block, hits, details, options.namedSessions),
+    ),
     ...(result.cursor === null ? {} : { cursor: result.cursor }),
-  };
-  return result.partial
-    ? { complete: false, ...page }
-    : { complete: true, total_sessions: result.total.sessions, ...page };
+  });
+}
+/** The sessions an empty query lists, as an agent reads them (ADR 0119). */
+export function agentListOutput(
+  listing: AgentListing,
+  options: { publicUrl: string },
+): AgentSearchOutput {
+  return page(listing, listing.total, {
+    note: listNote(listing),
+    ...hiddenCounts({
+      ...listing.hidden,
+      messages_not_by_person: listing.notByPerson.left_out,
+    }),
+    link: `${options.publicUrl}/app/sessions/{session_id}`,
+    results: listing.sessions.map(listedRow),
+    ...(listing.cursor === null ? {} : { cursor: listing.cursor }),
+  });
 }
 /** The text is the same JSON as `structuredContent`, so every client's model reads one shape. */
 export function formatAgentSearch(

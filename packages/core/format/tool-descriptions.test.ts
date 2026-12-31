@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { searchInputSchema } from "../schemas/search.js";
+import { agentSearchInputSchema } from "../schemas/search.js";
 import {
   governingSentence,
   serverInstructions,
@@ -27,7 +27,9 @@ describe("read tool descriptions", () => {
       expect(text).not.toContain(governingSentence);
     }
     // The strict search schema accepts the advertised example as well.
-    expect(searchInputSchema.safeParse(toolExamples.search).success).toBe(true);
+    expect(agentSearchInputSchema.safeParse(toolExamples.search).success).toBe(
+      true,
+    );
     // search is the first call for the questions the product exists for.
     expect(toolDescriptions.search).toMatch(/^Find the earlier sessions/);
     for (const phrase of [
@@ -37,6 +39,8 @@ describe("read tool descriptions", () => {
       "2 to 4 plain words",
       "user_email and since",
       "every word must appear",
+      "one piece of work",
+      "An empty query lists sessions",
     ])
       expect(toolDescriptions.search).toContain(phrase);
     expect(toolDescriptions.get).toMatch(/^Open one session by session_id/);
