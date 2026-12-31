@@ -57,6 +57,28 @@ it.each([
     "WITH x AS (SELECT * FROM sessions) SELECT created_at FROM x",
     "WITH x AS ( SELECT * FROM sessions ) SELECT started_at AS created_at FROM x",
   ],
+  // Another source has a column of the real name, so the replacement says whose it is.
+  [
+    "SELECT message_time FROM messages m JOIN session_observed_commits c ON m.session_id = c.session_id WHERE message_time > now()",
+    "SELECT m.timestamp AS message_time FROM messages AS m INNER JOIN session_observed_commits AS c ON m.session_id = c.session_id WHERE m.timestamp > now()",
+  ],
+  [
+    "SELECT seq FROM messages m WHERE EXISTS (SELECT 1 FROM session_observed_commits WHERE timestamp > message_time)",
+    "SELECT seq FROM messages AS m WHERE exists(( SELECT 1 FROM session_observed_commits WHERE timestamp > m.timestamp ))",
+  ],
+  // A name the query gives another expression, or uses bare for either source, is not taken.
+  [
+    "SELECT s.created_at, toStartOfDay(s.started_at) AS created_at FROM sessions s",
+    "SELECT s.started_at AS `s.created_at`, toStartOfDay(s.started_at) AS created_at FROM sessions AS s",
+  ],
+  [
+    "SELECT s.created_at FROM sessions s JOIN messages m ON m.session_id = s.session_id WHERE created_at > now()",
+    "SELECT s.started_at AS `s.created_at` FROM sessions AS s INNER JOIN messages AS m ON m.session_id = s.session_id WHERE created_at > now()",
+  ],
+  [
+    "SELECT title FROM sessions s WHERE EXISTS (SELECT 1 FROM sessions x JOIN messages m ON m.session_id = x.session_id WHERE created_at > now())",
+    "SELECT title FROM sessions AS s WHERE exists(( SELECT 1 FROM sessions AS x INNER JOIN messages AS m ON m.session_id = x.session_id WHERE created_at > now() ))",
+  ],
   // A correlated subquery reads the outer relation by its alias.
   [
     "SELECT title FROM sessions s WHERE EXISTS (SELECT 1 FROM messages WHERE created_at > s.created_at)",

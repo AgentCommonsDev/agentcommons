@@ -37,7 +37,8 @@ session, which left these gaps:
    harness recorded, because the search corpus holds no receipt time. A message uploaded late
    with an earlier time can therefore still move a row. The cursor also carries whether the
    first page used the session-level matcher of ADR 0081; before this a continuation of such
-   a page used the strict matcher.
+   a page used the strict matcher. That matcher asks what a whole session holds, so later pages
+   read it as of the snapshot time, through `search_messages_session_as_of`.
    Cursors issued by an earlier release are refused as invalid.
 3. **Text by an agent counts one fifth.** A match whose `author` is AGENT has its rank
    multiplied by 0.2. SUMMARY keeps its full weight, because a compaction summary describes
@@ -47,9 +48,14 @@ session, which left these gaps:
    distinct query words, compared after the same inflection rules the index uses. A match in
    USER text names its `author`.
 5. **An unfinished search goes on in batches.** When a first page hits the time or memory
-   limit, the search picks the sessions the dates and filters allow, most recently active
-   first, and reads them 50 at a time, doubling to 1,000, until its time is spent. A batch
-   that meets a limit is read again with a fifth of the sessions, down to one. It is the
+   limit, the search picks the sessions the filters allow, most recently active
+   first, and reads them 50 at a time, doubling to 1,000, until its time is spent. `since`
+   leaves out sessions last active before it, because a message is received after it is
+   written. `until` leaves out none: a copied or resumed session can hold messages older than
+   its start, so sessions that started later are only read last, and the search is complete
+   when they too were read. A batch that meets a limit is read again with a fifth of the
+   sessions, down to one. A piece of work larger than a batch is read in parts whose results
+   are joined into its one row. It is the
    same read as the first attempt, under one 6.5 second budget: at most 3.5 seconds go to the
    whole search and one second is kept for the rows. A later page has to cover everything, so
    its whole search keeps the reader's full time. `note` says how many sessions were covered
@@ -63,7 +69,9 @@ session, which left these gaps:
    for a member excludes anyone known only through private sessions. `role: "PERSON"` means
    `author = 'PERSON'`, and `hidden.messages_not_by_person` counts the USER matches it left
    out. For a session projected before authors were stored, the shared rule in
-   `packages/core/metadata/author.ts` judges up to 1,000 of its turns when it is asked.
+   `packages/core/metadata/author.ts` judges up to 1,000 of its turns when it is asked, and up to 1,000 in each batch of an unfinished search. With embeddings it also judges the
+   1,000 nearest in meaning. Embeddings rank the messages left out apart from the kept ones, so they
+   take no place from them.
 7. **An empty query is a list.** It returns the work with messages in the dates asked for,
    latest first, 20 a page. `active` and `message_count` cover those messages only, and
    `started` is given when the session began on an earlier day. Subagent runs and sessions

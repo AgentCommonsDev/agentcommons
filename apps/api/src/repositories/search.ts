@@ -99,8 +99,8 @@ const foundRowSchema = z.object({
   time: z.string().nullable(),
   /** Matching messages of the row's session. */
   hits: count,
-  /** Copies of the work beside the one shown. */
-  copies: count,
+  /** The copies of the row's work that matched, the one shown among them. */
+  copies: z.array(z.uuid()),
   /** First matching message of a listed session. */
   first: z.string().nullable(),
 });
@@ -172,8 +172,12 @@ const snapshotSql = (after: SearchPosition | null, params: Parameters) =>
     : [];
 
 /** The text matcher over a query parameter; the relaxed one matches by session (ADR 0081). */
-const matcherSql = (scan: TextScan, query: string) =>
-  `api_ro.${scan.relaxed ? "search_messages_session" : "search_messages"}(q=${query})`;
+function matcherSql(scan: TextScan, query: string, params: Parameters): string {
+  if (!scan.relaxed) return `api_ro.search_messages(q=${query})`;
+  return scan.after?.as_of
+    ? `api_ro.search_messages_session_as_of(q=${query},as_of=${time(scan.after.as_of, params)})`
+    : `api_ro.search_messages_session(q=${query})`;
+}
 function textCandidatesSql(
   scan: TextScan,
   query: string,
@@ -182,22 +186,24 @@ function textCandidatesSql(
 ): string {
   const person = personSql(scan.person, params);
   const extra = [...person.read, ...snapshotSql(scan.after, params)];
-  const matcher = matcherSql(scan, query);
+  const matcher = matcherSql(scan, query, params);
   const fields = `m.message_id AS message_id,m.session_id AS session_id,m.seq AS seq,m.message_time AS time,if(ifNull(m.author='AGENT',false),${String(AGENT_RANK_WEIGHT)},1.0) AS weight,${person.kept} AS kept,${person.unjudged} AS unjudged`;
   const matches = `SELECT ${fields},m.rank AS lexical_rank FROM ${corpusSql(scan, matcher, extra, sessions, `(SELECT session_id FROM ${matcher})`)}`;
   if (!scan.vector)
     return `SELECT session_id,seq,time,kept,unjudged,lexical_rank*weight AS rank FROM (${matches})`;
+  // Messages a PERSON filter leaves out, and those it cannot judge yet, are each ranked
+  // apart, so they take no kept one's place and an unjudged one is always counted.
   return `WITH lexical_matches AS (${matches}), eligible AS MATERIALIZED (
       SELECT ${fields} FROM ${corpusSql(scan, "api_ro.search_corpus", ["m.searchable", ...extra], sessions)}
     ), lexical AS (
       SELECT message_id,row_number() OVER(ORDER BY lexical_rank DESC,session_id,seq) AS position FROM lexical_matches
     ), vector_candidates AS (
-      SELECT c.message_id AS message_id,e.session_id AS session_id,min(cosineDistance(c.embedding,${params.add(scan.vector, "Array(Float32)")})) AS distance
-      FROM api_ro.message_chunks c JOIN eligible e ON e.message_id=c.message_id GROUP BY c.message_id,e.session_id
+      SELECT c.message_id AS message_id,e.session_id AS session_id,e.kept AS kept,e.unjudged AS unjudged,min(cosineDistance(c.embedding,${params.add(scan.vector, "Array(Float32)")})) AS distance
+      FROM api_ro.message_chunks c JOIN eligible e ON e.message_id=c.message_id GROUP BY c.message_id,e.session_id,e.kept,e.unjudged
     ), vector_sessions AS (
-      SELECT *,row_number() OVER(PARTITION BY session_id ORDER BY distance,message_id) AS per_session FROM vector_candidates
+      SELECT *,row_number() OVER(PARTITION BY session_id,kept,unjudged ORDER BY distance,message_id) AS per_session FROM vector_candidates
     ), semantic AS (
-      SELECT message_id,row_number() OVER(ORDER BY distance,message_id) AS position FROM vector_sessions WHERE per_session<=3 ORDER BY position LIMIT 500
+      SELECT message_id,row_number() OVER(PARTITION BY kept,unjudged ORDER BY distance,message_id) AS position FROM vector_sessions WHERE per_session<=3 ORDER BY position LIMIT 500 BY kept,unjudged
     ), fused AS (
       SELECT message_id,sum(score) AS score FROM (
         SELECT message_id,1.0/(60+position) AS score FROM lexical
@@ -214,11 +220,25 @@ function textCandidatesSql(
 const PLACES = `places AS MATERIALIZED (
     SELECT session_id,root_session_id,ifNull(parent_relation IN ${RUN_RELATIONS},false) AS is_run FROM api_ro.session_places
   ), authors AS MATERIALIZED (
-    SELECT session_id,user_id,copy_key,assistant_message_count FROM api_ro.session_authors WHERE session_id IN (SELECT session_id FROM per_session UNION ALL SELECT root_session_id FROM places)
+    SELECT session_id,user_id,copy_key,assistant_message_count FROM api_ro.session_authors WHERE session_id IN (SELECT session_id FROM per_session UNION ALL SELECT root_session_id FROM places WHERE session_id IN (SELECT session_id FROM per_session))
   )`;
 /** The work a session belongs to: copies share the copy key of their root, which `r` names. */
 const workSql = (root: string) => `coalesce(r.copy_key,toString(${root}))`;
 const WORK = workSql("l.root_session_id");
+/**
+ * What the sessions of one row share: their work when rows are work, else the session
+ * itself. A list with runs gives each run a row and the rest a row for their work.
+ */
+function rowKeySql(
+  scan: TextScan | ListScan,
+  s: { session: string; work: string; isRun: string },
+): string {
+  const own = `toString(${s.session})`;
+  if ("query" in scan) return scan.rows.of === "work" ? s.work : own;
+  if (scan.scope === "named") return own;
+  return scan.scope === "work" ? s.work : `if(${s.isRun},${own},${s.work})`;
+}
+const PLACED = { session: "p.session_id", work: WORK, isRun: "l.is_run" };
 /** The copy of the work a session belongs to: a run belongs to the session that started it. */
 const COPY = "if(l.is_run,l.root_session_id,p.session_id)";
 const PLACED_JOINS =
@@ -258,10 +278,9 @@ export function textPageSql(
   const best = scan.rows.of === "work" ? 1 : scan.rows.hits;
   const boost = `if(user_id!=${params.add(scan.callerId)} AND user_id!='',${String(TEAMMATE_RANK_BOOST)},1.0)`;
   const after = scan.after;
-  const [key, copy, joins] = work
-    ? [WORK, COPY, PLACED_JOINS]
+  const [copy, joins] = work
+    ? [COPY, PLACED_JOINS]
     : [
-        "toString(p.session_id)",
         "p.session_id",
         "LEFT JOIN (SELECT session_id,user_id FROM api_ro.session_authors WHERE session_id IN (SELECT session_id FROM per_session)) a ON a.session_id=p.session_id",
       ];
@@ -272,11 +291,11 @@ export function textPageSql(
       ctes: `candidates AS (${candidates}), per_session AS MATERIALIZED (
           SELECT session_id,groupArraySortedIf(${String(best)})((-rank,seq,time),kept) AS best,countIf(kept) AS hits,countIf(NOT kept) AS others,countIf(unjudged) AS unjudged,max(time) AS latest FROM candidates GROUP BY session_id
         ), ${work ? `${PLACES}, ` : ""}placed AS MATERIALIZED (
-          SELECT p.session_id AS session_id,p.best AS best,p.hits AS hits,p.others AS others,p.unjudged AS unjudged,p.latest AS latest,p.hits>0 AS shown,false AS hidden_run,false AS hidden_empty,ifNull(a.user_id,'') AS user_id,${key} AS work,${copy} AS copy FROM per_session p ${joins}
+          SELECT p.session_id AS session_id,p.best AS best,p.hits AS hits,p.others AS others,p.unjudged AS unjudged,p.latest AS latest,p.hits>0 AS shown,false AS hidden_run,false AS hidden_empty,ifNull(a.user_id,'') AS user_id,${rowKeySql(scan, PLACED)} AS work,${copy} AS copy FROM per_session p ${joins}
         )`,
       rows: `SELECT session_id,seq,rank,time,hits,copies,NULL AS first FROM (
           SELECT session_id,work,tupleElement(b,2) AS seq,-tupleElement(b,1)*${boost} AS rank,tupleElement(b,3) AS time,hits,copies FROM (
-            SELECT *,uniqExact(copy) OVER (PARTITION BY work)-1 AS copies FROM placed WHERE shown
+            SELECT *,groupUniqArray(copy) OVER (PARTITION BY work) AS copies FROM placed WHERE shown
           ) ARRAY JOIN best AS b ORDER BY ${RANKED_ORDER}${work ? " LIMIT 1 BY work" : ""})`,
       order: RANKED_ORDER,
       continuation:
@@ -330,7 +349,7 @@ export function browsePageSql(
       ctes: `candidates AS (${timedCandidatesSql(scan, ids, ["m.kind!='THINKING'"], params)}), placed AS MATERIALIZED (
           SELECT *,hits>0 AS shown,false AS hidden_run,false AS hidden_empty,toString(session_id) AS work FROM (${TIMED_SESSIONS})
         )`,
-      rows: "SELECT session_id,last_seq AS seq,NULL AS rank,time,hits,0 AS copies,first FROM placed WHERE shown",
+      rows: "SELECT session_id,last_seq AS seq,NULL AS rank,time,hits,[session_id] AS copies,first FROM placed WHERE shown",
       order: TIMED_ORDER,
       continuation: timedContinuation(scan.after, params),
       limit: params.add(scan.limit + 1, "UInt32"),
@@ -354,18 +373,12 @@ export function listPageSql(
   const empty = named
     ? "false"
     : `(NOT ${run} AND ifNull(a.assistant_message_count=0,false))`;
-  const key =
-    scan.scope === "work"
-      ? WORK
-      : named
-        ? "toString(p.session_id)"
-        : `if(l.is_run,toString(p.session_id),${WORK})`;
   return {
     sql: pageSql({
       ctes: `candidates AS (${timedCandidatesSql(scan, ids, [], params)}), per_session AS MATERIALIZED (${TIMED_SESSIONS}), ${PLACES}, placed AS MATERIALIZED (
-          SELECT p.session_id AS session_id,p.last_seq AS last_seq,p.time AS time,p.first AS first,p.hits AS hits,p.others AS others,p.unjudged AS unjudged,p.latest AS latest,p.hits>0 AND ${run} AS hidden_run,p.hits>0 AND ${empty} AS hidden_empty,p.hits>0 AND NOT ${run} AND NOT ${empty} AS shown,${key} AS work FROM per_session p ${PLACED_JOINS}
+          SELECT p.session_id AS session_id,p.last_seq AS last_seq,p.time AS time,p.first AS first,p.hits AS hits,p.others AS others,p.unjudged AS unjudged,p.latest AS latest,p.hits>0 AND ${run} AS hidden_run,p.hits>0 AND ${empty} AS hidden_empty,p.hits>0 AND NOT ${run} AND NOT ${empty} AS shown,${rowKeySql(scan, PLACED)} AS work FROM per_session p ${PLACED_JOINS}
         )`,
-      rows: `SELECT session_id,last_seq AS seq,NULL AS rank,time,hits,count() OVER (PARTITION BY work)-1 AS copies,first FROM placed WHERE shown ORDER BY ${TIMED_ORDER} LIMIT 1 BY work`,
+      rows: `SELECT session_id,last_seq AS seq,NULL AS rank,time,hits,groupArray(session_id) OVER (PARTITION BY work) AS copies,first FROM placed WHERE shown ORDER BY ${TIMED_ORDER} LIMIT 1 BY work`,
       order: TIMED_ORDER,
       continuation: timedContinuation(scan.after, params),
       limit: params.add(scan.limit + 1, "UInt32"),
@@ -424,74 +437,101 @@ const PICKED_SESSIONS = 10_000;
 const CLOCK_SLACK = "INTERVAL 1 DAY";
 const pickedSchema = z.object({
   session_id: z.uuid(),
-  work: z.string(),
+  /** What the sessions of one row share. */
+  row_key: z.string(),
   last_activity_at: z.string(),
   sessions: count,
 });
 export type PickedSession = z.infer<typeof pickedSchema>;
 /**
- * The sessions a search covers, newest first and those of one piece of work together, for a
- * search that has to go through them in batches (§7.5). The dates bound the sessions, so a
- * search of one old week starts in that week. `sessions` counts all of them on every row.
+ * The sessions a search covers, newest first and those of one row together, for a search
+ * that has to go through them in batches (§7.5). No message is newer than its session's last
+ * activity, so `since` leaves the older sessions out. A session can hold messages from before
+ * it started, copied or resumed from another, so `until` only puts those that started later
+ * at the end. `sessions` counts all of them on every row.
  */
 export async function pickSessions(
   client: TraceReadClient,
-  scan: Pick<SearchScan, "filter" | "params">,
+  scan: TextScan | ListScan,
   dates: Pick<SearchFilters, "since" | "until">,
   timeoutMs: number,
 ): Promise<PickedSession[]> {
   const params = scan.params.fork();
   const bound = "parseDateTime64BestEffort(bound,6,'UTC')";
+  const [started = "true"] = inBounds(
+    dates.until,
+    `s.started_at<${bound}+${CLOCK_SLACK}`,
+    params,
+  );
   // Without a session filter, control alone says which sessions there are and when.
   const relation = scan.filter.session.length
     ? "session_details"
     : "session_places";
   const { rows } = await client.query(
     `WITH picked AS MATERIALIZED (
-      SELECT s.session_id AS session_id,s.root_session_id AS root_session_id,s.last_activity_at AS last_activity_at FROM api_ro.${relation} s WHERE ${andSql(
+      SELECT s.session_id AS session_id,s.root_session_id AS root_session_id,s.last_activity_at AS last_activity_at,s.root_session_id!=s.session_id AND ifNull(s.parent_relation IN ${RUN_RELATIONS},false) AS is_run,${started} AS in_dates FROM api_ro.${relation} s WHERE ${andSql(
         [
           ...scan.filter.session,
+          // An administrator's details keep the emptied header of a purged session.
+          ...(relation === "session_details" ? ["s.purged_at IS NULL"] : []),
           ...inBounds(
             dates.since,
             `s.last_activity_at>=${bound}-${CLOCK_SLACK}`,
             params,
           ),
-          ...inBounds(
-            dates.until,
-            `s.started_at<${bound}+${CLOCK_SLACK}`,
-            params,
-          ),
         ],
       )}
-    ) SELECT p.session_id AS session_id,${workSql("p.root_session_id")} AS work,p.last_activity_at AS last_activity_at,count() OVER () AS sessions
+    ) SELECT p.session_id AS session_id,${rowKeySql(scan, { session: "p.session_id", work: workSql("p.root_session_id"), isRun: "p.is_run" })} AS row_key,p.last_activity_at AS last_activity_at,count() OVER () AS sessions
     FROM picked p LEFT JOIN (SELECT session_id,copy_key FROM api_ro.session_authors WHERE session_id IN (SELECT root_session_id FROM picked)) r ON r.session_id=p.root_session_id
-    ORDER BY max(p.last_activity_at) OVER (PARTITION BY work) DESC,work,p.last_activity_at DESC,p.session_id LIMIT ${String(PICKED_SESSIONS)}`,
+    ORDER BY max(p.in_dates) OVER (PARTITION BY row_key) DESC,max(p.last_activity_at) OVER (PARTITION BY row_key) DESC,row_key,p.last_activity_at DESC,p.session_id LIMIT ${String(PICKED_SESSIONS)}`,
     params.values,
     { timeoutMs },
   );
   return rows.map((row) => pickedSchema.parse(wireValue(row)));
 }
 
-/** Most turns one search reads to say who wrote them. */
+/** Most turns one search reads to say who wrote them, by words and by meaning each. */
 const JUDGED_TURNS = 1000;
-/** The user turns a scan matches whose author is not recorded, best or latest first. */
+/** The user turns a scan matches whose author is not recorded, the best or latest of them. */
 export async function unjudgedTurns(
   client: TraceReadClient,
   scan: TextScan | ListScan,
+  sessions: readonly string[] | null,
   timeoutMs: number,
 ): Promise<UnjudgedTurn[]> {
   const params = scan.params.fork();
   const text = "query" in scan;
   const matcher = text
-    ? matcherSql(scan, params.add(scan.query))
+    ? matcherSql(scan, params.add(scan.query), params)
     : "api_ro.search_corpus";
+  const ids = sessions ? params.add(sessions, "Array(UUID)") : null;
+  const unjudged = [
+    USER_TURN,
+    "m.author IS NULL",
+    ...snapshotSql(scan.after, params),
+  ];
+  const fields =
+    "m.message_id AS message_id,m.session_id AS session_id,m.seq AS seq";
+  const matches = `SELECT ${fields} FROM ${corpusSql(
+    scan,
+    matcher,
+    unjudged,
+    ids,
+    text ? `(SELECT session_id FROM ${matcher})` : undefined,
+  )} ORDER BY ${text ? "m.rank" : "m.message_time"} DESC,message_id LIMIT ${String(JUDGED_TURNS)}`;
+  const nearest =
+    text && scan.vector
+      ? `SELECT e.message_id AS message_id,e.session_id AS session_id,e.seq AS seq FROM api_ro.message_chunks c JOIN (SELECT ${fields} FROM ${corpusSql(
+          scan,
+          "api_ro.search_corpus",
+          ["m.searchable", ...unjudged],
+          ids,
+        )}) e ON e.message_id=c.message_id GROUP BY message_id,session_id,seq ORDER BY min(cosineDistance(c.embedding,${params.add(scan.vector, "Array(Float32)")})),message_id LIMIT ${String(JUDGED_TURNS)}`
+      : null;
   const { rows } = await client.query(
-    `SELECT m.message_id AS message_id,m.session_id AS session_id,m.seq AS seq FROM ${corpusSql(
-      scan,
-      matcher,
-      [USER_TURN, "m.author IS NULL", ...snapshotSql(scan.after, params)],
-      null,
-    )} ORDER BY ${text ? "m.rank" : "m.message_time"} DESC,message_id LIMIT ${String(JUDGED_TURNS)}`,
+    nearest
+      ? `SELECT DISTINCT message_id,session_id,seq FROM ((${matches}) UNION ALL (${nearest}))`
+      : matches,
     params.values,
     { timeoutMs },
   );
@@ -529,7 +569,7 @@ export async function sessionRuns(
       children: Prisma.sql`s.parent_relation IN ${Prisma.raw(RUN_RELATIONS)}`,
     })}
     SELECT s.id FROM public.trace_session_control s
-    WHERE s.organization_id=${caller.organizationId} AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND cardinality(d.path)>1)
+    WHERE s.organization_id=${caller.organizationId} AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND d.below)
     ORDER BY s.started_at DESC,s.id LIMIT ${limit}`;
   return rows.map((row) => row.id);
 }

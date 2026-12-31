@@ -714,9 +714,10 @@ export async function sessionTreePage(
 }
 
 /**
- * A recursive `descendants(id,path,visible)` over control: the sessions `roots` picks from
- * alias `s` and every session below them that `children` admits, hidden ones included so
- * that they do not hide what is below them.
+ * A recursive `descendants(id,visible,below)` over control: the sessions `roots` picks from
+ * alias `s` and, with `below`, every session under one of them that `children` admits,
+ * hidden ones included so that they do not hide what is below them. `UNION` drops a row it
+ * already has, so a session under several roots is walked once and a cycle ends.
  */
 export function descendantsSql(
   caller: CallerContext,
@@ -724,16 +725,16 @@ export function descendantsSql(
 ): Prisma.Sql {
   const visible = visibleControlSql(caller);
   return Prisma.sql`descendants AS (
-        SELECT s.id,ARRAY[s.id] path,${visible} visible FROM public.trace_session_control s
+        SELECT s.id,${visible} visible,false below FROM public.trace_session_control s
         WHERE s.organization_id=${caller.organizationId} AND ${roots}
-        UNION ALL SELECT s.id,d.path||s.id,${visible} visible FROM public.trace_session_control s JOIN descendants d ON s.parent_session_id=d.id
-        WHERE s.organization_id=${caller.organizationId} AND NOT s.id=ANY(d.path) AND ${children}
+        UNION SELECT s.id,${visible},true FROM public.trace_session_control s JOIN descendants d ON s.parent_session_id=d.id
+        WHERE s.organization_id=${caller.organizationId} AND ${children}
       )`;
 }
 /** One control page of a subtree walk; larger than a subtree is deep, small enough to bound one query. */
 const DESCENDANT_PAGE = 500;
 /**
- * The ids of every caller-visible session below any of `rootIds`, each once, in
+ * The ids of every other caller-visible session below any of `rootIds`, each once, in
  * `(started_at,id)` order. Graph traversal reads only compact control, so a hidden middle
  * node does not hide its visible children (the same gap handling the tree endpoint uses). The read is paged with a keyset so one control query never scans an
  * unbounded subtree; the CSV export walks these ids under its own fence per session.
@@ -757,7 +758,7 @@ export async function sessionDescendants(
         children: Prisma.sql`true`,
       })} SELECT s.id session_id,s.started_at::text started_at FROM public.trace_session_control s
       WHERE s.organization_id=${caller.organizationId}
-      AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND cardinality(d.path)>1) AND (${afterTime}::timestamptz IS NULL OR (s.started_at,s.id)>(${afterTime}::timestamptz,${afterId}::uuid))
+      AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND d.below AND NOT d.id=ANY(${[...rootIds]}::uuid[])) AND (${afterTime}::timestamptz IS NULL OR (s.started_at,s.id)>(${afterTime}::timestamptz,${afterId}::uuid))
       ORDER BY s.started_at,s.id LIMIT ${DESCENDANT_PAGE + 1}`;
     for (const row of rows.slice(0, DESCENDANT_PAGE)) ids.push(row.session_id);
     const last = rows[DESCENDANT_PAGE - 1];

@@ -162,7 +162,7 @@ function unfinishedNote(coverage: SearchCoverage, found: boolean): string {
   if (coverage.searched === coverage.sessions)
     return "This search did not finish: no message holds every word, and there was no time to look for sessions that hold them across several messages. Narrow since and until, add user_email or repo_name, or use fewer words.";
   const days = `${day(coverage.oldest)} to ${day(coverage.newest)}`;
-  return `This search did not finish: it covered the ${String(coverage.searched)} most recently active of ${String(coverage.sessions)} sessions the filters match, last active ${days}. ${found ? "More matches may exist" : "It found nothing there, which does not mean nothing exists"} in the rest. Narrow since and until to other dates, add user_email or repo_name, or use a rarer word.`;
+  return `This search did not finish: it covered ${String(coverage.searched)} of the ${String(coverage.sessions)} sessions that may match, last active ${days}. ${found ? "More matches may exist" : "It found nothing there, which does not mean nothing exists"} in the rest. Narrow since and until to other dates, add user_email or repo_name, or use a rarer word.`;
 }
 function personNote({ left_out, unknown }: AgentPageDetails["notByPerson"]) {
   return [

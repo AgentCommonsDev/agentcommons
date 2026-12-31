@@ -42,8 +42,10 @@ The `get` tool took a full session id, a range and kinds, and answered with the 
      cut, since nothing follows it, and neither is one named in `seqs`.
    - A message that does not fit in the rest of a page starts the next page.
    - Only a message longer than a page is split, and `next` continues inside it.
+   - What fits is measured as JSON, where quotes and line breaks take two bytes.
 5. **Filters and `last` run in SQL over message metadata.** Text is then read for the
-   messages of the page alone. `preview_chars` reads `message_previews`, a view that cuts the
+   messages of the page alone. After `last`, `next` also carries `to`, the last seq chosen from,
+   so later pages leave out what the session wrote since. `preview_chars` reads `message_previews`, a view that cuts the
    text inside ClickHouse and returns its full length, so a preview never transfers a payload.
    The start of a long message that a page cuts comes from the same view.
    The view is bounded by session and message ids, has the row policies of

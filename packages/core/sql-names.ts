@@ -62,6 +62,7 @@ interface SecondNameUse {
   identifier: IdentifierNode;
   name: string;
   column: string;
+  qualifier: string | null;
 }
 /** A comparison that asks whether a list column contains the compared value. */
 interface MembershipTest {
@@ -81,7 +82,13 @@ interface UnknownUse {
 /** What the walk has to say about a name; null when it is a real column or it cannot tell. */
 type Resolution =
   | null
-  | { state: "second"; name: string; column: string }
+  | {
+      state: "second";
+      name: string;
+      column: string;
+      /** What a bare name needs in front of its column; null when the column is enough. */
+      qualifier: string | null;
+    }
   | ({ state: "unknown" } & UnknownUse);
 type Query =
   SelectQueryNode | SelectWithUnionQueryNode | SelectIntersectExceptQueryNode;
@@ -110,18 +117,30 @@ const nameParts = (identifier: IdentifierNode) =>
 /** Resolve a bare name outward through the scopes, the way ClickHouse does. */
 function resolveBare(name: string, position: Position): Resolution {
   if (position.parameters.has(name)) return null;
+  const nearer: Relation[] = [];
   for (let scope: Scope | null = position.scope; scope; scope = scope.parent) {
     // `max(x) AS x` reads the column x, not the alias it defines.
     const defining = scope === position.scope && position.defining.has(name);
     if (scope.aliases.has(name) && !defining) return null;
     if (scope.relations.some(({ names, open }) => open || names.has(name)))
       return null;
-    const [column, ...others] = scope.relations.flatMap((relation) => {
-      const found = relation.seconds.get(name);
-      return found === undefined ? [] : [found];
+    const [found, ...others] = scope.relations.flatMap((relation) => {
+      const column = relation.seconds.get(name);
+      return column === undefined ? [] : [{ relation, column }];
     });
-    if (column !== undefined && others.length === 0)
-      return { state: "second", name, column };
+    // A name two relations answer is ambiguous here, whatever an outer query offers.
+    if (others.length)
+      return { state: "unknown", name, relations: scope.relations };
+    nearer.push(...scope.relations);
+    if (found) {
+      const { relation, column } = found;
+      // Another relation's column of that name would answer first or make it ambiguous.
+      const shared = nearer.some(
+        (other) => other !== relation && other.names.has(column),
+      );
+      const qualifier = shared ? relation.qualifier : null;
+      return { state: "second", name, column, qualifier };
+    }
   }
   const { relations } = position.scope;
   return relations.length ? { state: "unknown", name, relations } : null;
@@ -145,7 +164,7 @@ function resolve(identifier: IdentifierNode, position: Position): Resolution {
     const column = relation.seconds.get(name);
     return column === undefined
       ? { state: "unknown", name, relations: [relation] }
-      : { state: "second", name, column };
+      : { state: "second", name, column, qualifier: null };
   }
   return null;
 }
@@ -391,13 +410,18 @@ function testMembership({ comparison, list, value }: MembershipTest): void {
 export function applySecondNames(statements: readonly Statement[]): void {
   const walk = new NameWalk(statements);
   const uses = new Map(walk.seconds.map((use) => [use.identifier, use]));
+  const unresolved = new Set(walk.unknown.map(({ name }) => name));
   for (const { items, relations } of walk.projections) {
-    const taken = new Set<string | null>();
+    const taken = new Set<string | null>(
+      items.flatMap((item) => ("alias" in item ? [item.alias] : [])),
+    );
     for (const item of items) {
       const use = item.type === "Identifier" ? uses.get(item) : undefined;
       if (use && use.identifier.alias === undefined) {
         const ambiguous =
           taken.has(use.name) ||
+          // As an alias it would answer a bare use of the name that is ambiguous.
+          unresolved.has(use.name) ||
           relations.some(({ names }) => names.has(use.name));
         // The qualified text is the name ClickHouse gives a column that needs its qualifier.
         use.identifier.alias = ambiguous ? use.identifier.name : use.name;
@@ -405,11 +429,11 @@ export function applySecondNames(statements: readonly Statement[]): void {
       taken.add(selectedName(item));
     }
   }
-  for (const { identifier, column } of uses.values()) {
-    const qualifier = nameParts(identifier)
+  for (const { identifier, column, qualifier } of uses.values()) {
+    const written = nameParts(identifier)
       .slice(0, -1)
       .filter((part) => typeof part === "string");
-    const parts = [...qualifier, column];
+    const parts = [...(qualifier === null ? written : [qualifier]), column];
     identifier.name = parts.join(".");
     if (parts.length > 1) identifier.name_parts = parts;
   }

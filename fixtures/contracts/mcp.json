@@ -417,6 +417,12 @@
                     "minimum": 0,
                     "maximum": 9007199254740991,
                     "description": "Byte offset inside that message's content"
+                  },
+                  "to": {
+                    "description": "Where a read with last ends",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
                   }
                 },
                 "required": [

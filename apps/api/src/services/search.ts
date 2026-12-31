@@ -483,7 +483,9 @@ export class SearchService {
           authors: call.agent
             ? await hitAuthors(client, caller, page.rows)
             : new Map(),
-          copies: new Map(rows.map((row) => [row.session_id, row.copies])),
+          copies: new Map(
+            rows.map((row) => [row.session_id, row.copies.length - 1]),
+          ),
         },
       };
     });
@@ -545,7 +547,7 @@ export class SearchService {
                     first: row.first,
                     last: row.time,
                     message_count: row.hits,
-                    copies: row.copies,
+                    copies: row.copies.length - 1,
                   },
                 ]
               : [];

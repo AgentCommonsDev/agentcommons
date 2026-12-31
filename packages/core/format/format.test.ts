@@ -289,7 +289,7 @@ describe("the search result an agent reads", () => {
     expect(found.complete).toBe(false);
     expect(found).not.toHaveProperty("total_sessions");
     expect(found.note).toContain(
-      "covered the 350 most recently active of 4100 sessions the filters match, last active 2026-08-12 to 2026-08-20",
+      "covered 350 of the 4100 sessions that may match, last active 2026-08-12 to 2026-08-20",
     );
     expect(found.note).toContain("More matches may exist");
     expect(agent({ ...partial, blocks: [] }, { coverage }).note).toContain(
