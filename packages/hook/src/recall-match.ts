@@ -60,7 +60,8 @@ const PLACED_REFERENCES = [
 ];
 /** The text without the references it places in another repository. */
 function withoutOtherRepositories(text: string, slug: string): string {
-  const own = new RegExp(`(?:^|/)${escapeRegExp(slug)}$`, "i");
+  // Also a URL inside this repository, such as one of its pull requests.
+  const own = new RegExp(`(?:^|/)${escapeRegExp(slug)}(?:/|$)`, "i");
   return PLACED_REFERENCES.reduce(
     (rest, placed) =>
       rest.replace(placed, (reference, repository: string) =>

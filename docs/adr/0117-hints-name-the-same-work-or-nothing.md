@@ -52,7 +52,9 @@ A hint that is usually wrong teaches agents to ignore hints.
 7. **The local index holds up to 500 sessions**, not 10, because an exact match on a pull
    request is worth most when the work is weeks old. It is bounded at 512 KB. The uploader
    reads it in pages of 100 from the list endpoint, whole each time, so a session that was
-   purged or made private leaves the index at the next refresh.
+   purged or made private leaves the index at the next refresh. Each server and key has its
+   own index: what an admin's key lists, a member's key or another organization's on the same
+   machine may not. The file name is a digest of the server, the key and the repository.
 8. **`recall=true` no longer ranks.** It is the ordinary list, newest first by default, with
    `user_name`, `harness_session_id` and up to 40 files per session added. The first is what
    the hint shows, the second is how a hook recognises its own session, and three files were
@@ -70,7 +72,8 @@ A hint that is usually wrong teaches agents to ignore hints.
   a hint. Large headers can end a refresh earlier, at eight pages or 512 KB.
 - Pull requests match only for sessions whose `pull_requests` the server has recorded. Until
   it sends that field, branches and files are what can match.
-- An index written by an older bundle is ignored and replaced at the next refresh.
+- An index written by an older bundle is ignored. It was named by the repository alone, so it
+  stays on disk unread.
 - An edit first looks for the path in the index's raw text and parses the index only when it
   is there, so the common edit, which matches nothing, does not pay for the parse.
 - `#123` also names an issue. GitHub numbers issues and pull requests together, so it matches

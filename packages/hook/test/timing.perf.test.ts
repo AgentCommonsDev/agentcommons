@@ -44,6 +44,7 @@ import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
 import { configure } from "../src/install.js";
 import { wiredConfigHome } from "./fixture.js";
 import { HARNESSES } from "../src/harnesses.js";
@@ -231,7 +232,11 @@ it(
     );
     const oldest = recent.at(-1);
     if (!oldest) throw new Error("Missing indexed session.");
-    const indexPath = recallIndexPath(directory, "github.com/acme/widgets");
+    const indexPath = recallIndexPath(
+      directory,
+      loadConfig(directory),
+      "github.com/acme/widgets",
+    );
     writeAtomic(indexPath, {
       v: 3,
       repoName: "github.com/acme/widgets",

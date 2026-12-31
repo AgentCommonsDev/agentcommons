@@ -256,8 +256,8 @@ describe("capture leaves repository guidance alone", () => {
       prompt: "continue",
     };
     const path = f.hook(event);
-    expect(promptHint(f.directory, "claude", event, path)).toBeNull();
-    writeAtomic(recallIndexPath(f.directory, REPO), {
+    expect(promptHint(f.directory, f.config, "claude", event, path)).toBeNull();
+    writeAtomic(recallIndexPath(f.directory, f.config, REPO), {
       v: 3,
       repoName: REPO,
       sessions: 5,
@@ -265,7 +265,7 @@ describe("capture leaves repository guidance alone", () => {
       recent: [],
     });
     const start = { ...event, hook_event_name: "SessionStart" };
-    expect(promptHint(f.directory, "claude", start, path)).toBe(
+    expect(promptHint(f.directory, f.config, "claude", start, path)).toBe(
       hookContextOutput("SessionStart", startHintText(REPO, 5)),
     );
     expect(read(decisionPath)).toBe(before);

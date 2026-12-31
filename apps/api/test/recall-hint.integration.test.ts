@@ -100,7 +100,7 @@ it("the uploader's refresh indexes the caller-visible sessions of the session's 
   ).toBe("refreshed");
   // The index holds the count and the newest root sessions the same key can list (§6.2),
   // each under the id its harness gave it and with the name of the member who ran it.
-  const index = readRecallIndex(directory, REPO);
+  const index = readRecallIndex(directory, config, REPO);
   expect(index?.sessions).toBe(2);
   expect(index?.recent.map((session) => session.nativeId).sort()).toEqual(
     nativeIds.sort(),
@@ -125,7 +125,9 @@ it("the uploader's refresh indexes the caller-visible sessions of the session's 
   expect(await refreshRecallIndex(directory, config, unknown)).toBe(
     "refreshed",
   );
-  expect(readRecallIndex(directory, "github.com/acme/empty")).toMatchObject({
+  expect(
+    readRecallIndex(directory, config, "github.com/acme/empty"),
+  ).toMatchObject({
     sessions: 0,
     recent: [],
   });

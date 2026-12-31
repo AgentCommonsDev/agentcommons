@@ -55,17 +55,33 @@ const indexSchema = z.strictObject({
 });
 type RecallIndex = z.infer<typeof indexSchema>;
 
-/** One small file per repository under the data directory, keyed by the hashed repository name. */
-export function recallIndexPath(directory: string, repoName: string): string {
-  return join(directory, "recall", `${hash(repoName)}.json`);
+/** Whose sessions an index holds: a key belongs to one member and organization of one server. */
+type RecallCaller = Pick<HookConfig, "server" | "key">;
+/**
+ * One small file per repository and caller under the data directory. What a key may read is
+ * its own, so another key, organization or server never finds this index, nor its refresh
+ * time. The name is a digest, so the key itself is not written.
+ */
+export function recallIndexPath(
+  directory: string,
+  { server, key }: RecallCaller,
+  repoName: string,
+): string {
+  const name = hash(JSON.stringify([server, key, repoName]));
+  return join(directory, "recall", `${name}.json`);
 }
 /** The repository's index; null when it was never fetched or another bundle's shape is there. */
 export function readRecallIndex(
   directory: string,
+  caller: RecallCaller,
   repoName: string,
 ): RecallIndex | null {
   try {
-    return readJsonOr(recallIndexPath(directory, repoName), indexSchema, null);
+    return readJsonOr(
+      recallIndexPath(directory, caller, repoName),
+      indexSchema,
+      null,
+    );
   } catch {
     return null;
   }
@@ -76,21 +92,27 @@ export function readRecallIndex(
  */
 export function indexNamesFile(
   directory: string,
+  caller: RecallCaller,
   repoName: string,
   file: string,
 ): boolean {
-  return readFileSync(recallIndexPath(directory, repoName), "utf8").includes(
-    JSON.stringify(file),
-  );
+  return readFileSync(
+    recallIndexPath(directory, caller, repoName),
+    "utf8",
+  ).includes(JSON.stringify(file));
 }
 /** The keys `refreshRecallIndex` writes before the sessions, which hold no other field. */
 const INDEX_HEAD =
   /^\{"v":3,"repoName":"[^"]*","sessions":\d+,"fetchedAt":(\d+),"recent":/;
 /** When the index was last asked for, from its first bytes; null when there is none. */
-function lastFetchedAt(directory: string, repoName: string): number | null {
+function lastFetchedAt(
+  directory: string,
+  caller: RecallCaller,
+  repoName: string,
+): number | null {
   const head = Buffer.alloc(1024);
   try {
-    const fd = openSync(recallIndexPath(directory, repoName), "r");
+    const fd = openSync(recallIndexPath(directory, caller, repoName), "r");
     try {
       readSync(fd, head, 0, head.length, 0);
     } finally {
@@ -220,10 +242,10 @@ async function fetchSessions(
 }
 /**
  * Upload mode only. After a drain, the repository's recall index is read from the configured
- * server through the session list (§7.6), at most every RECALL_REFRESH_MS per repository, and
- * stored under `recall/` for hook mode. The attempt is recorded before the first request, so
- * a failing server is asked again only after the interval; a failure is logged and keeps the
- * last index, and the durability path is never involved. The repository is the checkout at
+ * server through the session list (§7.6), at most every RECALL_REFRESH_MS per repository
+ * and key, and stored under `recall/` for hook mode. The attempt is recorded before the
+ * first request, so a failing server is asked again only after the interval; a failure is
+ * logged and keeps the last index, and the durability path is never involved. The repository is the checkout at
  * the state's root as it is now (`repositoryAt`); the state's own `remoteUrl` dates from the
  * first drain and is never the name asked for or stored, so a renamed remote takes effect at
  * the next refresh.
@@ -237,11 +259,11 @@ export async function refreshRecallIndex(
   const repoName = repositoryName(git ? repositoryAt(git.root) : null);
   if (!repoName) return "skipped";
   const now = options.now?.() ?? Date.now();
-  const fetchedAt = lastFetchedAt(directory, repoName);
+  const fetchedAt = lastFetchedAt(directory, config, repoName);
   if (fetchedAt !== null && now - fetchedAt < RECALL_REFRESH_MS)
     return "current";
   const write = (index: Pick<RecallIndex, "sessions" | "recent">) => {
-    writeAtomic(recallIndexPath(directory, repoName), {
+    writeAtomic(recallIndexPath(directory, config, repoName), {
       v: 3,
       repoName,
       sessions: index.sessions,
@@ -249,7 +271,9 @@ export async function refreshRecallIndex(
       recent: index.recent,
     } satisfies RecallIndex);
   };
-  write(readRecallIndex(directory, repoName) ?? { sessions: 0, recent: [] });
+  write(
+    readRecallIndex(directory, config, repoName) ?? { sessions: 0, recent: [] },
+  );
   try {
     write(await fetchSessions(config, repoName, options.fetch ?? fetch));
     return "refreshed";

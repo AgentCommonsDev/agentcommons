@@ -2,8 +2,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import * as z from "zod";
 import { typedText } from "../../core/metadata/author.js";
-import { objectSchema } from "./config.js";
-import { readJsonOr, writeAtomic } from "./files.js";
+import { redactedIdentity } from "../../core/redaction/identity.js";
+import { objectSchema, type HookConfig } from "./config.js";
+import { hash, readJsonOr, writeAtomic } from "./files.js";
 import {
   HARNESSES,
   nativeHookSchema,
@@ -140,9 +141,23 @@ function configHome(directory: string): string {
     ? (options.data.installOptions?.configHome ?? homedir())
     : homedir();
 }
+/**
+ * The sessions other than the one a hook event names. The server stores a harness session id
+ * that a redaction rule matches as its digest, so the current session may carry either form.
+ */
+function otherSessions(
+  sessions: readonly IndexedSession[],
+  sessionId: string,
+): IndexedSession[] {
+  const redacted = redactedIdentity(hash(sessionId));
+  return sessions.filter(
+    ({ nativeId }) => nativeId !== sessionId && nativeId !== redacted,
+  );
+}
 /** One hinted event: what the harness sent and where its session keeps its state. */
 interface HintRequest {
   directory: string;
+  config: HookConfig;
   harness: CliHarness;
   statePath: string;
   kind: "start" | "prompt";
@@ -162,7 +177,7 @@ function hintFor(
   told: HintState,
   now: Date,
 ): Hint | null {
-  const { directory, harness, kind } = request;
+  const { directory, config, harness, kind } = request;
   const { registration } = told;
   if (registration === "missing" || registration === "placeholder")
     return told.repairHinted
@@ -183,7 +198,7 @@ function hintFor(
     loadState(request.statePath).context.git?.root ?? request.cwd,
   );
   const repoName = repositoryName(repository);
-  const index = repoName ? readRecallIndex(directory, repoName) : null;
+  const index = repoName ? readRecallIndex(directory, config, repoName) : null;
   if (!repoName || !index || index.sessions === 0) return null;
   if (kind === "start")
     return {
@@ -193,7 +208,7 @@ function hintFor(
   const branches = checkoutBranches(repository);
   const matches = matchPrompt(
     request.prompt,
-    index.recent.filter((session) => session.nativeId !== request.sessionId),
+    otherSessions(index.recent, request.sessionId),
     {
       repoName,
       root: repository.root,
@@ -224,6 +239,7 @@ const promptSchema = z.looseObject({ prompt: z.string().optional() });
  */
 export function promptHint(
   directory: string,
+  config: HookConfig,
   harness: CliHarness,
   input: unknown,
   statePath: string,
@@ -244,6 +260,7 @@ export function promptHint(
   const hint = hintFor(
     {
       directory,
+      config,
       harness,
       statePath,
       kind,
@@ -314,6 +331,7 @@ function editTargetPath(
  */
 export function beforeEditHint(
   directory: string,
+  config: HookConfig,
   harness: CliHarness,
   event: PreToolPayload,
   now = new Date(),
@@ -338,11 +356,12 @@ export function beforeEditHint(
     );
     const dedup = readEditDedup(dedupPath);
     if (dedup.files.includes(file)) return null;
-    if (!indexNamesFile(directory, repoName, file)) return null;
+    if (!indexNamesFile(directory, config, repoName, file)) return null;
     const session = newestOnFile(
       file,
-      (readRecallIndex(directory, repoName)?.recent ?? []).filter(
-        (candidate) => candidate.nativeId !== event.session_id,
+      otherSessions(
+        readRecallIndex(directory, config, repoName)?.recent ?? [],
+        event.session_id,
       ),
     );
     if (!session) return null;

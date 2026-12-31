@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { loadConfig } from "../../packages/hook/src/config.js";
 import { configure } from "../../packages/hook/src/install.js";
 import {
   recallIndexPath,
@@ -39,22 +40,25 @@ execFileSync(
   ["remote", "add", "origin", "git@github.com:acme/widgets.git"],
   { cwd: repository },
 );
-writeAtomic(recallIndexPath(directory, "github.com/acme/widgets"), {
-  v: 3,
-  repoName: "github.com/acme/widgets",
-  sessions: 12,
-  fetchedAt: Date.now(),
-  recent: Array.from({ length: 10 }, (_, index): IndexedSession => ({
-    id: `01a08fd7-9907-72a3-9135-80162670d9${String(index).padStart(2, "0")}`,
-    title: `Session ${String(index)} fixing src/module${String(index)}.js after the timeout regression`,
-    nativeId: `native-${String(index)}`,
-    person: "Sam Example",
-    startedAt: "2026-09-10T12:00:00Z",
-    branches: ["main"],
-    pullRequests: [],
-    files: [`src/module${String(index)}.js`],
-  })),
-});
+writeAtomic(
+  recallIndexPath(directory, loadConfig(directory), "github.com/acme/widgets"),
+  {
+    v: 3,
+    repoName: "github.com/acme/widgets",
+    sessions: 12,
+    fetchedAt: Date.now(),
+    recent: Array.from({ length: 10 }, (_, index): IndexedSession => ({
+      id: `01a08fd7-9907-72a3-9135-80162670d9${String(index).padStart(2, "0")}`,
+      title: `Session ${String(index)} fixing src/module${String(index)}.js after the timeout regression`,
+      nativeId: `native-${String(index)}`,
+      person: "Sam Example",
+      startedAt: "2026-09-10T12:00:00Z",
+      branches: ["main"],
+      pullRequests: [],
+      files: [`src/module${String(index)}.js`],
+    })),
+  },
+);
 const preloader = join(directory, "deny-network.cjs");
 writeFileSync(
   preloader,

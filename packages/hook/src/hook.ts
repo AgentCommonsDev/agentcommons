@@ -113,7 +113,7 @@ export function enforcePreTool(
       // field, so the allow outcome never changes and it never reads as a caution. Reads the
       // already-refreshed index, never the network, and never throws (§6.2).
       const recall = mapping.preTool.recall;
-      const hint = recall && beforeEditHint(directory, harness, event);
+      const hint = recall && beforeEditHint(directory, config, harness, event);
       if (recall && hint) process.stdout.write(recall.context(hint));
       return true;
     }

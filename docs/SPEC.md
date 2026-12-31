@@ -1144,9 +1144,10 @@ context that session receives is one repair notice naming the file, the cause an
     it are ignored; a file name of one plain word (`Makefile`) does not match.
 
   The prompt is read to its last whole word within 4 KB. The hint names at most three
-  sessions, newest first, never the current one, and each once per session. One pull
-  request, branch or file offers only its three newest sessions, so later prompts on one
-  branch do not work back through its history. The block is
+  sessions, newest first, never the current one (its id as the harness gives it, or the
+  digest the server stores when a redaction rule matches it), and each once per session. One
+  pull request, branch or file offers only its three newest sessions, so later prompts on
+  one branch do not work back through its history. The block is
 
   ```
   AgentCommons: earlier work on pull request 516:
@@ -1290,10 +1291,11 @@ the same identity from the state's root, else from `cwd`. A refresh reads `GET
 /api/v1/sessions?limit=100&roots_only=true&automated=exclude&recall=true&filters={"repo_name":"<repo_name>"}`
 (§7.6) with the installation key and follows its cursor until it holds the repository's 500
 newest root sessions, in at most eight requests and 30 s, at most every 15 minutes per
-repository. Automated sessions (§4.2) are left out, since a script's run or a probe is not
-prior work to open.
+repository and key. Automated sessions (§4.2) are left out, since a script's run or a probe
+is not prior work to open.
 
-The index is `recall/<sha256(repo_name)>.json` in the data directory, `{ v: 3, repoName,
+The index is `recall/<sha256([server, key, repo_name])>.json` in the data directory (the
+digest of the three as a JSON array, so the key is not written), `{ v: 3, repoName,
 sessions, fetchedAt, recent: [{ id, nativeId, title, person, startedAt, branches,
 pullRequests, files }] }`: `sessions` is the list's total, `nativeId` the harness's own id
 (how a hook event names the current session), `person` the author's `user_name` or, when
@@ -1308,7 +1310,8 @@ after the interval. A failure keeps the last index, is logged to `hook.log` and 
 ignored; nothing here touches `pending` or `ackedCursor`. No request is made for a session
 outside a repository with a remote, and a newly indexed session reaches the index after at
 most one refresh. The data is the caller's visibility (row policies): the index holds only
-what the same key already reads through the list endpoint.
+what the same key already reads through the list endpoint, and another key, organization or
+server on the same machine finds neither the index nor its refresh time.
 
 **Before-edit recall.** When a pre-tool event is for one of the harness's edit/write tools
 (`preTool.recall.editTools` in `HARNESSES`) and the policy decision is `allow`, hook mode checks the

@@ -9,8 +9,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import {
+  identityDigest,
+  redactedIdentity,
+} from "../../core/redaction/identity.js";
+import { loadConfig, type HookConfig } from "../src/config.js";
 import { hash, writeAtomic } from "../src/files.js";
 import {
   HARNESSES,
@@ -107,7 +112,7 @@ const index = (
   sessions: number,
   listed: IndexedSession[] = [],
 ) => {
-  writeAtomic(recallIndexPath(directory, REPO), {
+  writeAtomic(recallIndexPath(directory, loadConfig(directory), REPO), {
     v: 3,
     repoName: REPO,
     sessions,
@@ -193,6 +198,7 @@ function hooked(options: { branch?: string; index?: IndexedSession[] } = {}) {
   const send = (event: string, fields: object = {}) =>
     promptHint(
       f.directory,
+      f.config,
       "claude",
       { ...f.event, hook_event_name: event, ...fields },
       path,
@@ -255,6 +261,7 @@ describe("recall hint", () => {
     const start = (fields: object = {}) =>
       promptHint(
         f.directory,
+        f.config,
         "claude",
         { ...f.event, hook_event_name: "SessionStart", ...fields },
         path,
@@ -368,6 +375,14 @@ describe("recall hint", () => {
     const own = hooked({ branch });
     index(own.directory, 1, [{ ...payments, nativeId: own.event.session_id }]);
     expect(own.prompt("carry on with #516")).toBeNull();
+    // The server keeps an id a redaction rule matches as its digest.
+    index(own.directory, 1, [
+      {
+        ...payments,
+        nativeId: redactedIdentity(identityDigest(own.event.session_id)),
+      },
+    ]);
+    expect(own.prompt("carry on with #516")).toBeNull();
   });
 
   // @req R-CAP-34
@@ -428,6 +443,7 @@ describe("recall hint", () => {
       const send = (event: string, prompt?: string) =>
         promptHint(
           f.directory,
+          f.config,
           "claude",
           { ...f.event, hook_event_name: event, prompt },
           path,
@@ -498,6 +514,7 @@ describe("recall hint", () => {
     expect(
       promptHint(
         gemini.directory,
+        gemini.config,
         "gemini",
         { ...gemini.event, hook_event_name: "BeforeAgent", prompt: "x" },
         path,
@@ -519,6 +536,7 @@ describe("recall hint", () => {
     expect(
       promptHint(
         pi.directory,
+        pi.config,
         "pi",
         { ...pi.event, hook_event_name: "input", prompt: "#516" },
         piPath,
@@ -671,6 +689,8 @@ describe("prompt matching", () => {
       "other/repo's pull request 516",
       "`other/repo` PRs 12 and #516",
       "https://github.com/other/repo PR 516",
+      "https://github.com/other/repo/pull/3 #516",
+      "https://github.com/acme/widgets-two/pull/3 #516",
       "PR #516 in other/repo",
       "#516 of github.com/other/repo.",
     ])
@@ -681,6 +701,10 @@ describe("prompt matching", () => {
       "github.com/Acme/Widgets #516",
       "I read other/repo. PR 516 is ours",
       "other/repo is done; merge #516",
+      // A number after this repository's own URL does not take the URL with it.
+      "Review https://github.com/acme/widgets/pull/516: 3 tests are failing",
+      "https://github.com/acme/widgets/pull/516/files 2 comments",
+      "https://github.com/acme/widgets/pull/500 #516",
     ])
       expect(shared(prompt), prompt).toEqual(["s-payments: pull request 516"]);
     // A small bare number ranks something; a longer form still names the pull request.
@@ -860,7 +884,7 @@ describe("recall index", () => {
         }),
       ],
     };
-    expect(readRecallIndex(f.directory, REPO)).toEqual(expected);
+    expect(readRecallIndex(f.directory, f.config, REPO)).toEqual(expected);
     // Inside the interval nothing is asked; after it, the index is read again.
     now += RECALL_REFRESH_MS - 1;
     expect(await refresh(listFetch(3, calls, items))).toBe("current");
@@ -871,7 +895,7 @@ describe("recall index", () => {
     // A failing server keeps the last index, is logged, and is not asked again before the interval.
     now += RECALL_REFRESH_MS;
     expect(await refresh(failingFetch(calls))).toBe("skipped");
-    expect(readRecallIndex(f.directory, REPO)).toEqual({
+    expect(readRecallIndex(f.directory, f.config, REPO)).toEqual({
       ...expected,
       fetchedAt: now,
     });
@@ -881,18 +905,100 @@ describe("recall index", () => {
     expect(await refresh(failingFetch(calls))).toBe("current");
     expect(calls).toHaveLength(3);
     expect(readdirSync(join(f.directory, "recall"))).toEqual([
-      `${hash(REPO)}.json`,
+      basename(recallIndexPath(f.directory, f.config, REPO)),
     ]);
     // Another bundle's file is no index, even one fetched just now: hook mode is quiet and the next refresh replaces it.
-    writeAtomic(recallIndexPath(f.directory, REPO), {
+    writeAtomic(recallIndexPath(f.directory, f.config, REPO), {
       v: 2,
       repoName: REPO,
       sessions: 3,
       fetchedAt: now,
       recent: [],
     });
-    expect(readRecallIndex(f.directory, REPO)).toBeNull();
+    expect(readRecallIndex(f.directory, f.config, REPO)).toBeNull();
     expect(await refresh(listFetch(3, calls, items))).toBe("refreshed");
+  });
+
+  // @req R-CAP-19
+  it("keeps one key's sessions from every other key, organization and server, and never writes the key", async () => {
+    const s = hooked();
+    const admin = { ...s.config, key: "admin-secret-key" };
+    const member = { ...s.config, key: "member-secret-key" };
+    const elsewhere = { ...admin, server: "https://other.example.com" };
+    const calls: URL[] = [];
+    const refresh = (config: HookConfig, fetcher: typeof fetch) =>
+      refreshRecallIndex(s.directory, config, gitAt(s.root), {
+        fetch: fetcher,
+        now: () => NOW.getTime(),
+      });
+    const hints = (config: HookConfig, sessionId: string) => [
+      promptHint(
+        s.directory,
+        config,
+        "claude",
+        {
+          ...s.event,
+          session_id: sessionId,
+          cwd: s.root,
+          hook_event_name: "UserPromptSubmit",
+          prompt: "Merge #516",
+        },
+        s.hook({ session_id: sessionId, cwd: s.root }),
+        NOW,
+      ),
+      beforeEditHint(
+        s.directory,
+        config,
+        "claude",
+        preToolPayloadSchema.parse({
+          session_id: sessionId,
+          cwd: s.root,
+          hook_event_name: "PreToolUse",
+          tool_name: "Edit",
+          tool_input: { file_path: "src/private.ts" },
+        }),
+        NOW,
+      ),
+    ];
+    // An older bundle named the file by the repository alone. Whatever it holds is not read.
+    writeAtomic(join(s.directory, "recall", `${hash(REPO)}.json`), {
+      v: 3,
+      repoName: REPO,
+      sessions: 1,
+      fetchedAt: NOW.getTime(),
+      recent: [
+        session("s-old", "2026-09-10T12:00:00Z", {
+          pullRequests: [516],
+          files: ["src/private.ts"],
+        }),
+      ],
+    });
+    expect(hints(admin, "before")).toEqual([null, null]);
+    const listed = listFetch(1, calls, [
+      item("s-private", "2026-09-10T12:00:00Z", {
+        pull_requests: ["acme/widgets#516"],
+        files: ["src/private.ts"],
+      }),
+    ]);
+    expect(await refresh(admin, listed)).toBe("refreshed");
+    for (const hint of hints(admin, "admin"))
+      expect(hint).toContain("s-private");
+    for (const [name, config] of Object.entries({ member, elsewhere })) {
+      expect(hints(config, name), name).toEqual([null, null]);
+      // Asked at once, not after the first key's interval; a failure leaves nothing to show.
+      expect(await refresh(config, failingFetch(calls)), name).toBe("skipped");
+      expect(hints(config, name), name).toEqual([null, null]);
+    }
+    expect(calls).toHaveLength(3);
+    // Back on the first key, its own index still serves and is still current.
+    expect(await refresh(admin, listed)).toBe("current");
+    for (const hint of hints(admin, "again"))
+      expect(hint).toContain("s-private");
+    const recall = join(s.directory, "recall");
+    for (const file of readdirSync(recall))
+      expect(file + readFileSync(join(recall, file), "utf8")).not.toContain(
+        "secret-key",
+      );
   });
 
   // @req R-CAP-19
@@ -914,8 +1020,8 @@ describe("recall index", () => {
       ).toBe("refreshed");
       return {
         calls,
-        recent: readRecallIndex(directory, REPO)?.recent ?? [],
-        bytes: statSync(recallIndexPath(directory, REPO)).size,
+        recent: readRecallIndex(directory, f.config, REPO)?.recent ?? [],
+        bytes: statSync(recallIndexPath(directory, f.config, REPO)).size,
       };
     };
     const full = await read(items, 100);
@@ -982,7 +1088,9 @@ describe("recall index", () => {
       JSON.stringify({ repo_name: "github.com/acme/renamed" }),
     );
     expect(readdirSync(join(s.directory, "recall"))).toEqual([
-      `${hash("github.com/acme/renamed")}.json`,
+      basename(
+        recallIndexPath(s.directory, s.config, "github.com/acme/renamed"),
+      ),
     ]);
     // Hook mode resolves the same name from the state's root and finds that index.
     const state = loadState(s.path);
@@ -1009,7 +1117,7 @@ describe("recall index", () => {
     await run();
     expect(loadState(path).context.git?.remoteUrl).toBe(REMOTE);
     expect(calls).toHaveLength(1);
-    expect(readRecallIndex(f.directory, REPO)).toMatchObject({
+    expect(readRecallIndex(f.directory, f.config, REPO)).toMatchObject({
       sessions: 5,
       recent: [{ id: "s-a" }],
     });
@@ -1049,6 +1157,7 @@ describe("before-edit recall", () => {
     ) =>
       beforeEditHint(
         f.directory,
+        f.config,
         harness,
         edit(
           repo,
@@ -1090,6 +1199,16 @@ describe("before-edit recall", () => {
     expect(
       hint("Edit", "src/inventory.js", "claude", "native-s-inventory"),
     ).toContain("s-older");
+    index(f.directory, 1, [
+      {
+        ...inventory,
+        nativeId: redactedIdentity(identityDigest("redacted-session")),
+      },
+    ]);
+    expect(
+      hint("Edit", "src/inventory.js", "claude", "redacted-session"),
+    ).toBeNull();
+    index(f.directory, 3, recent);
     // Silent, never throwing: a non-edit tool, no file, a file nobody touched, the same
     // name in another directory, a harness whose edits run through the shell.
     expect(hint("Bash", "src/inventory.js", "claude", "b")).toBeNull();
@@ -1101,6 +1220,7 @@ describe("before-edit recall", () => {
     expect(
       beforeEditHint(
         g.directory,
+        g.config,
         "claude",
         edit(repo, "Edit", { file_path: "src/inventory.js" }),
         NOW,
