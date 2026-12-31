@@ -451,6 +451,9 @@ it.each([
   async (_limit, failure, code) => {
     const input = { query: QUERY, limit: 6, context: 1 };
     const complete = await search.execute(admin, input);
+    // Each retry of a batch names a fifth of the sessions, down to one.
+    const untilOne = (size: number): ClickHouseError[] =>
+      size === 1 ? [failure()] : [failure(), ...untilOne(Math.ceil(size / 5))];
     // Every batch finished: the page is the one a single statement returns.
     failNext = [failure()];
     const batched = await failingSearch.execute(admin, input);
@@ -470,8 +473,15 @@ it.each([
     });
     expect(batchedNext.result.blocks).toEqual(next.result.blocks);
 
-    // The second batch did not finish: the page covers the 50 newest sessions.
-    failNext = [failure(), null, failure()];
+    // A batch that meets the limit is read again with fewer sessions, to the same end.
+    failNext = [failure(), null, failure(), failure()];
+    const smaller = await failingSearch.execute(admin, input);
+    expect(failNext).toEqual([]);
+    expect(smaller.result.partial).toBeNull();
+    expect(smaller.result.total).toEqual(complete.result.total);
+
+    // After the first 50 sessions not even one more could be read: the page covers those.
+    failNext = [failure(), null, ...untilOne(100)];
     const partial = await failingSearch.execute(admin, input);
     expect(failNext).toEqual([]);
     expect(partial.result.partial).toEqual({ sessions_searched: 50 });
@@ -482,10 +492,10 @@ it.each([
       "Partial result: the full search exceeded the read time or memory limit, so this page covers the 50 most recently active sessions",
     );
 
-    // A cursor that cannot be answered in full, and a first batch that fails, are errors.
+    // A cursor that cannot be answered in full, and no batch at all, are errors.
     for (const [failures, cursor] of [
-      [[failure(), null, failure()], complete.result.cursor],
-      [[failure(), failure()], null],
+      [[failure(), null, ...untilOne(100)], complete.result.cursor],
+      [[failure(), ...untilOne(50)], null],
     ] as const) {
       failNext = [...failures];
       await expect(
@@ -558,8 +568,12 @@ it("relaxes a search in batches that found nothing, and stays unfinished when it
     splitSessionId,
   ]);
   expect(relaxed.result.partial).toBeNull();
-  // Four batches cover the corpus; the first one of the looser match then fails.
-  failNext = [timeLimit(), null, null, null, null, timeLimit()];
+  // Four batches cover the corpus; none of the looser match then does, at 50, 10, 2 and 1.
+  failNext = [
+    timeLimit(),
+    ...[null, null, null, null],
+    ...[timeLimit(), timeLimit(), timeLimit(), timeLimit()],
+  ];
   const { result } = await failingSearch.forAgent(admin, input, {
     publicUrl: "https://commons.example",
   });

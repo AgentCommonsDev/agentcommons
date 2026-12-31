@@ -129,6 +129,8 @@ export function searchViews(database: string): TraceViewDefinition[] {
     // check holds memory proportional to sessions however many messages carry a token. They
     // are compared with the query's distinct tokens: "retry retries" stems to one token twice,
     // and a raw count could never be met.
+    // The message's tokens are filtered by the query's, never the reverse: a lambda copies what it
+    // captures once per element, which for long messages met the reader's memory limit.
     traceView(
       "search_messages_session",
       `SELECT session_id,seq,${rank} AS rank,${metadata}
@@ -141,7 +143,7 @@ export function searchViews(database: string): TraceViewDefinition[] {
             AND hasAnyTokens(${terms},${query})
           GROUP BY session_id
           HAVING length(groupUniqArrayArray(
-            arrayFilter(token -> has(tokens(${terms}),token),tokens(${query}))
+            arrayFilter(token -> has(tokens(${query}),token),tokens(${terms}))
           )) = length(arrayDistinct(tokens(${query})))
         )`,
     ),

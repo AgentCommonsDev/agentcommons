@@ -48,7 +48,8 @@ session, which left these gaps:
    USER text names its `author`.
 5. **An unfinished search goes on in batches.** When a first page hits the time or memory
    limit, the search picks the sessions the dates and filters allow, most recently active
-   first, and reads them 50 at a time, doubling to 1,000, until its time is spent. It is the
+   first, and reads them 50 at a time, doubling to 1,000, until its time is spent. A batch
+   that meets a limit is read again with a fifth of the sessions, down to one. It is the
    same read as the first attempt, under one 6.5 second budget: at most 3.5 seconds go to the
    whole search and one second is kept for the rows. A later page has to cover everything, so
    its whole search keeps the reader's full time. `note` says how many sessions were covered
