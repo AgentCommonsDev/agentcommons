@@ -68,7 +68,7 @@ jobs:
       - run: uv sync --project packages/sdk-python --locked
       - run: pnpm build
       # The API reference integration test drives a real browser. The runner image has the
-      # libraries Chromium needs; --with-deps would fetch only fonts, for up to six minutes.
+      # libraries Chromium needs; --with-deps would add only fonts, and took up to six minutes.
       - run: pnpm exec playwright install chromium
       - run: pnpm test:integration --shard=${{ matrix.shard }}/${{ strategy.job-total }}
   e2e:
@@ -119,12 +119,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - run: pnpm build
       - run: pnpm exec playwright install chromium
+      # The visual baselines draw chart labels in this font, the system's sans-serif once
+      # `playwright install --with-deps` has added its font packages.
+      - run: sudo apt-get install --yes --no-install-recommends fonts-tlwg-loma-otf
       - run: pnpm --filter @agentcommons/dashboard test:workspace:built --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: always()
