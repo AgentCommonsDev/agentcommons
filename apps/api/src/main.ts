@@ -2,6 +2,7 @@ import { DashboardService } from "./services/dashboards.js";
 import { TraceAuditProjectionService } from "./services/trace-audit-projection.js";
 import { TraceReaders, TraceRepository } from "@agentcommons/traces";
 import { TraceProjectionService } from "./services/trace-projection.js";
+import { TraceRebuildService } from "./services/trace-rebuild.js";
 import { BillingMeterService } from "./services/billing-meter.js";
 import { OrganizationEmbeddingsService } from "./services/organization-embeddings.js";
 import { OrganizationSsoService } from "./services/organization-sso.js";
@@ -158,8 +159,17 @@ export async function createRuntime(env: Env) {
     });
     const query = new QueryService(dependencies, env.EMBEDDINGS_ENABLED);
     const dashboards = new DashboardService({ prisma, audit, query });
+    const onJobError = (error: Error) => {
+      process.stderr.write(`${error.message}\n`);
+    };
     const jobs: JobService = new JobService({
       traces: projection,
+      rebuild: new TraceRebuildService({
+        prisma,
+        traces: projection,
+        ledger: traces,
+        onError: onJobError,
+      }),
       traceAudit: new TraceAuditProjectionService({
         prisma,
         audit,
@@ -174,9 +184,7 @@ export async function createRuntime(env: Env) {
       ...(embeddings ? { embeddings } : {}),
       connectionString: env.DATABASE_URL,
       auditRetentionDays: env.AUDIT_RETENTION_DAYS,
-      onError: (error) => {
-        process.stderr.write(`${error.message}\n`);
-      },
+      onError: onJobError,
     });
     const organizationEmbeddings = new OrganizationEmbeddingsService({
       saas: env.saas,

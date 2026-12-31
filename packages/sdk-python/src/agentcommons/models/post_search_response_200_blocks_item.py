@@ -37,7 +37,7 @@ class PostSearchResponse200BlocksItem:
         agent_type (None | str): Harness agent type of a subagent run, when the harness reports one.
         parent_tool_use_id (None | str): The parent's tool call that spawned this run, when recorded and the parent is
             visible; null for a root session.
-        title (None | str): Short title derived from the session
+        title (None | str): Saved name of the session, else its generated title or first typed prompt
         harness (PostSearchResponse200BlocksItemHarness): Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY
             or OPENCODE
         model (None | str): Primary model used

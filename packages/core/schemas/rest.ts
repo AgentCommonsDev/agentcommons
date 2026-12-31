@@ -87,6 +87,8 @@ export const sessionReuseInputSchema = reuseListInputSchema.extend({
   direction: z.enum(["by", "from"]).default("by"),
 });
 export const sessionReuseOutputSchema = paginatedOutput(reuseEdgeSchema);
+/** Pull requests one recall item carries: the most recently linked. */
+export const RECALL_PULL_REQUESTS = 50;
 export const sessionListItemSchema = sessionHeaderSchema.extend({
   duration_seconds: z.number().nullable(),
   last_activity_at: utcDateTimeSchema,
@@ -101,6 +103,14 @@ export const sessionListItemSchema = sessionHeaderSchema.extend({
     .optional()
     .describe(
       "Up to 3 representative file paths this session touched; present only in recall mode",
+    ),
+  /** Recall only, so the hook can match the pull request of the branch at hand. */
+  pull_requests: z
+    .array(z.string())
+    .max(RECALL_PULL_REQUESTS)
+    .optional()
+    .describe(
+      `Up to ${String(RECALL_PULL_REQUESTS)} pull requests linked in the session as org/repo#number, latest last; present only in recall mode`,
     ),
 });
 /** Counts over the whole filtered, caller-visible set; the page window never changes them. */

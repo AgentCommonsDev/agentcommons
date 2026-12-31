@@ -64,6 +64,8 @@ export const traceSessionSchema = z.object({
   input_tokens: z.bigint(),
   output_tokens: z.bigint(),
   tools_used: z.array(z.string()),
+  pull_requests: z.array(z.string()),
+  copy_key: z.string().nullable(),
 });
 export type TraceSession = z.infer<typeof traceSessionSchema>;
 export interface TraceMessageDelta {

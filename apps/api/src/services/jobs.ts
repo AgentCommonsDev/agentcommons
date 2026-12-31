@@ -11,6 +11,7 @@ import {
   type TraceAuditProjectionService,
 } from "./trace-audit-projection.js";
 import type { TraceProjectionService } from "./trace-projection.js";
+import type { TraceRebuildService } from "./trace-rebuild.js";
 import type { BillingMeterService } from "./billing-meter.js";
 import { organizationEmbeddingSetting } from "../embeddings/settings.js";
 import PgBoss from "pg-boss";
@@ -87,6 +88,7 @@ interface Dependencies {
   /** When present, saved dashboards are pre-rendered hourly for recently active callers. */
   dashboards?: DashboardService;
   traces: TraceProjectionService;
+  rebuild: TraceRebuildService;
   traceAudit: TraceAuditProjectionService;
 }
 
@@ -102,6 +104,8 @@ function prismaJobDatabase(tx: Prisma.TransactionClient): PgBoss.Db {
 export class JobService implements AdminJobs {
   readonly boss: PgBoss;
   private readonly saas: boolean;
+  /** Aborts when the service stops, so a long background job ends between two sessions. */
+  private readonly stopping = new AbortController();
   constructor(private readonly dependencies: Dependencies) {
     this.saas = dependencies.authConfiguration.instanceMode === "saas";
     this.boss = new PgBoss({
@@ -269,6 +273,10 @@ export class JobService implements AdminJobs {
           );
       },
     );
+    // Its own queue, so a rebuild never holds a place in the live publication worker.
+    await this.boss.work(JOB_QUEUES.traceRebuild, () =>
+      this.dependencies.rebuild.run(this.stopping.signal),
+    );
     await this.recoverTraceOutboxes();
     if (this.dependencies.billingMeter) {
       await this.boss.work(JOB_QUEUES.billingMeter, async () =>
@@ -427,6 +435,7 @@ export class JobService implements AdminJobs {
   }
 
   async stop(): Promise<void> {
+    this.stopping.abort();
     await this.boss.stop({ graceful: true, timeout: 30_000, wait: true });
   }
 
@@ -995,6 +1004,18 @@ export class JobService implements AdminJobs {
     await this.recoverTraceOutboxes();
     await this.dependencies.traces.reconcileSearchCorpus();
     await this.dependencies.traceAudit.backfill();
+    if (!(await this.dependencies.rebuild.completed()))
+      await this.boss.send(
+        JOB_QUEUES.traceRebuild,
+        {},
+        // The next maintenance tick is the retry, across every process of the deployment.
+        {
+          singletonKey: "rebuild",
+          singletonSeconds: 600,
+          retryLimit: 0,
+          expireInSeconds: 900,
+        },
+      );
     if (this.dependencies.embeddings) await this.catchupEmbeddings();
     const cutoff = new Date(
       now.getTime() - this.dependencies.auditRetentionDays * 86_400_000,

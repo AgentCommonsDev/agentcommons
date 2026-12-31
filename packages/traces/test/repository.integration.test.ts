@@ -96,6 +96,8 @@ function header(sessionId: string, messageCount: number): TraceSession {
     input_tokens: 0n,
     output_tokens: 0n,
     tools_used: [],
+    pull_requests: ["acme/api#7"],
+    copy_key: "copy",
   };
 }
 function message(id: string, seq: number): ProjectedMessage {
@@ -107,6 +109,7 @@ function message(id: string, seq: number): ProjectedMessage {
     seq,
     role: "USER",
     kind: "TEXT",
+    author: "PERSON",
     content: `message ${String(seq)}`,
     tool_name: null,
     tool_use_id: null,

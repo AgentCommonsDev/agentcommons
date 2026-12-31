@@ -61,11 +61,14 @@ export const traceViewCatalog: Readonly<
       last_activity_at: "Last captured activity",
       status: "ACTIVE, ENDED or INACTIVE",
       end_reason: "Why the session ended, as the harness reported it",
-      title: "Short title derived from the session",
+      title:
+        "Saved name of the session, else its generated title or first typed prompt",
       first_prompt: "First user prompt",
       parent_session_id:
         "Parent session of a subagent, fork or spawned session",
       parent_relation: "SUBAGENT, FORK or SPAWNED",
+      root_session_id:
+        "Top session of the parent chain visible to you; the session itself for a root",
       parent_native_ref: "Harness reference to the parent (admins only)",
       parent_tool_use_id:
         "Parent tool_use_id of the call that spawned this child; NULL when unrecorded",
@@ -77,6 +80,8 @@ export const traceViewCatalog: Readonly<
       input_tokens: "Input tokens consumed",
       output_tokens: "Output tokens produced",
       tools_used: "Distinct tool names called; see session_tools",
+      pull_requests:
+        "Pull requests linked in the session as org/repo#number, first seen first",
       visibility: "PUBLIC or PRIVATE",
       purged_at: "When content was purged; NULL otherwise",
       user_email: "Email of the member who ran it",
@@ -109,6 +114,8 @@ export const traceViewCatalog: Readonly<
         "Position within the source record when one record yields several blocks",
       role: "USER, ASSISTANT, TOOL_RESULT or SYSTEM",
       kind: "TEXT, THINKING, TOOL_USE, TOOL_RESULT or META",
+      author:
+        "Writer of a USER TEXT block: PERSON, AGENT, SUMMARY or HARNESS; NULL elsewhere or not yet labelled",
       content:
         "Redacted text of the block; tool results and metadata as text; TOOL_USE arguments are in tool_input",
       tool_name: "Tool called or answered, for TOOL_USE and TOOL_RESULT",

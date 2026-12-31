@@ -7,6 +7,7 @@ import {
   redactionContextSchema,
   jsonValueSchema,
   messageRoleSchema,
+  messageAuthorSchema,
   messageKindSchema,
   type ProjectedMessage,
 } from "@agentcommons/core";
@@ -82,6 +83,7 @@ const currentSource = (
   tool_name: `${m}.tool_name`,
   tool_use_id: `${m}.tool_use_id`,
   model: `${m}.model`,
+  author: `${m}.author`,
 });
 /** The corpus identity, which the backfill groups by instead of taking a latest value. */
 const currentIdentity = new Set([
@@ -103,6 +105,7 @@ const currentTombstone: Record<keyof typeof messagesCurrentColumns, string> = {
   tool_name: "NULL",
   tool_use_id: "NULL",
   model: "NULL",
+  author: "NULL",
 };
 /**
  * Rebuilds the published-only search corpus (`messages_current`, ADR 0092) from `messages` and
@@ -507,6 +510,7 @@ export class TraceRepository {
       seq: z.number().int().nonnegative(),
       role: messageRoleSchema,
       kind: messageKindSchema,
+      author: messageAuthorSchema.nullable(),
       content: z.string(),
       tool_name: z.string().nullable(),
       tool_use_id: z.string().nullable(),

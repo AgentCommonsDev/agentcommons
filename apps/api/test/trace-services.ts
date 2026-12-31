@@ -21,6 +21,7 @@ import { IngestService } from "../src/services/ingest.js";
 import { JobService } from "../src/services/jobs.js";
 import { TraceAuditProjectionService } from "../src/services/trace-audit-projection.js";
 import { TraceProjectionService } from "../src/services/trace-projection.js";
+import { TraceRebuildService } from "../src/services/trace-rebuild.js";
 
 /** Projects every committed audit row into ClickHouse before a test reads analytics. */
 export async function drainTraceAudit(
@@ -77,10 +78,17 @@ export function traceServices(
     traces: db.traces,
     readers: db.traceReaders,
   });
+  const rebuild = new TraceRebuildService({
+    prisma,
+    traces: projection,
+    ledger: db.traces,
+    onError: (error) => errors.push(error),
+  });
   const jobs: JobService = new JobService({
     prisma,
     audit,
     traces: projection,
+    rebuild,
     traceAudit,
     connectionString: db.urls.app,
     ...(options.embeddings ? { embeddings: options.embeddings } : {}),
@@ -160,6 +168,7 @@ export function traceServices(
     policies,
     audit,
     projection,
+    rebuild,
     jobs,
     ingest,
     scope,

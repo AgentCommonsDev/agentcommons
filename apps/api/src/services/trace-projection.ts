@@ -17,6 +17,7 @@ import {
   projectToolPolicyViolations,
   type ProjectedViolation,
 } from "./tool-policy.js";
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { v7 as uuidv7 } from "uuid";
 import type { z } from "zod";
@@ -39,6 +40,7 @@ import {
   redactNormalizerContext,
   canonicalIdentity,
   toolPolicySchema,
+  type Harness,
   type IngestEnvelope,
   type Redactor,
 } from "@agentcommons/core";
@@ -56,12 +58,20 @@ import { operatorContext, workerActor } from "../auth/bootstrap.js";
 import { sourceFromOutbox, traceOutboxPayloadSchema } from "./trace-outbox.js";
 
 type RescanPayload = z.infer<typeof traceRescanPayloadSchema>;
+/**
+ * Version of the rules that turn raw records into stored rows. Raising it makes the worker
+ * publish every stored session again from its raw records (ADR 0114); raise it with a
+ * change whose new values readers need on past sessions.
+ */
+export const PROJECTION_VERSION = 1;
 /** One reserved publication: the outbox rows it covers and the lease that fences its writes. */
 interface Plan {
   organizationId: string;
   sessionId: string;
   control: TraceSessionControl;
   rescan: RescanPayload | null;
+  /** The plan carries no new record: it only projects the stored ones again (ADR 0114). */
+  rebuild: boolean;
   redactor: Redactor | null;
   outboxes: TraceOutbox[];
   resumes: TraceReceipt[];
@@ -76,6 +86,8 @@ interface Build {
   rewritten: Awaited<ReturnType<typeof redactTraceSnapshot>> | null;
   projection: ReturnType<typeof projectTrace>;
   messages: TraceMessageDelta[];
+  /** Every stored message kept its text and metadata; only authors may have been added. */
+  textUnchanged: boolean;
   files: TraceFileDelta[];
   /** Where this plan's redactions landed, per message (§5.3); written with the control row. */
   hits: RedactionHitInput[];
@@ -277,7 +289,7 @@ export class TraceProjectionService {
             gt: control.publishedRevision,
             lte: control.acceptedRevision,
           },
-          kind: { in: ["ingest", "rescan"] },
+          kind: { in: ["ingest", "rescan", "reproject"] },
         },
         orderBy: { revision: "asc" },
         take: 100,
@@ -382,6 +394,7 @@ export class TraceProjectionService {
         sessionId,
         control,
         rescan,
+        rebuild: outboxes.every((row) => row.kind === "reproject"),
         redactor,
         outboxes,
         resumes,
@@ -559,23 +572,34 @@ export class TraceProjectionService {
         projectedContext: normalizerContextSchema.parse(
           rewritten?.control.projectedContext ?? plan.control.projectedContext,
         ),
+        parentRelation: plan.control.parentRelation,
       },
       records,
       plan.resumes,
-      { lifecycle, rescan: plan.rescan !== null },
+      { lifecycle, rescan: plan.rescan !== null || plan.rebuild },
     );
     const messages: TraceMessageDelta[] = [];
     const files: TraceFileDelta[] = [];
+    let textUnchanged = true;
     if (projection) {
       const oldMessages = await this.manifest(baseline, "messages");
       for (const message of projection.messages) {
-        const hash = fingerprint(message);
-        if (oldMessages.get(message.id) !== hash)
+        const { author, ...unlabelled } = message;
+        const textHash = fingerprint(unlabelled);
+        // Only a label joins the digest, so labelling rewrites no row that has none.
+        const hash =
+          author === null ? textHash : fingerprint({ ...unlabelled, author });
+        const stored = oldMessages.get(message.id);
+        if (stored !== hash) {
           messages.push({ id: message.id, message, fingerprint: hash });
+          textUnchanged &&= stored === textHash;
+        }
         oldMessages.delete(message.id);
       }
-      for (const id of oldMessages.keys())
+      for (const id of oldMessages.keys()) {
         messages.push({ id, message: null, fingerprint: fingerprint(null) });
+        textUnchanged = false;
+      }
       const oldFiles = await this.manifest(baseline, "files");
       for (const file of projection.files) {
         const hash = fingerprint(file.ops);
@@ -632,6 +656,8 @@ export class TraceProjectionService {
         assistant_message_count: assistantMessages,
         tool_call_count: toolCalls,
         tools_used: [...tools].sort(),
+        pull_requests: delta.pullRequests ?? [],
+        copy_key: copyKey(header.harness, header.user_id, delta.openingTimes),
         input_tokens: inputTokens,
         output_tokens: outputTokens,
       };
@@ -692,6 +718,7 @@ export class TraceProjectionService {
       rewritten,
       projection,
       messages,
+      textUnchanged,
       files,
       hits: attributeRedactionHits(recorded, projection?.messages ?? []),
       violations: projection
@@ -717,6 +744,7 @@ export class TraceProjectionService {
       rewritten,
       projection,
       messages,
+      textUnchanged,
       files,
       hits,
       violations,
@@ -763,6 +791,11 @@ export class TraceProjectionService {
           violationsEnforced,
           violations,
         );
+      // Vectors are computed from message text, so a rebuild that changed none keeps them.
+      const keepsEmbeddings =
+        plan.rebuild &&
+        textUnchanged &&
+        current.embeddingSourceRevision === current.publishedRevision;
       await tx.traceSessionControl.update({
         where: { organizationId_id: { organizationId, id: sessionId } },
         data: {
@@ -777,8 +810,10 @@ export class TraceProjectionService {
           redactionGeneration: target.generation,
           publishedRevision: plan.revision,
           startedAt: snapshot.started_at,
-          embeddingRevision: null,
-          embeddingSourceRevision: null,
+          ...(keepsEmbeddings
+            ? { embeddingSourceRevision: plan.revision }
+            : { embeddingRevision: null, embeddingSourceRevision: null }),
+          ...(projection ? { projectionVersion: PROJECTION_VERSION } : {}),
           projectionLease: null,
           projectionLeaseUntil: null,
           projectionState:
@@ -795,14 +830,16 @@ export class TraceProjectionService {
             : {}),
         },
       });
-      await tx.embeddingState.updateMany({
-        where: { organizationId, sessionId },
-        data: { complete: false },
-      });
-      await this.dependencies.scheduleEmbeddings?.(tx, {
-        organizationId,
-        sessionId,
-      });
+      if (!keepsEmbeddings) {
+        await tx.embeddingState.updateMany({
+          where: { organizationId, sessionId },
+          data: { complete: false },
+        });
+        await this.dependencies.scheduleEmbeddings?.(tx, {
+          organizationId,
+          sessionId,
+        });
+      }
       // Only the receipts this plan appended: an empty receipt accepted since the
       // reservation waits for the next publish rather than being marked without a row.
       await tx.traceReceipt.updateMany({
@@ -834,6 +871,7 @@ export class TraceProjectionService {
         detail: {
           revision: String(plan.revision),
           ...(plan.rescan ? { run_id: plan.rescan.runId } : {}),
+          ...(plan.rebuild ? { rebuild: true } : {}),
           changed_messages: messages.length,
           changed_files: files.length,
           projection_ready: projection?.ready ?? false,
@@ -1290,6 +1328,22 @@ function snakeRepository(url: string) {
   const repository = repositoryIdentity(url);
   return { repo_url: repository.repoUrl, repo_name: repository.repoName };
 }
+/**
+ * A key equal for copies of one session: a transcript a person resumed, compacted into a new
+ * file or moved to another machine opens with the same records. Null when the transcript
+ * states too little to tell.
+ */
+function copyKey(
+  harness: Harness,
+  userId: string,
+  openingTimes: readonly Date[] | undefined,
+): string | null {
+  return openingTimes
+    ? createHash("sha256")
+        .update(JSON.stringify([harness, userId, ...openingTimes]))
+        .digest("hex")
+    : null;
+}
 function initialHeader(
   control: TraceSessionControl,
   envelope: IngestEnvelope,
@@ -1341,5 +1395,7 @@ function initialHeader(
     input_tokens: 0n,
     output_tokens: 0n,
     tools_used: [],
+    pull_requests: [],
+    copy_key: null,
   };
 }

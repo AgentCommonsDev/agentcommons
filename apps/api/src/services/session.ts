@@ -12,6 +12,7 @@ import {
   messageSchema,
   paginationSchema,
   rawOutputSchema,
+  RECALL_PULL_REQUESTS,
   responseBytes,
   sessionsInputSchema,
   sessionsOutputSchema,
@@ -754,7 +755,13 @@ export class SessionService {
                     : Number(row.duration_seconds),
                 last_activity_at: wireValue(row.last_activity_at),
                 ...(files
-                  ? { files: files.get(String(row.session_id)) ?? [] }
+                  ? {
+                      files: files.get(String(row.session_id)) ?? [],
+                      pull_requests: z
+                        .array(z.string())
+                        .parse(row.pull_requests)
+                        .slice(-RECALL_PULL_REQUESTS),
+                    }
                   : {}),
               }));
             }),

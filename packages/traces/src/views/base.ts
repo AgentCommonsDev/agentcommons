@@ -138,6 +138,7 @@ const controlOwned = new Set([
 ]);
 /** Control columns the session relations expose beyond the projection header. */
 const controlExtra = [
+  "root_session_id",
   "parent_tool_use_id",
   "automated",
   "visibility",
@@ -243,8 +244,12 @@ export function sessionRelationSql(
   // and Moderation), but a purged session is gone from the browse surfaces for every caller,
   // admins included (ADR 0088), so the count matches the browsable children (R-SEC-03).
   // A condition inside the read (the admin flag) lets ClickHouse drop the branch outright.
+  const controlColumn = (name: string) =>
+    name === "root_session_id"
+      ? `arrayElement(visible_roots,if(${traceScopeSql.admin},1,2)) AS root_session_id`
+      : sqlIdentifier(name);
   const controlRows = (condition: string) =>
-    `SELECT tupleElement(e,1) AS session_id,${controlNames.map((name) => `anyIf(c.${sqlIdentifier(name)},tupleElement(e,2)=1) AS ${sqlIdentifier(name)}`).join(",")},countIf(tupleElement(e,2)=0 AND c.purged=0) AS child_count FROM (SELECT ${["session_id", ...controlNames].map(sqlIdentifier).join(",")} FROM ${controlTableSql(database, "session_scope")} WHERE organization_id=${org}${controlBound}${condition ? ` AND ${condition}` : ""}) c ARRAY JOIN [tuple(c.session_id,1),tuple(coalesce(c.parent_session_id,toUUID(${sqlString(ZERO_UUID)})),0)] AS e GROUP BY tupleElement(e,1) HAVING countIf(tupleElement(e,2)=1)=1`;
+    `SELECT tupleElement(e,1) AS session_id,${controlNames.map((name) => `anyIf(c.${sqlIdentifier(name)},tupleElement(e,2)=1) AS ${sqlIdentifier(name)}`).join(",")},countIf(tupleElement(e,2)=0 AND c.purged=0) AS child_count FROM (SELECT ${["session_id", ...controlNames].map(controlColumn).join(",")} FROM ${controlTableSql(database, "session_scope")} WHERE organization_id=${org}${controlBound}${condition ? ` AND ${condition}` : ""}) c ARRAY JOIN [tuple(c.session_id,1),tuple(coalesce(c.parent_session_id,toUUID(${sqlString(ZERO_UUID)})),0)] AS e GROUP BY tupleElement(e,1) HAVING countIf(tupleElement(e,2)=1)=1`;
   const liveHeader = (name: string) =>
     name === "parent_native_ref"
       ? `if(${traceScopeSql.admin},c.parent_native_ref,NULL)`
@@ -402,8 +407,9 @@ export function baseViews(database: string): TraceViewDefinition[] {
       "session_details_by_id",
       sessionDetailsSql(database, sessionIdsBound("session_ids")),
     ),
-    // The session→author map the search teammate boost joins (ADR 0090): one scan of the
-    // sessions projection, three columns wide, fenced by the same row policy as every other
+    // The session→member map the search teammate boost joins (ADR 0090), with the key that
+    // is equal for copies of one session (ADR 0114): one scan of the sessions projection,
+    // four columns wide, fenced by the same row policy as every other
     // session relation. Search bounds it to the candidate session ids, so it reads only
     // those rows and never scans the whole corpus.
     traceView(
@@ -412,6 +418,7 @@ export function baseViews(database: string): TraceViewDefinition[] {
         organization_id: sessionColumns.organization_id,
         session_id: sessionColumns.session_id,
         user_id: sessionColumns.user_id,
+        copy_key: sessionColumns.copy_key,
       }),
     ),
     traceView(

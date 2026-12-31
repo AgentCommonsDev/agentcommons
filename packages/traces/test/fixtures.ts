@@ -139,6 +139,8 @@ export class TraceFixtures {
         parentToolUseId: options.parentToolUseId ?? null,
         visibility: options.visibility ?? "PUBLIC",
         projectionState: "published",
+        // Rows seeded without raw records have nothing to be rebuilt from (ADR 0114).
+        projectionVersion: 1,
       },
     });
     await this.insert("sessions", id, {

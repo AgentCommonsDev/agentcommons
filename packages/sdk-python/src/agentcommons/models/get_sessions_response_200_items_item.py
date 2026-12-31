@@ -47,7 +47,7 @@ class GetSessionsResponse200ItemsItem:
     Attributes:
         session_id (UUID): Primary key; every other view joins on it
         organization_id (str): Owning organization (already scoped)
-        title (None | str): Short title derived from the session
+        title (None | str): Saved name of the session, else its generated title or first typed prompt
         harness (GetSessionsResponse200ItemsItemHarness): Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY
             or OPENCODE
         harness_version (None | str): Harness version, if reported
@@ -99,6 +99,8 @@ class GetSessionsResponse200ItemsItem:
         duration_seconds (float | None):
         last_activity_at (datetime.datetime):
         files (list[str] | Unset): Up to 3 representative file paths this session touched; present only in recall mode
+        pull_requests (list[str] | Unset): Up to 50 pull requests linked in the session as org/repo#number, latest last;
+            present only in recall mode
     """
 
     session_id: UUID
@@ -151,6 +153,7 @@ class GetSessionsResponse200ItemsItem:
     last_activity_at: datetime.datetime
     by_teammate: bool = False
     files: list[str] | Unset = UNSET
+    pull_requests: list[str] | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.get_sessions_response_200_items_item_parent_type_0 import (
@@ -302,6 +305,10 @@ class GetSessionsResponse200ItemsItem:
         if not isinstance(self.files, Unset):
             files = self.files
 
+        pull_requests: list[str] | Unset = UNSET
+        if not isinstance(self.pull_requests, Unset):
+            pull_requests = self.pull_requests
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -359,6 +366,8 @@ class GetSessionsResponse200ItemsItem:
         )
         if files is not UNSET:
             field_dict["files"] = files
+        if pull_requests is not UNSET:
+            field_dict["pull_requests"] = pull_requests
 
         return field_dict
 
@@ -653,6 +662,8 @@ class GetSessionsResponse200ItemsItem:
 
         files = cast(list[str], d.pop("files", UNSET))
 
+        pull_requests = cast(list[str], d.pop("pull_requests", UNSET))
+
         get_sessions_response_200_items_item = cls(
             session_id=session_id,
             organization_id=organization_id,
@@ -704,6 +715,7 @@ class GetSessionsResponse200ItemsItem:
             duration_seconds=duration_seconds,
             last_activity_at=last_activity_at,
             files=files,
+            pull_requests=pull_requests,
         )
 
         return get_sessions_response_200_items_item

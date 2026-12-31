@@ -13696,7 +13696,7 @@
                             ]
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"
@@ -15091,7 +15091,7 @@
                             "description": "Owning organization (already scoped)"
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"
@@ -15413,7 +15413,7 @@
                                     "description": "Related session; pass to get"
                                   },
                                   "title": {
-                                    "description": "Short title derived from the session",
+                                    "description": "Saved name of the session, else its generated title or first typed prompt",
                                     "type": [
                                       "string",
                                       "null"
@@ -15477,7 +15477,7 @@
                                   "description": "Related session; pass to get"
                                 },
                                 "title": {
-                                  "description": "Short title derived from the session",
+                                  "description": "Saved name of the session, else its generated title or first typed prompt",
                                   "type": [
                                     "string",
                                     "null"
@@ -15563,6 +15563,14 @@
                           "files": {
                             "description": "Up to 3 representative file paths this session touched; present only in recall mode",
                             "maxItems": 3,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "pull_requests": {
+                            "description": "Up to 50 pull requests linked in the session as org/repo#number, latest last; present only in recall mode",
+                            "maxItems": 50,
                             "type": "array",
                             "items": {
                               "type": "string"
@@ -15813,7 +15821,7 @@
                             "description": "Owning organization (already scoped)"
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"
@@ -16135,7 +16143,7 @@
                                     "description": "Related session; pass to get"
                                   },
                                   "title": {
-                                    "description": "Short title derived from the session",
+                                    "description": "Saved name of the session, else its generated title or first typed prompt",
                                     "type": [
                                       "string",
                                       "null"
@@ -16199,7 +16207,7 @@
                                   "description": "Related session; pass to get"
                                 },
                                 "title": {
-                                  "description": "Short title derived from the session",
+                                  "description": "Saved name of the session, else its generated title or first typed prompt",
                                   "type": [
                                     "string",
                                     "null"
@@ -16575,7 +16583,7 @@
                               "description": "Owning organization (already scoped)"
                             },
                             "title": {
-                              "description": "Short title derived from the session",
+                              "description": "Saved name of the session, else its generated title or first typed prompt",
                               "type": [
                                 "string",
                                 "null"
@@ -16897,7 +16905,7 @@
                                       "description": "Related session; pass to get"
                                     },
                                     "title": {
-                                      "description": "Short title derived from the session",
+                                      "description": "Saved name of the session, else its generated title or first typed prompt",
                                       "type": [
                                         "string",
                                         "null"
@@ -16961,7 +16969,7 @@
                                     "description": "Related session; pass to get"
                                   },
                                   "title": {
-                                    "description": "Short title derived from the session",
+                                    "description": "Saved name of the session, else its generated title or first typed prompt",
                                     "type": [
                                       "string",
                                       "null"
@@ -17760,7 +17768,7 @@
                             "description": "Primary key; every other view joins on it"
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"

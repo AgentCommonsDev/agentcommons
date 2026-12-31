@@ -50,6 +50,7 @@ async function seed(options: {
   messageCount: number;
   endReason?: string | null;
   files?: { path: string; ops: string[] }[];
+  pullRequests?: string[];
 }): Promise<void> {
   const at = new Date(options.startedAt);
   await fixtures.session({
@@ -69,6 +70,7 @@ async function seed(options: {
       end_reason: options.endReason ?? null,
       models_used: [],
       tools_used: [],
+      pull_requests: options.pullRequests ?? [],
     },
   });
   for (const file of options.files ?? [])
@@ -147,6 +149,11 @@ beforeAll(async () => {
     startedAt: "2026-08-01T00:00:00Z",
     messageCount: 5,
     files: [{ path: "a.ts", ops: ["read"] }],
+    // One more than an item carries.
+    pullRequests: Array.from(
+      { length: 51 },
+      (_unused, index) => `team/recall#${String(index + 1)}`,
+    ),
   });
   await seed({
     id: ids.b,
@@ -251,6 +258,15 @@ describe("recall ranking and distilled preview", () => {
     expect(byId.get(ids.a)?.files).toEqual(["a.ts"]);
     expect(byId.get(ids.b)?.files).toEqual([]);
     expect(byId.get(ids.d)?.files).toEqual(["d.ts"]);
+    // The most recently linked pull requests, and the branches every item has.
+    const linked = byId.get(ids.a)?.pull_requests;
+    expect(linked).toHaveLength(50);
+    expect(linked?.at(0)).toBe("team/recall#2");
+    expect(linked?.at(-1)).toBe("team/recall#51");
+    expect(byId.get(ids.b)).toMatchObject({
+      pull_requests: [],
+      observed_branches: [],
+    });
   });
 
   // @req R-GET-04
@@ -268,8 +284,10 @@ describe("recall ranking and distilled preview", () => {
       ids.a,
     ]);
     // The files preview is recall-only, so the ordinary list runs its single scan unchanged.
-    expect(plain.result.items.every((item) => item.files === undefined)).toBe(
-      true,
-    );
+    expect(
+      plain.result.items.every(
+        (item) => item.files === undefined && item.pull_requests === undefined,
+      ),
+    ).toBe(true);
   });
 });

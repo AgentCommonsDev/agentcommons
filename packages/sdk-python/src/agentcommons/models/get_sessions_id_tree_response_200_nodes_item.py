@@ -28,7 +28,7 @@ class GetSessionsIdTreeResponse200NodesItem:
     """
     Attributes:
         session_id (UUID): Primary key; every other view joins on it
-        title (None | str): Short title derived from the session
+        title (None | str): Saved name of the session, else its generated title or first typed prompt
         harness (GetSessionsIdTreeResponse200NodesItemHarness): Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI,
             ANTIGRAVITY or OPENCODE
         agent_type (None | str): Subagent type when the session is a subagent

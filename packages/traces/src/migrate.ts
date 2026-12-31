@@ -9,6 +9,8 @@ import {
 } from "./client.js";
 import {
   EMBEDDING_DIMENSIONS,
+  messageColumns,
+  sessionColumns,
   traceTables,
   auditColumns,
   sessionReadColumns,
@@ -265,6 +267,15 @@ export async function migrateTraces(
     await command(
       `ALTER TABLE ${db}.sessions ADD COLUMN IF NOT EXISTS assistant_message_count Nullable(UInt32) AFTER message_count`,
     );
+    // The labels of ADR 0114, empty on existing rows until the worker rebuilds each session.
+    for (const [table, name] of [
+      ["sessions", "pull_requests"],
+      ["sessions", "copy_key"],
+      ["messages", "author"],
+    ] as const)
+      await command(
+        `ALTER TABLE ${db}.${table} ADD COLUMN IF NOT EXISTS ${name} ${table === "sessions" ? sessionColumns[name] : messageColumns[name]}`,
+      );
     await command(
       `CREATE TABLE IF NOT EXISTS ${db}.session_identities (organization_id String,session_id UUID) ENGINE=ReplacingMergeTree ORDER BY(organization_id,session_id)`,
     );
