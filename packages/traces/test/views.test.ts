@@ -305,8 +305,10 @@ describe("search reads the published-only corpus with one FINAL scan per matcher
     if (definition === undefined) throw new Error(`No search view ${name}.`);
     return definition;
   };
-  const corpusScans = (sql: string) =>
-    sql.split(`\`${database}\`.\`messages_current\` FINAL`).length - 1;
+  const liveScans = (sql: string) =>
+    sql.match(
+      /SELECT [a-z_,]+ FROM `ac_trace`\.`messages_current` FINAL WHERE/g,
+    )?.length ?? 0;
   it("scans messages_current, never messages, and drops the cross-revision latest GROUP-BY", () => {
     for (const name of ["search_messages", "search_messages_session"]) {
       const sql = search_sql(name);
@@ -321,9 +323,23 @@ describe("search reads the published-only corpus with one FINAL scan per matcher
       // Tombstones and pending rows never surface: FINAL plus the deleted filter.
       expect(sql, name).toContain("NOT deleted");
     }
-    // Strict match: one corpus scan. Relaxation: two (the message pass and the session
+    // Strict match: one FINAL scan. Relaxation: two (the message pass and the session
     // set that must together cover every query token) — never four as `messages` needed.
-    expect(corpusScans(search_sql("search_messages"))).toBe(1);
-    expect(corpusScans(search_sql("search_messages_session"))).toBe(2);
+    expect(liveScans(search_sql("search_messages"))).toBe(1);
+    expect(liveScans(search_sql("search_messages_session"))).toBe(2);
+  });
+  // @req R-SRCH-22
+  it("never selects the stored terms from a FINAL scan (ADR 0120)", () => {
+    for (const name of [
+      "search_messages",
+      "search_messages_session",
+      "search_messages_session_as_of",
+    ]) {
+      const sql = search_sql(name);
+      const finals = sql.split("FINAL").length - 1;
+      // Every FINAL scan selects plain columns, and the terms are none of them.
+      expect(liveScans(sql), name).toBe(finals);
+      expect(sql, name).not.toMatch(/SELECT [a-z_,]*search_terms[a-z_,]* FROM/);
+    }
   });
 });

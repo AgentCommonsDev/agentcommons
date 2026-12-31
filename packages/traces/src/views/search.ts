@@ -87,7 +87,7 @@ export function searchViews(database: string): TraceViewDefinition[] {
   // and versioned by `revision`, so a single `FINAL` scan resolves the latest published
   // content and drops tombstones — no cross-revision `latest` GROUP-BY, no generation fan-out.
   // Its row policy fences organization, publication, visibility and purge from live control.
-  const corpus = `${db}.${sqlIdentifier(MESSAGES_CURRENT_TABLE)} FINAL`;
+  const corpus = `${db}.${sqlIdentifier(MESSAGES_CURRENT_TABLE)}`;
   // The normalized tokens of every row are the stored `search_terms` column (copied at publish
   // from the `messages` row's materialized column, computed once at write time by the shared
   // expression), so a search costs one tokenization per row, never the inflection regexes.
@@ -102,21 +102,33 @@ export function searchViews(database: string): TraceViewDefinition[] {
   const rank = `multiIf(role='USER',1.0,kind='TEXT',0.4,kind='TOOL_USE',0.2,0.1)
         * arrayCount(token -> has(tokens(${query}),token),tokens(${terms}))
         / (1 + log(1 + length(tokens(${terms}))))`;
+  // The live messages that `match` the query, each with `value`, which reads their terms
+  // (ADR 0120). `FINAL` reads every row whose key lies between those of a part it must merge,
+  // so a few rewritten sessions make it read the whole corpus, and the terms are most of the
+  // corpus. The left side therefore resolves the live revision without the terms, which the
+  // text index answers alone, and the right side reads the terms of the matching rows as
+  // stored. ANY keeps one of the equal copies a republished revision leaves until a merge.
+  const matching = (match: string, value: string, columns: string) =>
+    `SELECT ${columns},value FROM (
+        SELECT ${columns},revision FROM ${corpus} FINAL WHERE ${match}
+      ) live ANY INNER JOIN (
+        SELECT session_id,message_id,revision,${value} AS value FROM ${corpus} WHERE ${match}
+      ) stored USING (session_id,message_id,revision)`;
+  const matches = (test: string) =>
+    `organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted AND notEmpty(tokens(${query})) AND ${test}(${terms},${query})`;
   // The session-level matcher; `asOf` bounds the messages that let a session match.
   const sessionMatcher = (asOf: string) =>
-    `SELECT session_id,seq,${rank} AS rank,${metadata}
-      FROM ${corpus}
-      WHERE organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted AND notEmpty(tokens(${query}))
-        AND hasAnyTokens(${terms},${query})
-        AND session_id IN (
-          SELECT session_id FROM ${corpus}
-          WHERE organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted
-            AND hasAnyTokens(${terms},${query})${asOf}
-          GROUP BY session_id
-          HAVING length(groupUniqArrayArray(
-            arrayFilter(token -> has(tokens(${query}),token),tokens(${terms}))
-          )) = length(arrayDistinct(tokens(${query})))
-        )`;
+    `SELECT session_id,seq,value AS rank,${metadata}
+      FROM (${matching(matches("hasAnyTokens"), rank, `session_id,seq,${metadata}`)})
+      WHERE session_id IN (
+        SELECT session_id FROM (${matching(
+          `${matches("hasAnyTokens")}${asOf}`,
+          `arrayDistinct(arrayFilter(token -> has(tokens(${query}),token),tokens(${terms})))`,
+          "session_id,message_id",
+        )})
+        GROUP BY session_id
+        HAVING length(groupUniqArrayArray(value)) = length(arrayDistinct(tokens(${query})))
+      )`;
   // Every corpus relation returns the message identity and each field a search filter tests,
   // so a search is filtered and ranked on the corpus alone (ADR 0098).
   const metadata = `message_id,role,kind,${Object.keys(messagesCurrentMetadataColumns).join(",")}`;
@@ -128,10 +140,8 @@ export function searchViews(database: string): TraceViewDefinition[] {
   return [
     traceView(
       "search_messages",
-      `SELECT session_id,seq,${rank} AS rank,${metadata}
-      FROM ${corpus}
-      WHERE organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted AND notEmpty(tokens(${query}))
-        AND hasAllTokens(${terms},${query})`,
+      `SELECT session_id,seq,value AS rank,${metadata}
+      FROM (${matching(matches("hasAllTokens"), rank, `session_id,seq,${metadata}`)})`,
     ),
     // Every live corpus message with no text predicate: the candidates of a search without a
     // query, the embedding path's searchable eligibility and the message side of
@@ -139,7 +149,7 @@ export function searchViews(database: string): TraceViewDefinition[] {
     traceView(
       "search_corpus",
       `SELECT session_id,seq,searchable,${metadata}
-      FROM ${corpus}
+      FROM ${corpus} FINAL
       WHERE organization_id=${traceScopeSql.organization} AND NOT deleted`,
     ),
     // The relaxation fallback (ADR 0081): a session matches when its messages together carry

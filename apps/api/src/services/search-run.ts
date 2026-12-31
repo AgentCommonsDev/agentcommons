@@ -25,8 +25,8 @@ const WHOLE_SEARCH_MS = 3500;
 const ROWS_READ_MS = 1000;
 /**
  * Sessions of the first batch; each next one is twice as large, up to the most one
- * statement names. Session ids are time-ordered, so the newest sessions are the newest
- * primary-key ranges and a batch reads only those.
+ * statement names. ClickHouse orders UUIDs by their second half, so the sessions of a batch
+ * are scattered over the corpus and a large batch reads much of it.
  */
 const FIRST_BATCH = 50;
 const LARGEST_BATCH = 1000;
