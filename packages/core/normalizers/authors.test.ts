@@ -49,6 +49,21 @@ describe("message authors (ADR 0114)", () => {
         "AGENT",
       ],
       [
+        "the agent that coordinates a subagent, also flagged as meta",
+        user("Stop after the tests", {
+          origin: { kind: "coordinator" },
+          isMeta: true,
+        }),
+        "AGENT",
+      ],
+      [
+        "a turn the desktop app starts",
+        user("<side-sessions-event>x</side-sessions-event>", {
+          promptSource: "sdk",
+        }),
+        "HARNESS",
+      ],
+      [
         "compaction summary",
         user("Earlier we fixed the parser.", { isCompactSummary: true }),
         "SUMMARY",
@@ -148,6 +163,20 @@ describe("message authors (ADR 0114)", () => {
         transcript([launched, user("Do the task", human), user("More", human)]),
       ),
     ).toEqual(["AGENT", "PERSON"]);
+    // The prompt is a record, so every text block of it is the launching session's.
+    const parts = transcript([
+      launched,
+      user(
+        [
+          { type: "text", text: "Review this change" },
+          { type: "text", text: "diff --git a b" },
+        ],
+        human,
+      ),
+      user("Thanks", human),
+    ]);
+    expect(authors(parts)).toEqual(["AGENT", "AGENT", "PERSON"]);
+    expect(claudeCode.sessionDelta(parts).title).toBe("Thanks");
     // Control names the parent when the transcript cannot. A fork copies typed prompts.
     const prompt = transcript([
       { type: "message", id: "m1", message: { role: "user", content: "Go" } },
@@ -181,6 +210,12 @@ describe("message authors (ADR 0114)", () => {
     expect(authorOfText("Another Claude session sent a message:\nhi")).toBe(
       "AGENT",
     );
+    for (const heading of ["Background", "Task"])
+      expect(
+        authorOfText(
+          `${heading} (from the session that started this one): the retry test`,
+        ),
+      ).toBe("AGENT");
     expect(authorOfText('<teammate-message teammate_id="b">hi')).toBe("AGENT");
     expect(authorOfText("[Request interrupted by user for tool use]")).toBe(
       "HARNESS",
@@ -280,9 +315,10 @@ describe("saved titles and pull requests (ADR 0114)", () => {
           link({ prNumber: 3, prRepository: "acme/docs" }),
           link({ prUrl: "https://github.com/acme/api/issues/9" }),
           link({ prNumber: 4, prRepository: "not a repository" }),
+          link({ prUrl: "https://git.example.com/acme/tools/cli/pull/5" }),
         ]),
       ).pullRequests,
-    ).toEqual(["acme/api#7", "acme/web#12", "acme/docs#3"]);
+    ).toEqual(["acme/api#7", "acme/web#12", "acme/docs#3", "acme/tools/cli#5"]);
     expect(
       claudeCode.sessionDelta(transcript([user("Hi", human)])).pullRequests,
     ).toBeUndefined();

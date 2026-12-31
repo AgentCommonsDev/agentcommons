@@ -81,7 +81,6 @@ export function traceServices(
   const rebuild = new TraceRebuildService({
     prisma,
     traces: projection,
-    ledger: db.traces,
     onError: (error) => errors.push(error),
   });
   const jobs: JobService = new JobService({

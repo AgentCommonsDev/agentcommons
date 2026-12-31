@@ -1,8 +1,8 @@
 # ADR 0114: The projection labels who wrote a message and what a session is
 
 Date: 2026-12-31
-Status: Accepted. Refines ADR 0052 (parent links), ADR 0066 (publication) and ADR 0098
-(search corpus columns).
+Status: Accepted. Refines ADR 0052 (parent links), ADR 0066 (publication), ADR 0092
+(repair of the search corpus) and ADR 0098 (its columns).
 
 ## Context
 
@@ -28,7 +28,8 @@ writing SQL had no way to group a session's runs.
    reading `messages`.
 2. **A spawned session's first prompt is `AGENT` even when the record says a human wrote
    it.** Claude Code stamps every prompt of a headless run that way, so the stamp says
-   nothing about a run another session started.
+   nothing about a run another session started. The prompt is the record, with every text
+   block in it.
 3. **`sessions.title`** prefers the name a person saved, then the harness's generated name,
    then the first `PERSON` message. **`sessions.pull_requests`** lists what the transcript
    links. Both pass redaction; only the protocol keys that carry them are structure.
@@ -43,12 +44,17 @@ writing SQL had no way to group a session's runs.
    caller's. Storing it would need a rewrite of every descendant on
    each of those events. A recursive query per row was tried first and did not finish
    30,000 sessions in the control role's five seconds.
-6. **Stored sessions are rebuilt once.** A control column holds the version of the rules
-   that wrote each session, and a job publishes those behind it again from raw records,
+6. **Stored sessions are rebuilt.** Two control columns hold the version of the rules that
+   wrote each session and the published revision that version wrote completely, the search
+   corpus copy included. A job publishes each session behind either again from raw records,
    through the ordinary outbox, lease and fence. The alternative was a mutation in the
    store, which cannot run the normalizers. A redaction rescan would do the work but
-   creates a run admins see and a new generation. Uploads record the version too, so the
-   job and live traffic cannot undo each other, and the version is its own checkpoint.
+   creates a run admins see and a new generation. Uploads record both columns too, so the
+   control row is the checkpoint. The revision is there for what the version cannot tell: a
+   server of the release before, running beside this one during a deploy or after a
+   rollback, publishes unlabelled rows without touching either column, and a corpus copy
+   can fail after its publication committed. Every maintenance
+   tick asks control for one stale session.
 7. **A null author is left out of a message's digest**, so a rebuild writes only the rows
    that gained a label, and vectors survive when no text changed.
 8. **`GET /sessions?recall=true`** items carry `pull_requests`, the 50 most recently linked.
@@ -58,6 +64,8 @@ writing SQL had no way to group a session's runs.
 - Until a session is rebuilt its authors are null, its title follows the old rule and its
   pull requests are empty. Readers treat a null author as unknown and may guess from the
   shared table. `root_session_id` is right at once for every session.
+- A tick that falls between a publication and its corpus copy rebuilds that session once
+  for nothing. A session whose corpus copy keeps failing is rebuilt at every tick.
 - A rebuild gives each session a new revision and one audit row. It rests as long as it
   works, on its own queue.
 - Harness wording changes. A new injected block without evidence reads as `PERSON` until
@@ -69,7 +77,8 @@ writing SQL had no way to group a session's runs.
 
 Unit tests hold the author, title and pull request rules. The integration test
 `apps/api/test/session-labels.integration.test.ts` holds the labels through ingest, the
-migration of an existing database, a rebuild that is killed and resumed, and roots as
+migration of an existing database, a rebuild that is killed and resumed, a session an older
+server published after its rebuild, a corpus copy that failed, and roots as
 admin and member with a hidden middle, a purged ancestor and a late link, compared with the
 API's own walk.
 
@@ -100,8 +109,8 @@ that has a parent and then with the join (medians of seven):
 | the same rows without the root                    | 273 / 237 ms | 266 / 238 ms    |
 
 The control view returns those 30,000 rows in 13 ms without the roots, when PostgreSQL drops
-the join, and in 42 ms with them (71 ms with the loop alone). The page of stale sessions
-takes 5 ms. A rebuild of 41 sessions of 1,000 messages
+the join, and in 42 ms with them (71 ms with the loop alone). Asking for one stale
+session when there is none takes 5 ms. A rebuild of 41 sessions of 1,000 messages
 took 14.3 s with its pauses, 170 ms of work each (198 ms at most). Uploads published
 during it took 218 ms at the median and 247 ms at the 95th percentile, against 206 and
 254 ms after it.

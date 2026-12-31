@@ -1,3 +1,5 @@
+import { v7 as uuidv7 } from "uuid";
+import type { TraceSessionControl } from "@agentcommons/db";
 import { z } from "zod";
 import {
   decimalIntegerSchema,
@@ -68,4 +70,32 @@ export function sourceFromOutbox(
     pos: BigInt(record.pos),
     receivedAt: new Date(record.receivedAt),
   };
+}
+
+/**
+ * Queues one revision that brings no records behind whatever the session already accepted.
+ * The caller holds the control row's lock.
+ */
+export async function queueRevision(
+  tx: Prisma.TransactionClient,
+  control: Pick<
+    TraceSessionControl,
+    "organizationId" | "id" | "acceptedRevision"
+  >,
+  kind: "rescan" | "reproject",
+  payload: Prisma.InputJsonObject,
+): Promise<void> {
+  const { organizationId, id: sessionId } = control;
+  const revision = control.acceptedRevision + 1n;
+  await tx.traceOutbox.create({
+    data: { id: uuidv7(), organizationId, sessionId, revision, kind, payload },
+  });
+  await tx.traceSessionControl.update({
+    where: { organizationId_id: { organizationId, id: sessionId } },
+    data: {
+      acceptedRevision: revision,
+      projectionState: "queued",
+      projectionError: null,
+    },
+  });
 }

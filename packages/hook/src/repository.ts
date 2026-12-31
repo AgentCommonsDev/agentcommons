@@ -104,11 +104,17 @@ function symbolicBranch(path: string, prefix: string): string | null {
   const target = /^ref:\s*(\S+)/.exec(readBounded(path) ?? "")?.[1];
   return target?.startsWith(prefix) ? target.slice(prefix.length) : null;
 }
+/**
+ * A one-word branch (`staging`) or file (`Makefile`): it reads as an ordinary word in a
+ * prompt, and such a branch is usually one people share rather than one piece of work's.
+ */
+export const isPlainWord = (name: string): boolean => /^[a-z]+$/i.test(name);
 /** Default branch names when the clone does not record which branch `origin` serves. */
 const USUAL_DEFAULT_BRANCHES: readonly string[] = ["main", "master"];
 /**
- * The branch checked out now, and the names that mean the repository's default branch:
- * the one `origin/HEAD` records, else the usual two. Two small file reads, no subprocess.
+ * The branch checked out now, and the names that may mean the repository's default branch:
+ * the one `origin/HEAD` records, else the usual two and the current branch when its name is
+ * one plain word (`develop`, `trunk`). Two small file reads, no subprocess.
  */
 export function checkoutBranches(repository: Repository): {
   current: string | null;
@@ -119,12 +125,17 @@ export function checkoutBranches(repository: Repository): {
     join(repository.git.common, "refs", "remotes", "origin", "HEAD"),
     "refs/remotes/origin/",
   );
+  const current = symbolicBranch(
+    join(repository.git.directory, "HEAD"),
+    "refs/heads/",
+  );
+  if (recorded !== null) return { current, defaults: [recorded] };
   return {
-    current: symbolicBranch(
-      join(repository.git.directory, "HEAD"),
-      "refs/heads/",
-    ),
-    defaults: recorded === null ? USUAL_DEFAULT_BRANCHES : [recorded],
+    current,
+    defaults:
+      current !== null && isPlainWord(current)
+        ? [...USUAL_DEFAULT_BRANCHES, current]
+        : USUAL_DEFAULT_BRANCHES,
   };
 }
 /** The server's `repo_name` for a checkout's remote, so caches and list filters agree. */

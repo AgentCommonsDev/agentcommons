@@ -273,6 +273,22 @@ it("persists the actual lifecycle decision when opposite events share native and
   ).toBe(false);
 });
 
+// @req R-ING-07
+it("closes a receipt's window at the first transition after the receipt's own position", async () => {
+  const row = await session("review-late-lower-position");
+  await receipt(row, "start", at(7, 9, 10), 10, randomUUID());
+  // Sent after that start and in force of it, but read from earlier in the source.
+  await receipt(row, "sync", at(7, 9, 20), 5, randomUUID());
+  const closes = new Map(
+    (await windows(row.id)).map((window) => [
+      window.active_from.getTime(),
+      window.active_to,
+    ]),
+  );
+  expect(closes.get(at(7, 9, 10).getTime())).toEqual(at(7, 15, 10));
+  expect(closes.get(at(7, 9, 20).getTime())).toEqual(at(7, 9, 10));
+});
+
 it("does not let an older accepted end close a newer resume when the native clock moves backward", async () => {
   const row = await session("review-backward-native-clock");
   const start = await receipt(row, "start", at(7, 9), 0, randomUUID());

@@ -449,9 +449,11 @@ other row and on one a release before ADR 0114 projected (§5.3). `PERSON` typed
 the harness's summary of a compacted conversation. `HARNESS` is text the harness injected.
 The first evidence that applies decides:
 
-1. Claude Code's own fields: `isCompactSummary`, `origin.kind`, `promptSource`, `isMeta`.
-2. The session: every prompt of a `SUBAGENT`, and the first prompt of a `SPAWNED` session,
-   was written by the agent that started it. A `FORK` copies prompts a person typed.
+1. Claude Code's own fields: `isCompactSummary`, `origin.kind`, `isMeta`. The kinds `peer`
+   and `coordinator` are agents.
+2. The session: every prompt of a `SUBAGENT`, and the first prompt of a `SPAWNED` session
+   (every text block of that record), was written by the agent that started it. A `FORK`
+   copies prompts a person typed.
 3. The text, by one table (`packages/core/metadata/author.ts`): it is `HARNESS` when
    nothing but harness tag blocks is in it, and a few fixed openings name an agent, a
    summary or the harness. A slash command with words is the person's. Anything else is
@@ -584,7 +586,9 @@ never a 401: an overloaded server is a retry, not a lost session.
   tombstones messages absent from the new generation. It runs after the commit, never during
   build, so no pending row enters the corpus. A corpus write failure leaves search stale for
   that delta — never wrong and never an isolation break — is audited (`trace.search.corpus`,
-  with session, revision and generation), and is repaired by the idempotent backfill.
+  with session, revision and generation). Control's `projected_revision` moves to the
+  published revision only after the copy, so the next publication of a session it lags
+  behind copies the whole session, and the rebuild below makes one when no upload does.
 - The JSON-document reader records `transcriptMetadata.sourceRecordCount` on each
   observed rewrite. The Gemini normalizer projects only positions within that current
   document length. A shrinking document removes obsolete derived slots while retaining
@@ -809,20 +813,22 @@ tombstoned targets. It stores no request headers or credentials in job data.
 `GET /admin/redaction/rescan/:id` exposes organization-scoped progress as specified in
 §7.6. Completed and failed progress is retained for `AUDIT_RETENTION_DAYS`. See ADR 0016.
 
-**Rebuild (ADR 0114).** Stored sessions are rebuilt from their raw records once when the
+**Rebuild (ADR 0114).** Stored sessions are rebuilt from their raw records when the
 projection rules gain something readers need on past sessions. `PROJECTION_VERSION` names
-the current rules and every publication records it in `projectionVersion`. Maintenance (at
-start and every ten minutes) enqueues the job `trace-rebuild` until the ledger entry
-`session_projection_v<version>` exists. The job takes published, unpurged sessions behind
-the current version, the most recently active first and one at a time. For each it queues
+the current rules. Every publication records it in `projection_version`, and in
+`projected_revision` the published revision whose rows and search corpus copy are complete.
+A published, unpurged session is stale when it is behind the version or when
+`projected_revision` is not its published revision: an older server published it since, or
+its corpus copy failed or was cut off. Maintenance (at start and every ten minutes) looks
+for one stale session and enqueues the job `trace-rebuild` when there is one. The job takes
+the stale sessions, the most recently active first and one at a time. For each it queues
 an outbox row of kind `reproject`, which carries no records, and publishes it like an
 upload: same lease, same fence, a new revision in the same generation. It rests as long as
 each session took, ends after nine minutes, and has its own queue, so uploads keep their
 worker. A session with a pending upload is published with it, and an upload brings its own
-session up to date. The version is the checkpoint: after a crash the next job starts from
-what is still behind, and a queued revision is finished by it or by outbox recovery. A
-session that fails is reported and left for the next job. The ledger entry is written when
-none is behind. A rebuild writes only the rows whose content changed, applies no redaction
+session up to date. The control row is the checkpoint: after a crash the next job starts
+from what is still stale, and a queued revision is finished by it or by outbox recovery. A
+session that fails is reported and left for the next job. A rebuild writes only the rows whose content changed, applies no redaction
 policy, creates no redaction run, and keeps the session's vectors when no message text
 changed. It is audited as `trace.publish` with `rebuild: true`.
 
@@ -1125,11 +1131,14 @@ context that session receives is one repair notice naming the file, the cause an
   earlier sessions that worked on exactly what the prompt names, otherwise nothing
   (R-CAP-20). A session matches on
   - a pull request of this repository the prompt names (`#123`, `org/repo#123`, `PR 123`,
-    `pull request 123`, or its URL) among its `pull_requests`;
+    `pull request 123`, or its URL) among its `pull_requests`. A number the prose places in
+    another repository (`org/other PR 123`, `#123 in org/other`) is not one, and neither is
+    a bare `#1` to `#9`, which reads as a rank or a step;
   - a branch the prompt names whole (`origin/` before it allowed), or the checkout's own
     branch, among its `branch` and `observed_branches`. The default branch (what
-    `refs/remotes/origin/HEAD` records, else `main` and `master`) never matches, and a
-    branch whose name is one plain word matches only as the checkout's own;
+    `refs/remotes/origin/HEAD` records, else `main` and `master`) never matches. A branch
+    whose name is one plain word matches only as the checkout's own, and not even then when
+    `origin/HEAD` is not recorded, since it may be the default (`develop`);
   - a repository-relative file path the prompt names among its files. An absolute path
     inside the checkout counts as its relative form; `@` before it and a line number after
     it are ignored; a file name of one plain word (`Makefile`) does not match.
@@ -3321,7 +3330,8 @@ reads. A single read that still hits it is projected without attribution, named 
 limit in the `audit.projection` audit detail and reported to the server log; the rest of the
 batch goes on. Any other failure, or a database that no longer answers a trivial read,
 retries the whole batch. A flush stops starting attribution queries after 15 seconds and
-leaves the reads it did not reach queued.
+leaves the reads it did not reach queued; its transaction allows 45, enough for the last
+query and the trivial read each to take the longest a read can.
 Native row policies on the table require the caller's organization, audit retention, and a
 published, unpurged, caller-visible source and target, so both reading and read sessions
 must be caller-visible and nonpurged. Only

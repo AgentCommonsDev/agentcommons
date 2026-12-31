@@ -1,6 +1,10 @@
 -- Stored labels (ADR 0114). The version of the projection rules that wrote the published
--- revision: a session behind the current version is rebuilt from its raw records once.
-ALTER TABLE public.trace_session_control ADD COLUMN projection_version integer NOT NULL DEFAULT 0;
+-- revision, and the revision whose rows and search corpus copy that version is known to have
+-- written: a session behind either is rebuilt from its raw records. A server without these
+-- columns publishes without moving them, so its sessions are found too.
+ALTER TABLE public.trace_session_control
+  ADD COLUMN projection_version integer NOT NULL DEFAULT 0,
+  ADD COLUMN projected_revision bigint NOT NULL DEFAULT 0;
 -- A rebuild is a publication with no new records, ordered with uploads by its outbox row.
 ALTER TABLE public.trace_outbox DROP CONSTRAINT trace_outbox_kind_check;
 ALTER TABLE public.trace_outbox ADD CONSTRAINT trace_outbox_kind_check CHECK (kind = ANY (ARRAY['ingest'::text, 'rescan'::text, 'purge'::text, 'embedding'::text, 'reproject'::text]));

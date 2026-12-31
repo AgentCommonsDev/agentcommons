@@ -276,18 +276,20 @@ function assignAuthors(
   messages: readonly NormalizedMessage[],
   parentRelation: ParentRelation | null,
 ): void {
-  let first = true;
+  /** The record of the first prompt; one record can hold the prompt in several blocks. */
+  let opening: string | null = null;
   for (const message of messages) {
     if (!isUserText(message)) continue;
     const recorded = message.author;
     message.author = recorded ?? authorOfText(message.content);
     if (message.author !== "PERSON") continue;
+    opening ??= message.rawRecordId;
+    const first = message.rawRecordId === opening;
     if (
       (first || recorded === null) &&
       writtenByParent({ parentRelation, first })
     )
       message.author = "AGENT";
-    first = false;
   }
 }
 /** How many message times tell one session from another when the harness offers no better. */

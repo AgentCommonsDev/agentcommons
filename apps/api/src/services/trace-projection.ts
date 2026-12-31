@@ -148,6 +148,19 @@ async function drainPages<P extends { after: string | null }>(
  * shorter than that budget, so a slow read would otherwise expire the publish.
  */
 const FENCED_TRANSACTION = { timeout: 40_000, maxWait: 10_000 } as const;
+/**
+ * Publishes `revision` without writing a row: the stored rows and the search corpus are as
+ * complete at it as they were at the revision before.
+ */
+const publishedAsStored = (
+  control: Pick<TraceSessionControl, "publishedRevision" | "projectedRevision">,
+  revision: bigint,
+) => ({
+  publishedRevision: revision,
+  ...(control.projectedRevision === control.publishedRevision
+    ? { projectedRevision: revision }
+    : {}),
+});
 export class TraceProjectionService {
   constructor(
     private readonly dependencies: {
@@ -319,7 +332,7 @@ export class TraceProjectionService {
           await tx.traceSessionControl.update({
             where: { organizationId_id: { organizationId, id: sessionId } },
             data: {
-              publishedRevision: first.revision,
+              ...publishedAsStored(control, first.revision),
               projectionState:
                 control.acceptedRevision > first.revision
                   ? "queued"
@@ -903,14 +916,32 @@ export class TraceProjectionService {
    * Advance the published-only search corpus for a committed publication (ADR 0092). Run after
    * `publish` commits, so the corpus only ever holds published rows. A failure is recorded and
    * swallowed: the publication is already durable and the corpus is merely stale for this delta,
-   * never wrong; `currentBackfillSql` reprojects it. Not rethrown, so a committed publish is
-   * never retried (which would find nothing pending and never repair the corpus).
+   * never wrong. Not rethrown, since a retry of a committed publish finds nothing pending.
+   * `projectedRevision` moves only once the copy is complete, so after a failure or a crash
+   * the session's next publication copies all of it again, and the rebuild (ADR 0114) makes
+   * one when no upload does.
    */
   private async syncCurrentMessages(plan: Plan, build: Build): Promise<void> {
     try {
       await this.dependencies.repository.syncCurrentMessages(build.target, {
-        rescan: plan.rescan !== null,
+        whole:
+          plan.rescan !== null ||
+          plan.control.projectedRevision !== plan.control.publishedRevision,
       });
+      // A publication without a projection left the stored rows as they were, so it brings
+      // up to date only a session that was.
+      if (
+        build.projection ||
+        plan.control.projectedRevision === plan.control.publishedRevision
+      )
+        await this.dependencies.prisma.traceSessionControl.updateMany({
+          where: {
+            organizationId: plan.organizationId,
+            id: plan.sessionId,
+            publishedRevision: plan.revision,
+          },
+          data: { projectedRevision: plan.revision },
+        });
     } catch {
       try {
         await this.dependencies.prisma.$transaction((tx) =>
@@ -921,9 +952,7 @@ export class TraceProjectionService {
             resourceIds: [plan.sessionId],
             // Enough to detect and target the drift: the session (resourceIds), the published
             // revision and generation the corpus is now behind, and whether it was a rescan.
-            // Repair is `pnpm --filter @agentcommons/traces migrate` after clearing the
-            // `messages_current_v1` backfill ledger row, or the scoped backfill for this
-            // organization (ADR 0092); the primary publication is already durable.
+            // The next publication or the rebuild repairs it.
             detail: {
               stale: true,
               revision: String(build.target.revision),
@@ -1007,7 +1036,7 @@ export class TraceProjectionService {
         data: {
           normalizerContext: text.normalizerContext,
           parentNativeRef: text.parentNativeRef,
-          publishedRevision: plan.revision,
+          ...publishedAsStored(current, plan.revision),
           ...(current.embeddingSourceRevision === current.publishedRevision
             ? { embeddingSourceRevision: plan.revision }
             : {}),

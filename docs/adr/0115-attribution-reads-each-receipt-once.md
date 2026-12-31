@@ -80,7 +80,10 @@ principal.
 7. **A flush starts attribution queries for 15 seconds at most** and leaves the reads it did
    not reach in the outbox; every other row of the batch is settled. Two failures at five
    seconds bring a page down to single reads within that time, so every flush settles at
-   least one.
+   least one. The flush's transaction allows 45 seconds: the 15, then twelve each for the
+   last query and the `SELECT 1` behind it, which is as long as a read can take, and six for
+   its own writes. A drain job's two minutes and one such flush still end within the 180
+   seconds pg-boss gives it.
 8. **A flush takes 1,000 audit rows** (it was 100), still attributing at most 100 reads per
    query. A job flushes until less than a full batch is left or two minutes have passed. The
    old loop had no end, so after 180 seconds pg-boss gave the job up while its handler ran on
@@ -94,8 +97,8 @@ principal.
   of 500,000 mixed rows is about two minutes there. The hosted instance was not measured. A
   backlog longer than one job continues in the tick queued meanwhile.
 - If every read failed alone at the full five seconds, a flush would settle one read about
-  every 15 seconds and later reads would wait that long for each. Only reads wait: other
-  audit rows never do.
+  every 15 seconds and later reads would wait that long for each. Other audit rows wait only
+  while a whole batch of 1,000 such reads is ahead of them.
 - A read refused because the whole server, not the query, was out of memory is treated as
   a limit too and can end unattributed. The audit detail names it. Nothing attributes it
   again unless the backfill is renamed.
@@ -120,7 +123,9 @@ principal.
 - `apps/api/test/attribution-limits.integration.test.ts` injects reader limits: one read that
   always fails among 150, a database that stops answering, and forty reads that each run out
   of time.
-- `trace-audit.integration.test.ts` and `metrics-review.integration.test.ts` pass unchanged.
+- `trace-audit.integration.test.ts` and `metrics-review.integration.test.ts` pass. The
+  latter gained a receipt read from an earlier position than the start in force of it: both
+  relations close its window at the first transition after the receipt's own position.
 - The old and new relations were compared on random receipts (864 sessions, 40 receipts each,
   out-of-order clocks and positions, ties, unapplied transitions; three seeds, as admin and
   member): `metrics_active_windows` returned identical rows, and `attributed_reads` identical

@@ -15,6 +15,7 @@ import {
   truncatedFieldsSchema,
   utcDateTimeSchema,
 } from "./common.js";
+import { recallFilesPerSession } from "../metadata/recall.js";
 import { searchFiltersSchema } from "./search.js";
 import { sessionHeaderSchema } from "./get.js";
 import { reuseEdgeSchema, reuseListInputSchema } from "./reuse.js";
@@ -26,8 +27,7 @@ const repo = (column: string) => catalogDescription("repos", column);
 const installation = (column: string) =>
   catalogDescription("installations", column);
 
-/** File paths one item of a recall list carries. */
-export const recallFilesPerSession = 40;
+export { recallFilesPerSession };
 export const sessionsInputSchema = createListInputSchema([
   "title",
   "harness",

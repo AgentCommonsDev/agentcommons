@@ -167,7 +167,6 @@ export async function createRuntime(env: Env) {
       rebuild: new TraceRebuildService({
         prisma,
         traces: projection,
-        ledger: traces,
         onError: reportJobError,
       }),
       traceAudit: new TraceAuditProjectionService({

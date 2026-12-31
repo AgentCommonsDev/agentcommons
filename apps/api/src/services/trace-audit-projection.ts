@@ -24,9 +24,16 @@ const ATTRIBUTION_SPLIT = 10;
 /**
  * How long one flush keeps starting attribution queries. Two failures at the reader's time
  * limit bring a page down to single reads within it, so every flush settles at least one
- * read, and the last query still ends inside the flush's transaction.
+ * read.
  */
 const ATTRIBUTION_BUDGET_MS = 15_000;
+/** The longest one `TraceReaders.read` runs: its publication fence, then its queries. */
+const SLOWEST_READ_MS = 12_000;
+/**
+ * A flush's transaction outlives the last query the budget let start and the trivial read
+ * that confirms its failure, with time left for the appends and the checkpoint.
+ */
+const FLUSH_TIMEOUT_MS = ATTRIBUTION_BUDGET_MS + 2 * SLOWEST_READ_MS + 6_000;
 /** The reader limits a smaller query can stay under, by the code `traceReadFailure` gives. */
 const splittableLimits = new Set([
   "READ_TIME_LIMIT",
@@ -51,28 +58,29 @@ const ATTRIBUTED_READS_SQL =
   "SELECT audit_id,session_id,read_at,action,target_session_id,reader_user_id,reader_email,reader_harness FROM api_ro.attributed_reads(audit_ids={ids:Array(UUID)})";
 
 type AttributedRead = z.infer<typeof attributedReadSchema>;
-/** What became of the reads offered for attribution; each is in one list or was judged. */
+/** What became of the reads offered for attribution so far. */
 interface Attribution {
   attributed: number;
-  /** Reads that alone still hit a reader limit; they stay unattributed. */
-  unattributed: { auditId: string; limit: string }[];
+  /** Reads that alone still hit a reader limit, by that limit; they stay unattributed. */
+  unattributed: Record<string, string[]>;
   /** Reads not tried within the budget. */
   pending: string[];
 }
+const noAttribution = (): Attribution => ({
+  attributed: 0,
+  unattributed: {},
+  pending: [],
+});
+/** The attributed count and any unattributed reads, as an audit detail records them. */
+const attributionDetail = ({ attributed, unattributed }: Attribution) => ({
+  attributed,
+  ...(Object.keys(unattributed).length ? { unattributed } : {}),
+});
 function pagesOf<T>(items: readonly T[], size: number): T[][] {
   const pages: T[][] = [];
   for (let start = 0; start < items.length; start += size)
     pages.push(items.slice(start, start + size));
   return pages;
-}
-/** Audit ids by the limit that kept them unattributed, as the audit detail records them. */
-function idsByLimit(
-  unattributed: Attribution["unattributed"],
-): Record<string, string[]> {
-  const byLimit: Record<string, string[]> = {};
-  for (const { auditId, limit } of unattributed)
-    (byLimit[limit] ??= []).push(auditId);
-  return byLimit;
 }
 
 /** PostgreSQL owns audit history; this outbox maintains its bounded analytics projection. */
@@ -128,7 +136,7 @@ export class TraceAuditProjectionService {
           ORDER BY created_at,audit_id
           LIMIT ${limit} FOR UPDATE SKIP LOCKED`;
             if (!selected.length)
-              return { projected: 0, more: false, unattributed: [] };
+              return { projected: 0, more: false, unattributed: {} };
             const ids = selected.map((row) => row.audit_id);
             const rows = await tx.auditEvent.findMany({
               where: { id: { in: ids } },
@@ -189,10 +197,7 @@ export class TraceAuditProjectionService {
                 action: "audit.projection",
                 detail: {
                   projected: settled.length,
-                  attributed: attribution.attributed,
-                  ...(attribution.unattributed.length
-                    ? { unattributed: idsByLimit(attribution.unattributed) }
-                    : {}),
+                  ...attributionDetail(attribution),
                 },
               },
               tx,
@@ -203,7 +208,7 @@ export class TraceAuditProjectionService {
               unattributed: attribution.unattributed,
             };
           },
-          { timeout: 35000, maxWait: 10000 },
+          { timeout: FLUSH_TIMEOUT_MS, maxWait: 10000 },
         ),
     );
     this.reportUnattributed(unattributed);
@@ -220,32 +225,25 @@ export class TraceAuditProjectionService {
         candidates.set(audit.organization_id, ids);
       }
     const until = Date.now() + ATTRIBUTION_BUDGET_MS;
-    const total: Attribution = { attributed: 0, unattributed: [], pending: [] };
-    for (const [organizationId, ids] of candidates) {
-      const part = await this.copyAttributedReads(organizationId, ids, until);
-      total.attributed += part.attributed;
-      total.unattributed.push(...part.unattributed);
-      total.pending.push(...part.pending);
-    }
-    return total;
+    const result = noAttribution();
+    for (const [organizationId, ids] of candidates)
+      await this.copyAttributedReads(organizationId, ids, result, until);
+    return result;
   }
 
   /**
    * Copies the attributions of one organization's audit events `auditIds` into
-   * `session_reads`, a page at a time until `until`. A page that hits a reader limit is
+   * `session_reads`, a page at a time until `until`, and adds what became of them to
+   * `result`. A page that hits a reader limit is
    * split, so the reads around one that cannot be attributed still are (ADR 0115). Any
    * other failure is the caller's.
    */
   private async copyAttributedReads(
     organizationId: string,
     auditIds: readonly string[],
+    result: Attribution,
     until = Infinity,
-  ): Promise<Attribution> {
-    const result: Attribution = {
-      attributed: 0,
-      unattributed: [],
-      pending: [],
-    };
+  ): Promise<void> {
     const pages = pagesOf(auditIds, ATTRIBUTION_PAGE);
     for (let page = pages.shift(); page; page = pages.shift()) {
       if (Date.now() >= until) {
@@ -272,11 +270,9 @@ export class TraceAuditProjectionService {
           workerCaller(organizationId),
           (client) => client.query("SELECT 1"),
         );
-        for (const auditId of page)
-          result.unattributed.push({ auditId, limit: outcome.limit });
+        (result.unattributed[outcome.limit] ??= []).push(...page);
       }
     }
-    return result;
   }
 
   /** One attribution query: its rows, or the reader limit it hit. */
@@ -298,7 +294,7 @@ export class TraceAuditProjectionService {
   }
 
   private reportUnattributed(unattributed: Attribution["unattributed"]): void {
-    for (const [limit, ids] of Object.entries(idsByLimit(unattributed)))
+    for (const [limit, ids] of Object.entries(unattributed))
       this.dependencies.onError?.(
         new Error(
           `The audit projection left ${String(ids.length)} read(s) unattributed (${limit}): ${ids.join(", ")}.`,
@@ -319,8 +315,7 @@ export class TraceAuditProjectionService {
     const { prisma, traces, audit } = this.dependencies;
     if (await traces.backfillCompleted(SESSION_READS_BACKFILL)) return;
     let organizations = 0;
-    let attributed = 0;
-    const unattributed: Attribution["unattributed"] = [];
+    const result = noAttribution();
     let after: string | undefined;
     for (;;) {
       const page = await prisma.organization.findMany({
@@ -352,12 +347,11 @@ export class TraceAuditProjectionService {
             select: { id: true },
           });
           if (!events.length) break;
-          const part = await this.copyAttributedReads(
+          await this.copyAttributedReads(
             organization.id,
             events.map((event) => event.id),
+            result,
           );
-          attributed += part.attributed;
-          unattributed.push(...part.unattributed);
           read = events.at(-1)?.id;
         }
         organizations += 1;
@@ -370,14 +364,8 @@ export class TraceAuditProjectionService {
     await traces.completeBackfill(SESSION_READS_BACKFILL);
     await audit.write(operatorContext(), {
       action: "audit.projection.backfill",
-      detail: {
-        organizations,
-        attributed,
-        ...(unattributed.length
-          ? { unattributed: idsByLimit(unattributed) }
-          : {}),
-      },
+      detail: { organizations, ...attributionDetail(result) },
     });
-    this.reportUnattributed(unattributed);
+    this.reportUnattributed(result.unattributed);
   }
 }

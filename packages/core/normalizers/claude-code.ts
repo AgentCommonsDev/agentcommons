@@ -5,6 +5,7 @@ import {
   protocolTimestamp,
 } from "../redaction/structure.js";
 import { authorOfText } from "../metadata/author.js";
+import { formatPullRequest, repositorySlug } from "../metadata/pull-request.js";
 import { repositoryIdentity } from "../metadata/repository.js";
 import {
   advanceCumulativeUsage,
@@ -94,7 +95,7 @@ function spawnedBy(data: Record<string, unknown>): string | null {
 }
 /**
  * Who wrote a `user` record's text, as the record says: `origin.kind` names a person, a
- * peer session or a notification; a compaction summary and injected context carry flags. A
+ * peer session, the agent that coordinates a subagent or a notification; a compaction summary and injected context carry flags. A
  * record with no such field (older releases, a subagent's prompt) says nothing.
  */
 function recordedAuthor(
@@ -102,7 +103,8 @@ function recordedAuthor(
   text: string,
 ): MessageAuthor | null {
   const origin = string(object(data.origin).kind);
-  if (origin === "peer") return "AGENT";
+  // These also carry `isMeta`, so they are read before it.
+  if (origin === "peer" || origin === "coordinator") return "AGENT";
   if (data.isCompactSummary === true) return "SUMMARY";
   if (origin === "task-notification" || data.isMeta === true) return "HARNESS";
   // A person's turn also carries what the harness added to it, in blocks of its own.
@@ -113,11 +115,16 @@ function recordedAuthor(
 /** The pull request a `pr-link` record names, as `org/repo#number`. */
 function pullRequest(data: Record<string, unknown>): string | null {
   const { repoName } = repositoryIdentity(string(data.prUrl));
-  const url = /^[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(repoName ?? "");
-  if (url) return `${url[1] ?? ""}#${url[2] ?? ""}`;
-  const repository = /^[\w.-]+\/[\w.-]+$/.exec(string(data.prRepository) ?? "");
+  const url = /^(.+\/.+)\/pull\/(\d+)$/.exec(repoName ?? "");
+  if (url?.[1] && url[2])
+    return formatPullRequest(repositorySlug(url[1]), url[2]);
+  const repository = /^[\w.-]+(?:\/[\w.-]+)+$/.exec(
+    string(data.prRepository) ?? "",
+  );
   const number = tokens(data.prNumber);
-  return repository && number ? `${repository[0]}#${String(number)}` : null;
+  return repository && number
+    ? formatPullRequest(repository[0], String(number))
+    : null;
 }
 /** `gitBranch` is `git rev-parse --abbrev-ref HEAD`, which prints `HEAD` when detached. */
 function branchName(value: unknown): string | null {
@@ -164,7 +171,12 @@ export const claudeCode = createNormalizer({
       timestamp: protocolTimestamp,
       type: protocolLiterals(...knownRecordTypes),
       origin: protocolObject([], {
-        kind: protocolLiterals("human", "peer", "task-notification"),
+        kind: protocolLiterals(
+          "human",
+          "peer",
+          "coordinator",
+          "task-notification",
+        ),
       }),
       sessions: protocolArray(
         protocolObject(["id", "started"], {

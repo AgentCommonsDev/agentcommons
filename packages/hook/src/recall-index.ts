@@ -1,5 +1,11 @@
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod";
+import {
+  parsePullRequest,
+  repositorySlug,
+} from "../../core/metadata/pull-request.js";
+import { recallFilesPerSession } from "../../core/metadata/recall.js";
 import type { HookConfig } from "./config.js";
 import { hash, readJsonOr, writeAtomic } from "./files.js";
 import { note } from "./paths.js";
@@ -19,7 +25,6 @@ const REFRESH_TIMEOUT_MS = 30_000;
 const MAX_TITLE_CHARS = 120;
 const MAX_NAME_CHARS = 60;
 const MAX_BRANCHES = 8;
-const MAX_FILES = 40;
 /** A longer branch or path is left out: cut short it would name something else. */
 const MAX_MATCHED_CHARS = 200;
 
@@ -65,6 +70,38 @@ export function readRecallIndex(
     return null;
   }
 }
+/**
+ * Whether the index can hold a session that worked on `file`, told from its raw text. Most
+ * edits match nothing, and parsing the whole index is most of what an edit hint costs.
+ */
+export function indexNamesFile(
+  directory: string,
+  repoName: string,
+  file: string,
+): boolean {
+  return readFileSync(recallIndexPath(directory, repoName), "utf8").includes(
+    JSON.stringify(file),
+  );
+}
+/** The keys `refreshRecallIndex` writes before the sessions, which hold no other field. */
+const INDEX_HEAD =
+  /^\{"v":3,"repoName":"[^"]*","sessions":\d+,"fetchedAt":(\d+),"recent":/;
+/** When the index was last asked for, from its first bytes; null when there is none. */
+function lastFetchedAt(directory: string, repoName: string): number | null {
+  const head = Buffer.alloc(1024);
+  try {
+    const fd = openSync(recallIndexPath(directory, repoName), "r");
+    try {
+      readSync(fd, head, 0, head.length, 0);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  const fetchedAt = INDEX_HEAD.exec(head.toString("utf8"))?.[1];
+  return fetchedAt === undefined ? null : Number(fetchedAt);
+}
 
 /** What the list endpoint answers in recall mode; a field a server does not send is empty. */
 const listSchema = z.looseObject({
@@ -87,15 +124,12 @@ const listSchema = z.looseObject({
 });
 type ListItem = z.infer<typeof listSchema>["items"][number];
 
-/** `org/repo` of `host/org/repo`, the form a pull request is recorded under. */
-export const repositorySlug = (repoName: string): string =>
-  repoName.slice(repoName.indexOf("/") + 1);
 /** The numbers of the pull requests that belong to `repoName`. */
 function ownPullRequests(repoName: string, recorded: string[]): number[] {
   const slug = repositorySlug(repoName).toLowerCase();
   return recorded.flatMap((value) => {
-    const match = /^(.+)#([1-9]\d{0,9})$/.exec(value);
-    return match?.[1]?.toLowerCase() === slug ? [Number(match[2])] : [];
+    const reference = parsePullRequest(value);
+    return reference?.slug.toLowerCase() === slug ? [reference.number] : [];
   });
 }
 const bounded = (text: string, characters: number): string =>
@@ -119,7 +153,7 @@ function indexed(repoName: string, item: ListItem): IndexedSession {
       MAX_BRANCHES,
     ),
     pullRequests: ownPullRequests(repoName, item.pull_requests),
-    files: matchable(item.files, MAX_FILES),
+    files: matchable(item.files, recallFilesPerSession),
   };
 }
 /** The newest sessions whose serialized entries fit the index's byte bound. */
@@ -203,8 +237,9 @@ export async function refreshRecallIndex(
   const repoName = repositoryName(git ? repositoryAt(git.root) : null);
   if (!repoName) return "skipped";
   const now = options.now?.() ?? Date.now();
-  const last = readRecallIndex(directory, repoName);
-  if (last && now - last.fetchedAt < RECALL_REFRESH_MS) return "current";
+  const fetchedAt = lastFetchedAt(directory, repoName);
+  if (fetchedAt !== null && now - fetchedAt < RECALL_REFRESH_MS)
+    return "current";
   const write = (index: Pick<RecallIndex, "sessions" | "recent">) => {
     writeAtomic(recallIndexPath(directory, repoName), {
       v: 3,
@@ -214,7 +249,7 @@ export async function refreshRecallIndex(
       recent: index.recent,
     } satisfies RecallIndex);
   };
-  write(last ?? { sessions: 0, recent: [] });
+  write(readRecallIndex(directory, repoName) ?? { sessions: 0, recent: [] });
   try {
     write(await fetchSessions(config, repoName, options.fetch ?? fetch));
     return "refreshed";
