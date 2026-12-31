@@ -416,7 +416,7 @@ describe("shared text and structured formatters", () => {
     expect(formatted.text).toContain(`session_id: ${sessionId}`);
     // @req R-SRCH-15: an excerpt names its byte range and marks both cut ends inline.
     expect(formatted.text).toContain(
-      "seq 2 TOOL_RESULT TOOL_RESULT tool_name=Bash tool_use_id=call-1 [hit] [truncated 4096-4396 of 13745]\n…FAILED retry.test.ts…",
+      "seq 2 TOOL_RESULT TOOL_RESULT tool_name=Bash tool_use_id=call-1 [hit] [truncated 4096-4396 of 40000]\n…FAILED retry.test.ts…",
     );
     const block0 = search.blocks[0];
     const message0 = block0?.messages[0];
