@@ -46,7 +46,7 @@ class GetSessionsIdResponse200HeaderType0:
     Attributes:
         session_id (UUID): Primary key; every other view joins on it
         organization_id (str): Owning organization (already scoped)
-        title (None | str): Short title derived from the session
+        title (None | str): Saved name of the session, else its generated title or first typed prompt
         harness (GetSessionsIdResponse200HeaderType0Harness): Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI,
             ANTIGRAVITY or OPENCODE
         harness_version (None | str): Harness version, if reported

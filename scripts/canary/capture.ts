@@ -6,9 +6,15 @@ import { expect } from "@playwright/test";
 import { z } from "zod";
 import { sessionsCopy } from "../../apps/dashboard/src/copy/sessions.js";
 import { paths } from "../../apps/dashboard/src/lib/routes.js";
-import { getOutputSchema } from "../../packages/core/schemas/get.js";
+import {
+  agentGetOutputSchema,
+  getOutputSchema,
+} from "../../packages/core/schemas/get.js";
 import { hookManifestSchema } from "../../packages/core/schemas/ingest.js";
-import { searchOutputSchema } from "../../packages/core/schemas/search.js";
+import {
+  agentSearchOutputSchema,
+  searchOutputSchema,
+} from "../../packages/core/schemas/search.js";
 import { completedNativeSessions } from "../canary-completion.js";
 import { verifyNativeTree } from "../canary-tree.js";
 import {
@@ -327,17 +333,20 @@ export async function captureHarness(
   });
   assert.notEqual(mcpSearch.isError, true);
   assert.ok(
-    searchOutputSchema
+    agentSearchOutputSchema
       .parse(mcpSearch.structuredContent)
-      .blocks.some((block) => block.session_id === session.id),
+      // A match in one of its subagents shows the session as the row's root.
+      .results.some((row) =>
+        [row.session_id, row.root_session_id].includes(session.id),
+      ),
   );
   const mcpGet = await context.userClient.callTool({
     name: "get",
-    arguments: { session_id: session.id },
+    arguments: { session_id: session.id, details: true },
   });
   assert.notEqual(mcpGet.isError, true);
   assert.deepEqual(
-    getOutputSchema.parse(mcpGet.structuredContent).header,
+    agentGetOutputSchema.parse(mcpGet.structuredContent).details,
     get.header,
   );
   const prompt = session.messages.find(

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { createHash } from "node:crypto";
 import {
   jsonObjectSchema,
   sha256Schema,
@@ -12,22 +11,14 @@ import type {
   SourceRecord,
 } from "../normalizers/types.js";
 import type { RedactionStructure } from "./structure.js";
+import {
+  identityDigest,
+  isRedactedIdentity,
+  redactedIdentity,
+} from "./identity.js";
 import { SENSITIVE_FILE_PATTERNS } from "./rules.js";
 import { sanitizeRecord } from "./sanitize.js";
 import type { Redactor, RedactionResult } from "./index.js";
-
-/** Lower-case hex SHA-256 of one string, the digest every stored identity and fingerprint uses. */
-export const sha256Hex = (value: string): string =>
-  createHash("sha256").update(value).digest("hex");
-/** The digest a native identity (session, agent or tool-use id) is stored and matched under. */
-export const identityDigest = (value: string): string => sha256Hex(value);
-// This namespace is reserved for server-generated identities. Keeping it stable
-// prevents rescans from hashing a previous digest when policies match its prefix.
-const redactedIdentityPattern = /^redacted-[a-f0-9]{64}$/;
-/** The projected form of a native identity: `redacted-` plus its SHA-256 digest. */
-export const redactedIdentity = (hash: string): string => `redacted-${hash}`;
-export const isRedactedIdentity = (value: string): boolean =>
-  redactedIdentityPattern.test(value);
 
 // A Redactor is immutable for its policy set, so identical identity strings (session,
 // agent and message ids repeat on every record) are scanned once per instance.

@@ -18,7 +18,10 @@ export function repositoryIdentity(remote: string | null): {
     );
     if (!["http:", "https:", "ssh:", "git:"].includes(url.protocol))
       return { repoName: null, repoUrl: null };
-    const path = url.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+    // The lookbehind keeps a long run of inner slashes linear: only its first can match.
+    const path = url.pathname
+      .replace(/^\/+|(?<!\/)\/+$/g, "")
+      .replace(/\.git$/, "");
     if (!url.hostname || !path) return { repoName: null, repoUrl: null };
     const canonical = `${url.host.toLowerCase()}/${path}`;
     return { repoName: canonical, repoUrl: canonical };

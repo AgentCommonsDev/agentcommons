@@ -4,10 +4,24 @@ export {
   spawnPlacements,
 } from "./session-navigation.js";
 export type { SpawnedRun } from "./session-navigation.js";
+export {
+  agentListOutput,
+  agentSearchOutput,
+  hitKey,
+  messageLink,
+} from "./agent-search.js";
+export type {
+  AgentListing,
+  AgentPageDetails,
+  AgentSearchDetails,
+  SearchCoverage,
+} from "./agent-search.js";
+export { agentGetMessage, agentGetNote, agentGetSession } from "./agent-get.js";
 export { searchNextStep } from "./search-next.js";
 export type { SearchNextInput } from "./search-next.js";
 import type { SearchOutput } from "../schemas/search.js";
-import type { GetOutput, Message, SessionHeader } from "../schemas/get.js";
+import { excerptText } from "./agent-search.js";
+import type { Message, SessionHeader } from "../schemas/get.js";
 import type { SqlOutput } from "../schemas/sql.js";
 import type { JsonValue } from "../schemas/common.js";
 
@@ -69,12 +83,7 @@ export function formatSearch(result: SearchOutput): Formatted<SearchOutput> {
           ? [`truncated_fields=${JSON.stringify(message.truncated_fields)}`]
           : []),
       ];
-      // An excerpt marks its cut ends inline so a mid-JSON fragment reads as one.
-      const range = message.content_range;
-      const content = range
-        ? `${range.start > 0 ? "…" : ""}${message.content}${range.end < range.total ? "…" : ""}`
-        : message.content;
-      return `${metadata.join(" ")}\n${content}`;
+      return `${metadata.join(" ")}\n${excerptText(message)}`;
     });
     return [
       `session_id: ${block.session_id} | ${inline(block.title ?? "Untitled session")}`,
@@ -152,12 +161,8 @@ export function formatSessionHeader(header: SessionHeader): string {
   }
   return lines.join("\n");
 }
-/** The one-line header a continuation page carries: the reader already has the full one. */
-export function formatSessionLine(header: SessionHeader): string {
-  return `session ${header.session_id} | title: ${inline(header.title)} | ${header.harness} | ${String(header.message_count)} messages | continued`;
-}
 /**
- * One message as an agent reads it: the identifying line, the content, then the message id
+ * One message as the dashboard copies it: the identifying line, the content, then the message id
  * and only the details that carry information (token counts when recorded, a cursor when
  * the content is bounded, shortened fields when any). Record and batch ids stay in the JSON.
  */
@@ -189,28 +194,6 @@ export function formatMessage(message: Message): string {
   ];
   return `${metadata.join(" ")}\n${message.content}\n${details.join("\n")}`;
 }
-/**
- * The text of one `get` page. The first page of a read carries the full header; a
- * continuation page (the caller passed a cursor) carries one line, since the reader holds
- * the header from the first page.
- */
-export function formatGet(
-  result: GetOutput,
-  options: { continuation?: boolean } = {},
-): Formatted<GetOutput> {
-  const text = [
-    ...(result.header === null
-      ? []
-      : [
-          options.continuation
-            ? formatSessionLine(result.header)
-            : formatSessionHeader(result.header),
-        ]),
-    ...result.messages.map(formatMessage),
-    ...(result.next === null ? [] : [`next: ${JSON.stringify(result.next)}`]),
-  ].join("\n\n");
-  return { text, structuredContent: result };
-}
 export function formatSql(result: SqlOutput): Formatted<SqlOutput> {
   const cell = (item: JsonValue) => inline(item).replaceAll("|", "\\|");
   const text = [
@@ -233,6 +216,10 @@ export {
 /** Pretty JSON of one validated result; schema outputs with optional keys are not `JsonValue`-typed, so any value serializes. */
 export function formatJson<T>(value: T): Formatted<T> {
   return { text: JSON.stringify(value, null, 2), structuredContent: value };
+}
+/** The text is the same JSON as `structuredContent`, so every client's model reads one shape. */
+export function formatCompactJson<T>(value: T): Formatted<T> {
+  return { text: JSON.stringify(value), structuredContent: value };
 }
 export {
   ageInWords,

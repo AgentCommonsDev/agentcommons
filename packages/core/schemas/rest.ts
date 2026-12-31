@@ -15,16 +15,19 @@ import {
   truncatedFieldsSchema,
   utcDateTimeSchema,
 } from "./common.js";
+import { recallFilesPerSession } from "../metadata/recall.js";
 import { searchFiltersSchema } from "./search.js";
 import { sessionHeaderSchema } from "./get.js";
 import { reuseEdgeSchema, reuseListInputSchema } from "./reuse.js";
 // The dashboard still reads the reuse contract through this subpath.
 export * from "./reuse.js";
 
+const session = (column: string) => catalogDescription("sessions", column);
 const repo = (column: string) => catalogDescription("repos", column);
 const installation = (column: string) =>
   catalogDescription("installations", column);
 
+export { recallFilesPerSession };
 export const sessionsInputSchema = createListInputSchema([
   "title",
   "harness",
@@ -58,15 +61,15 @@ export const sessionsInputSchema = createListInputSchema([
       "include: every session; exclude: only sessions whose automation is NULL; only: only sessions whose automation is set",
     ),
   /**
-   * Recall ranking for the install hook's cache (§7.6): orders the page by proven value —
-   * `reuse_count` descending, then `started_at` descending — instead of `sort`/`order`, and
-   * attaches a compact `files` preview to each item. One scan; scope the repo with `filters`.
+   * What the install hook's recall index needs beside the header (§7.6): each item also
+   * carries `user_name`, `harness_session_id`, up to `recallFilesPerSession` `files` and up
+   * to `RECALL_PULL_REQUESTS` `pull_requests`.
    */
   recall: z
     .boolean()
     .default(false)
     .describe(
-      "Recall ranking: order by reuse_count desc then started_at desc (overriding sort and order) and attach up to 3 representative files per session",
+      "Attach user_name, harness_session_id and the files and pull requests of each session, as the install hook's recall index reads them",
     ),
   /** Sessions whose agent searched AgentCommons (`agentcommons_search_calls > 0`), or only those that did not; absent means either. */
   searched: z
@@ -87,20 +90,35 @@ export const sessionReuseInputSchema = reuseListInputSchema.extend({
   direction: z.enum(["by", "from"]).default("by"),
 });
 export const sessionReuseOutputSchema = paginatedOutput(reuseEdgeSchema);
+/** Pull requests one recall item carries: the most recently linked. */
+export const RECALL_PULL_REQUESTS = 50;
 export const sessionListItemSchema = sessionHeaderSchema.extend({
   duration_seconds: z.number().nullable(),
   last_activity_at: utcDateTimeSchema,
-  /**
-   * Recall preview only: up to 3 representative file paths this session touched, present
-   * when the request set `recall=true` (absent otherwise). A cheap glance at what the
-   * session worked on; not an api_ro column.
-   */
+  /** Present only when the request set `recall=true`, like the three fields after it. */
+  user_name: z
+    .string()
+    .optional()
+    .describe(`${session("user_name")}; present only in recall mode`),
+  harness_session_id: z
+    .string()
+    .optional()
+    .describe(`${session("harness_session_id")}; present only in recall mode`),
+  /** Not an api_ro column: the paths of the session's `session_files` rows. */
   files: z
     .array(z.string())
-    .max(3)
+    .max(recallFilesPerSession)
     .optional()
     .describe(
-      "Up to 3 representative file paths this session touched; present only in recall mode",
+      `Up to ${String(recallFilesPerSession)} repository-relative paths this session touched, changed files first; present only in recall mode`,
+    ),
+  /** Recall only, so the hook can match the pull request of the branch at hand. */
+  pull_requests: z
+    .array(z.string())
+    .max(RECALL_PULL_REQUESTS)
+    .optional()
+    .describe(
+      `Up to ${String(RECALL_PULL_REQUESTS)} pull requests linked in the session as org/repo#number, latest last; present only in recall mode`,
     ),
 });
 /** Counts over the whole filtered, caller-visible set; the page window never changes them. */

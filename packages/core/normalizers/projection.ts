@@ -5,9 +5,11 @@ import {
   normalizerContextSchema,
   type Harness,
   type JsonValue,
+  type MessageAuthor,
   type MessageKind,
   type MessageRole,
   type NormalizerContext,
+  type ParentRelation,
 } from "../schemas/common.js";
 import {
   messageId,
@@ -23,6 +25,8 @@ export interface ProjectionSession {
   repoRoot: string | null;
   normalizerContext: NormalizerContext;
   projectedContext: NormalizerContext;
+  /** How control relates the session to a parent; the transcript need not name one. */
+  parentRelation: ParentRelation | null;
 }
 export interface ResumeReceipt {
   id: string;
@@ -38,6 +42,7 @@ export interface ProjectedMessage {
   seq: number;
   role: MessageRole;
   kind: MessageKind;
+  author: MessageAuthor | null;
   content: string;
   tool_name: string | null;
   tool_use_id: string | null;
@@ -71,7 +76,8 @@ export function projectTrace(
   const normalizer = NORMALIZERS[session.harness];
   let context = normalizerContextSchema.parse(session.normalizerContext);
   let ready = true;
-  const normalize = () => normalizer.normalize(records, context);
+  const normalize = () =>
+    normalizer.normalize(records, context, session.parentRelation);
   let normalized;
   try {
     normalized = normalize();
@@ -112,6 +118,7 @@ export function projectTrace(
         seq,
         role: message.role,
         kind: message.kind,
+        author: message.author,
         content: message.content,
         tool_name: message.toolName,
         tool_use_id: message.toolUseId,
@@ -139,6 +146,7 @@ export function projectTrace(
       block_index: 0,
       role: "SYSTEM",
       kind: "META",
+      author: null,
       content: "Session resumed.",
       tool_name: null,
       tool_use_id: null,

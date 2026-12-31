@@ -69,8 +69,8 @@ export interface EventDefinition {
   settle?: boolean;
   /**
    * The harness adds this hook's stdout JSON (`hookSpecificOutput.additionalContext`) to
-   * the model's context; the recall hint rides on it (§6.2): `start` for the session
-   * overview once per session, `prompt` for the per-prompt hint.
+   * the model's context; the recall hint rides on it (§6.2): `start` says once
+   * that earlier sessions exist, `prompt` names the ones a prompt matches exactly.
    */
   hint?: "start" | "prompt";
   /**
@@ -80,7 +80,7 @@ export interface EventDefinition {
    * warn channel, and is absent where the harness has none that leaves the user's own
    * permission flow untouched (Antigravity), so a warn there writes nothing either.
    * `recall` is the before-edit recall hint (§6.2): for one of `editTools`, `context` renders
-   * a purely informational line on an already-allowed tool as model context where the harness
+   * a purely informational block on an already-allowed tool as model context where the harness
    * has one (Claude Code `additionalContext`) and on Gemini's only pre-tool channel
    * (`systemMessage`). It never carries a decision or permission field, so it cannot change
    * the allow outcome or read as a caution. Absent where no edit tool names its file (Codex

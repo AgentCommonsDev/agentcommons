@@ -43,6 +43,11 @@ export const sessionColumns = {
   input_tokens: "Int64",
   output_tokens: "Int64",
   tools_used: "Array(String)",
+  // Pull requests the transcript links, as `org/repo#number`, first seen first (ADR 0114).
+  pull_requests: "Array(String)",
+  // Equal for copies of one session; null when the transcript cannot tell (ADR 0114). Not
+  // an `api_ro.sessions` column: search groups copies by it through `session_authors`.
+  copy_key: "Nullable(String)",
 } as const;
 export const messageColumns = {
   message_id: "UUID",
@@ -54,6 +59,8 @@ export const messageColumns = {
   block_index: "UInt32",
   role: "LowCardinality(String)",
   kind: "LowCardinality(String)",
+  // Who wrote a USER TEXT message; null elsewhere, and on a row not yet rebuilt (ADR 0114).
+  author: "LowCardinality(Nullable(String))",
   content: "String",
   tool_name: "Nullable(String)",
   tool_use_id: "Nullable(String)",
@@ -81,6 +88,7 @@ export const messagesCurrentMetadataColumns = {
   tool_name: "Nullable(String)",
   tool_use_id: "Nullable(String)",
   model: "Nullable(String)",
+  author: "LowCardinality(Nullable(String))",
 } as const;
 /**
  * The published-only search corpus (`messages_current`, ADR 0092): the message fields a

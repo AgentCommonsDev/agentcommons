@@ -8,7 +8,6 @@ import {
   sqlInputSchema,
   sqlLimits,
   sqlOutputSchema,
-  truncateUtf8,
   type CallerContext,
   type SqlOutput,
 } from "@agentcommons/core";
@@ -16,6 +15,7 @@ import type { Prisma } from "@agentcommons/db";
 import { guardSql, queryFailure, sqlError } from "../repositories/sql-guard.js";
 import type { ServiceContext } from "./context.js";
 import { wireValue } from "./read-budget.js";
+import { fitRows } from "./sql-cells.js";
 import { readOperation, type ReadDependencies } from "./read-operation.js";
 
 interface QueryRun {
@@ -33,9 +33,7 @@ interface GuardOptions {
   client?: Prisma.TransactionClient | undefined;
   embeddings?: EmbeddingAvailability | undefined;
 }
-/** Longest cell text returned before it is cut. */
-const CELL_BYTES = 2048;
-/** Slack the row loop leaves for `duration_ms` and `capped` in the serialized result. */
+/** Room kept for `row_count`, `capped` and `duration_ms` in the serialized result. */
 const RESULT_SLACK_BYTES = 100;
 
 export class QueryService {
@@ -83,55 +81,29 @@ ${validated}
 ) q LIMIT ${String(sqlLimits.rows + 1)}`,
           input.parameters ?? {},
         );
-        const output: SqlOutput = {
+        const source = result.data
+          .slice(0, sqlLimits.rows)
+          .map((row) => row.map(wireValue));
+        const envelope: SqlOutput = {
           columns: result.fields,
           rows: [],
           row_count: 0,
-          capped: result.data.length > sqlLimits.rows,
+          capped: false,
           truncated_cells: [],
           duration_ms: 0,
         };
-        // Running size of `output` as compact JSON: the envelope, then each row, each
-        // truncated cell, their separating commas, and the digits row_count grows by.
-        let bytes = jsonByteLength(output);
-        const joined = (items: readonly unknown[], existing: number) =>
-          items.reduce<number>(
-            (sum, item) => sum + jsonByteLength(item),
-            existing ? items.length : Math.max(0, items.length - 1),
-          );
-        for (const row of result.data.slice(0, sqlLimits.rows)) {
-          const truncated: [number, number][] = [];
-          const converted = row.map((cell, columnIndex) => {
-            const value = wireValue(cell);
-            const serialized =
-              typeof value === "string"
-                ? value
-                : typeof value === "object" && value !== null
-                  ? JSON.stringify(value)
-                  : null;
-            if (
-              serialized !== null &&
-              Buffer.byteLength(serialized) > CELL_BYTES
-            ) {
-              truncated.push([output.rows.length, columnIndex]);
-              return truncateUtf8(serialized, CELL_BYTES);
-            }
-            return value;
-          });
-          const added =
-            joined([converted], output.rows.length) +
-            joined(truncated, output.truncated_cells.length) +
-            String(output.row_count + 1).length -
-            String(output.row_count).length;
-          if (bytes + added > sqlLimits.responseBytes - RESULT_SLACK_BYTES) {
-            output.capped = true;
-            break;
-          }
-          output.rows.push(converted);
-          output.truncated_cells.push(...truncated);
-          output.row_count++;
-          bytes += added;
-        }
+        const fitted = fitRows(
+          source,
+          sqlLimits.responseBytes -
+            RESULT_SLACK_BYTES -
+            jsonByteLength(envelope),
+        );
+        const output: SqlOutput = {
+          ...envelope,
+          ...fitted,
+          row_count: fitted.rows.length,
+          capped: fitted.rows.length < result.data.length,
+        };
         output.duration_ms =
           Math.round((performance.now() - started) * 1000) / 1000;
         if (jsonByteLength(output) > sqlLimits.responseBytes)
@@ -143,7 +115,7 @@ ${validated}
         return sqlOutputSchema.parse(output);
       });
     } catch (error) {
-      throw queryFailure(error);
+      throw queryFailure(error, input.sql);
     }
   }
   execute(context: ServiceContext, input: unknown) {

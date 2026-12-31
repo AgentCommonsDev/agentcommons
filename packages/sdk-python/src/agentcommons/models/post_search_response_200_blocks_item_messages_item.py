@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -31,6 +32,7 @@ class PostSearchResponse200BlocksItemMessagesItem:
         seq (int): Position of the block within the session, ascending
         role (PostSearchResponse200BlocksItemMessagesItemRole): USER, ASSISTANT, TOOL_RESULT or SYSTEM
         kind (PostSearchResponse200BlocksItemMessagesItemKind): TEXT, THINKING, TOOL_USE, TOOL_RESULT or META
+        timestamp (datetime.datetime | None): When the harness recorded the block
         content (str): Excerpt of the message text, centred on the match
         hit (bool): True for a matched message, false for surrounding context
         truncated (bool): True when content is an excerpt of a longer message
@@ -45,6 +47,7 @@ class PostSearchResponse200BlocksItemMessagesItem:
     seq: int
     role: PostSearchResponse200BlocksItemMessagesItemRole
     kind: PostSearchResponse200BlocksItemMessagesItemKind
+    timestamp: datetime.datetime | None
     content: str
     hit: bool
     truncated: bool
@@ -63,6 +66,12 @@ class PostSearchResponse200BlocksItemMessagesItem:
         role: str = self.role
 
         kind: str = self.kind
+
+        timestamp: None | str
+        if isinstance(self.timestamp, datetime.datetime):
+            timestamp = self.timestamp.isoformat()
+        else:
+            timestamp = self.timestamp
 
         content = self.content
 
@@ -100,6 +109,7 @@ class PostSearchResponse200BlocksItemMessagesItem:
                 "seq": seq,
                 "role": role,
                 "kind": kind,
+                "timestamp": timestamp,
                 "content": content,
                 "hit": hit,
                 "truncated": truncated,
@@ -130,6 +140,21 @@ class PostSearchResponse200BlocksItemMessagesItem:
         kind = check_post_search_response_200_blocks_item_messages_item_kind(
             d.pop("kind")
         )
+
+        def _parse_timestamp(data: object) -> datetime.datetime | None:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                timestamp_type_0 = datetime.datetime.fromisoformat(data)
+
+                return timestamp_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None, data)
+
+        timestamp = _parse_timestamp(d.pop("timestamp"))
 
         content = d.pop("content")
 
@@ -183,6 +208,7 @@ class PostSearchResponse200BlocksItemMessagesItem:
             seq=seq,
             role=role,
             kind=kind,
+            timestamp=timestamp,
             content=content,
             hit=hit,
             truncated=truncated,

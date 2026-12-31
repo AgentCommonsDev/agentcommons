@@ -9,6 +9,7 @@ import {
   identityIdSchema,
   messageKindSchema,
   messageRoleSchema,
+  messageAuthorSchema,
   type MessageKind,
   nonnegativeIntegerSchema,
   nullableTextSchema,
@@ -130,25 +131,18 @@ export const includeHeaderSchema = z
   .describe(
     "Compute and return the session header; false answers header: null for a reader that already holds it, so a later page costs only its messages",
   );
-/** What a read selects: the seq range and the message kinds. */
-const selectionSchema = rangeSchema.safeExtend({ kinds: messageKindsSchema });
-/** The REST query of `GET /sessions/:id`: the selection, the page budget, the header switch, and `csv` for the whole range as one file. */
-export const getQuerySchema = selectionSchema.safeExtend({
+/** The REST query of `GET /sessions/:id`: the seq range, the message kinds, the page budget, the header switch, and `csv` for the whole range as one file. */
+export const getQuerySchema = rangeSchema.safeExtend({
+  kinds: messageKindsSchema,
   format: responseFormatSchema,
   page_bytes: pageBytesSchema,
   header: includeHeaderSchema,
 });
-/** The `get` tool input agents see: the selection and the session (§8.2). */
-export const getToolInputSchema = selectionSchema.safeExtend({
+/** Every REST `get` call: the query and the session its path names. */
+export const getInputSchema = getQuerySchema.safeExtend({
   session_id: sessionIdSchema.describe(
     "Session to read, from a search result or the sessions view",
   ),
-});
-/** Every `get` call, with the REST page budget and response format; the MCP tool advertises neither and keeps the 32 KB default. */
-export const getInputSchema = getToolInputSchema.safeExtend({
-  format: responseFormatSchema,
-  page_bytes: pageBytesSchema,
-  header: includeHeaderSchema,
 });
 export const sessionRefSchema = z.strictObject({
   session_id: sessionIdSchema.describe("Related session; pass to get"),
@@ -314,3 +308,211 @@ export const sessionEventSchema = z.strictObject({
   message_count: nonnegativeIntegerSchema,
   last_received_at: utcDateTimeSchema,
 });
+
+/** The `session` a `get` call names: a full id, or the start of one, and where a link points. */
+export type SessionReference =
+  { id: string; seq?: number } | { prefix: string; seq?: undefined };
+/** The start of a session id that is enough to name it: its first two groups. */
+const sessionIdPrefix = /^[0-9a-f]{8}-[0-9a-f]{4}$/i;
+/** The longest transcript position the store holds (UInt32). */
+const MAX_SEQ = 4_294_967_295;
+/** The session and message a dashboard address names; `?child=` is a run inside the page's session. */
+function linkReference(text: string): SessionReference | null {
+  if (!URL.canParse(text)) return null;
+  const url = new URL(text);
+  const page = /^\/app\/sessions\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+  const id = sessionIdSchema.safeParse(url.searchParams.get("child") ?? page);
+  if (!id.success) return null;
+  const seq = /^#\d+$/.test(url.hash) ? Number(url.hash.slice(1)) : undefined;
+  return seq === undefined || seq > MAX_SEQ
+    ? { id: id.data }
+    : { id: id.data, seq };
+}
+/** What a `session_id` argument names, or null when it is none of the accepted forms. */
+export function parseSessionReference(text: string): SessionReference | null {
+  const value = text.trim();
+  if (sessionIdPrefix.test(value)) return { prefix: value.toLowerCase() };
+  const id = sessionIdSchema.safeParse(value);
+  return id.success ? { id: id.data } : linkReference(value);
+}
+const messageSeqSchema = z.number().int().min(0).max(MAX_SEQ);
+/** Where the next page of the tool's read starts, and ends when `last` chose the messages. */
+const agentGetCursorSchema = contentCursorSchema.extend({
+  seq: messageSeqSchema,
+  to: messageSeqSchema.optional().describe("Where a read with last ends"),
+});
+/** The longest preview: past a quarter page a reader wants the message, not its start. */
+const PREVIEW_CHARS = 4000;
+/** The most messages one call names by `seq`. */
+const NAMED_MESSAGES = 100;
+/** Fields that choose or shorten messages, which a call that names its messages leaves out. */
+const selectors = [
+  "from",
+  "to",
+  "role",
+  "kinds",
+  "last",
+  "preview_chars",
+] as const;
+/**
+ * The `get` tool input (§7.3, ADR 0118). Messages are chosen by range and filters, or named
+ * by `seqs`; the refinement refuses a call that mixes the two or contradicts itself.
+ */
+export const agentGetInputSchema = z
+  .strictObject({
+    session_id: z
+      .string()
+      .refine((value) => parseSessionReference(value) !== null, {
+        error:
+          "Use a full session_id, its first 13 characters, or a dashboard link to a session.",
+      })
+      .describe(
+        "Full id, its first 13 characters, or a dashboard link; a link's #seq is where reading starts",
+      ),
+    role: z
+      .enum(["PERSON", "USER", "ASSISTANT"])
+      .optional()
+      .describe(
+        "One role, TEXT only unless kinds is set. PERSON: only what someone typed, without the notifications, reminders and agent prompts USER also holds",
+      ),
+    kinds: z
+      .array(messageKindSchema)
+      .min(1)
+      .optional()
+      .describe(
+        "Default TEXT, THINKING, TOOL_USE, TOOL_RESULT, or TEXT with role. META is harness housekeeping",
+      ),
+    from: messageSeqSchema.optional().describe("First seq"),
+    to: messageSeqSchema.optional().describe("Last seq, inclusive"),
+    last: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_SEQ)
+      .optional()
+      .describe("Only the last N messages, after the other filters"),
+    preview_chars: z
+      .number()
+      .int()
+      .min(1)
+      .max(PREVIEW_CHARS)
+      .optional()
+      .describe("First N characters of each message, with its full length"),
+    seqs: z
+      .array(messageSeqSchema)
+      .min(1)
+      .max(NAMED_MESSAGES)
+      .optional()
+      .describe("These messages, whole; use instead of a range and filters"),
+    details: z
+      .boolean()
+      .optional()
+      .describe(
+        "Also send every session field: harness, model, repository, commits, tools_used, counts, parent and children",
+      ),
+    cursor: agentGetCursorSchema
+      .nullable()
+      .optional()
+      .describe("next of the previous page; repeat the other arguments"),
+  })
+  .superRefine((input, context) => {
+    const refuse = (path: string, message: string) => {
+      context.addIssue({ code: "custom", path: [path], message });
+    };
+    const mixed = selectors.filter((field) => input[field] !== undefined);
+    if (input.seqs && mixed.length)
+      refuse(
+        "seqs",
+        `seqs names the messages and returns them whole. Leave out ${mixed.join(", ")}, or leave out seqs.`,
+      );
+    if (
+      input.from !== undefined &&
+      input.to !== undefined &&
+      input.to < input.from
+    )
+      refuse("to", "to must be at least from.");
+    if (input.role === "PERSON" && input.kinds?.some((kind) => kind !== "TEXT"))
+      refuse(
+        "kinds",
+        'role "PERSON" returns TEXT messages only. Leave out kinds, or use role "USER".',
+      );
+    const cursor = input.cursor;
+    if (!cursor) return;
+    if (
+      (input.from !== undefined && cursor.seq < input.from) ||
+      (input.to !== undefined && cursor.seq > input.to) ||
+      (input.seqs && !input.seqs.includes(cursor.seq))
+    )
+      refuse("cursor", "The cursor must be within the requested messages.");
+    if (cursor.offset > 0 && input.preview_chars !== undefined)
+      refuse(
+        "preview_chars",
+        "preview_chars shows the start of each message. Leave it out to continue inside one.",
+      );
+  });
+export const agentGetSessionSchema = z.strictObject({
+  session_id: sessionHeaderSchema.shape.session_id,
+  title: z.string().describe(session("title")),
+  user_email: sessionHeaderSchema.shape.user_email,
+  active: z
+    .string()
+    .describe("UTC day, or first and last day, the session was active"),
+  message_count: sessionHeaderSchema.shape.message_count,
+  child_count: sessionHeaderSchema.shape.child_count,
+  branch: z.string().optional().describe(session("branch")),
+});
+export const agentGetMessageSchema = z.strictObject({
+  seq: messageSchema.shape.seq,
+  at: z
+    .string()
+    .optional()
+    .describe("When the message was written, YYYY-MM-DD HH:MM in UTC"),
+  role: messageRoleSchema
+    .optional()
+    .describe("Left out when the call named the role"),
+  author: messageAuthorSchema
+    .exclude(["PERSON"])
+    .optional()
+    .describe("Who wrote a USER text message no person typed"),
+  kind: messageKindSchema
+    .exclude(["TEXT"])
+    .optional()
+    .describe("Left out for TEXT"),
+  tool_name: z.string().optional().describe(message("tool_name")),
+  tool_use_id: z.string().optional().describe(message("tool_use_id")),
+  content: z.string().describe(message("content")),
+  length: nonnegativeIntegerSchema
+    .optional()
+    .describe(
+      "Characters in the whole message, when content may be only part of it",
+    ),
+});
+/** What the `get` tool returns, as text and as structured content alike (ADR 0118). */
+export const agentGetOutputSchema = z.strictObject({
+  session: agentGetSessionSchema
+    .optional()
+    .describe("The session, on the first page of a read"),
+  details: sessionHeaderSchema
+    .optional()
+    .describe("Every session field, on the first page when the call asks"),
+  note: z.string().optional().describe("What to know to read this page"),
+  hidden: z
+    .array(messageSeqSchema)
+    .optional()
+    .describe('USER text messages role "PERSON" left out of this page'),
+  hidden_count: nonnegativeIntegerSchema
+    .optional()
+    .describe("How many were left out, when hidden lists only the first"),
+  link: z
+    .string()
+    .describe("Dashboard address of a message; put its seq in place of {seq}"),
+  messages: z.array(agentGetMessageSchema).describe("Messages in seq order"),
+  next: agentGetCursorSchema
+    .optional()
+    .describe("Pass as cursor for the following page; absent at the end"),
+});
+export type AgentGetCursor = z.infer<typeof agentGetCursorSchema>;
+export type AgentGetInput = z.infer<typeof agentGetInputSchema>;
+export type AgentGetOutput = z.infer<typeof agentGetOutputSchema>;
+export type AgentGetSession = z.infer<typeof agentGetSessionSchema>;
+export type AgentGetMessage = z.infer<typeof agentGetMessageSchema>;

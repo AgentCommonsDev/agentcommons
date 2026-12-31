@@ -551,6 +551,7 @@ describe("Codex normalization", () => {
         repoRoot: "/tmp/agentcommons-live-canary-72D1ld/codex/repo",
         normalizerContext: {},
         projectedContext: {},
+        parentRelation: null,
       },
       records,
       [],

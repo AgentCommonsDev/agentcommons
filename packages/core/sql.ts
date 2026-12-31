@@ -1,10 +1,19 @@
 import { format, parse, ParseError, type Statement } from "@clickhouse/parser";
+import { closestNames } from "./closest-names.js";
+import {
+  applySecondNames,
+  closestSentence,
+  isRepeatable,
+  unknownColumnMessage,
+} from "./sql-names.js";
 import { utf8ByteLength } from "./schemas/common.js";
 import { sqlLimits } from "./schemas/sql.js";
 export {
   parse as parseTraceSql,
   ParseError as TraceSqlParseError,
 } from "@clickhouse/parser";
+import { TraceSqlError, UnknownNameError } from "./sql-error.js";
+export { TraceSqlError, UnknownNameError };
 
 export const traceViews = [
   "sessions",
@@ -51,7 +60,9 @@ const vectorFunctions = new Set<string>(
 /** The guard's rejection when a query needs embeddings the caller does not have; adapters add who can change that. */
 export const embeddingsRequiredMessage = (capability: string) =>
   `${capability} needs embeddings, which are not enabled for this organization. Use search_messages(q='words') for keyword search.`;
+import { traceFunctionCatalog } from "./schema-catalog.js";
 export {
+  traceFunctionCatalog,
   traceViewCatalog,
   traceColumnDescriptions,
   sessionReadAggregateColumns,
@@ -63,7 +74,10 @@ export {
 export const columnsQuery = (view: string) =>
   `SELECT column_name, data_type FROM schema_columns WHERE view_name = '${view}'`;
 
-/** Reviewed scalar/aggregate functions; never table, network or file functions. */
+/**
+ * Reviewed scalar/aggregate functions; never table, network or file functions, nor one whose
+ * memory or time the reader's limits do not bound (ADR 0116).
+ */
 export const traceSqlFunctions = [
   "count",
   "countDistinct",
@@ -114,15 +128,38 @@ export const traceSqlFunctions = [
   "left",
   "right",
   "concat",
+  "substringIndex",
   "replaceAll",
+  "replaceOne",
+  "replaceRegexpAll",
+  "replaceRegexpOne",
+  "extract",
+  "extractAll",
+  "extractGroups",
+  "extractAllGroupsVertical",
+  "regexpExtract",
+  "splitByChar",
+  "splitByString",
+  "splitByRegexp",
+  "splitByWhitespace",
+  "splitByNonAlpha",
+  "arrayStringConcat",
   "repeat",
   "trim",
   "trimBoth",
+  "trimLeft",
+  "trimRight",
   "startsWith",
   "endsWith",
   "position",
   "positionCaseInsensitive",
   "positionCaseInsensitiveUTF8",
+  "countSubstrings",
+  "countSubstringsCaseInsensitive",
+  "countMatches",
+  "countMatchesCaseInsensitive",
+  "multiSearchAny",
+  "multiSearchAnyCaseInsensitive",
   "match",
   "hasToken",
   "hasTokenCaseInsensitive",
@@ -250,8 +287,8 @@ export const traceSqlFunctions = [
   "first_value",
   "last_value",
 ] as const;
-const allowedFunctions = new Set<string>(
-  traceSqlFunctions.map((name) => name.toLowerCase()),
+const allowedFunctions = new Map<string, string>(
+  traceSqlFunctions.map((name) => [name.toLowerCase(), name]),
 );
 /**
  * Allowlisted functions whose second argument ClickHouse resolves as a table when it is a
@@ -290,19 +327,6 @@ const nodes = new Set([
 /** ClickHouse spells parameter types with optional whitespace; compare a canonical form. */
 const canonicalType = (value: string) =>
   value.replaceAll(/\s+/g, "").toLowerCase();
-export class TraceSqlError extends Error {
-  /**
-   * @param capability the vector view, table function or function the query used while
-   * embeddings were off, so the server can say why they are off; null for every other rejection.
-   */
-  constructor(
-    message: string,
-    readonly position: number | null = null,
-    readonly capability: string | null = null,
-  ) {
-    super(message);
-  }
-}
 const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -326,17 +350,28 @@ function visit(
     )
       visit(entry, callback);
 }
+function positionOf(node: Record<string, unknown>): number | null {
+  const offset = object(object(node.location)?.start)?.offset;
+  return typeof offset === "number" ? offset + 1 : null;
+}
 function fail(
   node: Record<string, unknown>,
   message: string,
   capability: string | null = null,
 ): never {
-  const offset = object(object(node.location)?.start)?.offset;
-  throw new TraceSqlError(
-    message,
-    typeof offset === "number" ? offset + 1 : null,
-    capability,
-  );
+  throw new TraceSqlError(message, positionOf(node), capability);
+}
+/** The rejection of a relation that is neither a view nor a WITH name. */
+function unknownViewMessage(name: string, embeddings: boolean): string {
+  const views = [...traceViews, ...(embeddings ? traceEmbeddingViews : [])];
+  const closest = closestNames(name, views.map(sameName));
+  return `There is no view "${name}".${closestSentence(closest) || " List the views with SELECT DISTINCT view_name FROM schema_columns."}`;
+}
+const sameName = (name: string) => [name, name] as const;
+/** The rejection of a function outside the allowlist, or spelled in a case ClickHouse refuses. */
+function unknownFunctionMessage(name: string): string {
+  const closest = closestNames(name, traceSqlFunctions.map(sameName));
+  return `The function "${name}" is not available.${closestSentence(closest) || " Use the functions listed in the schema browser."}`;
 }
 /** A vector capability was used without embeddings: name it instead of a generic rejection. */
 function failEmbeddings(
@@ -415,7 +450,7 @@ function vet(
     node: Record<string, unknown>,
     database: unknown,
     name: string,
-    message = "Select from the views listed in the schema browser.",
+    message?: string,
   ) => {
     const local = database === undefined || database === "api_ro";
     if (!embeddings && local && embeddingViews.has(name) && !bindings.has(name))
@@ -425,8 +460,17 @@ function vet(
       (!allowedViews.has(name) &&
         !(embeddings && embeddingViews.has(name)) &&
         !(database === undefined && bindings.has(name)))
-    )
-      fail(node, message);
+    ) {
+      if (message === undefined && local && isRepeatable(name, sql))
+        throw new UnknownNameError(
+          unknownViewMessage(name, embeddings),
+          positionOf(node),
+        );
+      fail(
+        node,
+        message ?? "Select from the views listed in the schema browser.",
+      );
+    }
   };
   /**
    * A bare name right of IN. ClickHouse resolves it as a table before anything else, so a WITH
@@ -473,11 +517,9 @@ function vet(
       if (!embeddings && name === "similar_sessions")
         failEmbeddings(node, "similar_sessions");
       const expected =
-        name === "search_messages"
-          ? ["q"]
-          : embeddings && name === "similar_sessions"
-            ? ["source", "max_rows"]
-            : null;
+        typeof name === "string" && Object.hasOwn(traceFunctionCatalog, name)
+          ? Object.keys(traceFunctionCatalog[name]?.arguments ?? {})
+          : null;
       if (
         !fn ||
         !expected ||
@@ -543,12 +585,43 @@ function vet(
         !parameterizedViews.has(node) &&
         !allowedFunctions.has(name) &&
         !(embeddings && vectorFunctions.has(name))
-      )
+      ) {
+        if (typeof node.name === "string" && isRepeatable(node.name, sql))
+          throw new UnknownNameError(
+            unknownFunctionMessage(node.name),
+            positionOf(node),
+          );
         fail(
           node,
           "This SQL function is unavailable. Use the functions listed in the schema browser.",
         );
+      }
     }
   });
+  applySecondNames(ast);
   return format(ast).trim().replace(/;$/, "");
+}
+
+/**
+ * Which column of a guarded query ClickHouse could not find, in words; null when unsure.
+ * The name comes from the caller's statement, never from the database's message.
+ */
+export const describeUnknownColumn = (sql: string): string | null =>
+  unknownColumnMessage(sql, parse(sql), columnsQuery);
+/**
+ * Which function of a guarded query ClickHouse could not find. The guard ignores case and
+ * ClickHouse mostly does not, so it is one written in another case than the allowlist's;
+ * null unless exactly one is.
+ */
+export function describeUnknownFunction(sql: string): string | null {
+  const misspelled = new Set<string>();
+  visit(parse(sql), ({ type, name }) => {
+    if (type !== "Function" || typeof name !== "string") return;
+    const known = allowedFunctions.get(name.toLowerCase());
+    if (known !== undefined && known !== name) misspelled.add(name);
+  });
+  const [name, ...others] = misspelled;
+  return name !== undefined && !others.length && isRepeatable(name, sql)
+    ? unknownFunctionMessage(name)
+    : null;
 }

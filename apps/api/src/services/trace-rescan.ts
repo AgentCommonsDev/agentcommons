@@ -323,6 +323,9 @@ export async function redactTraceSnapshot(
     tools_used: await Promise.all(
       session.tools_used.map(async (value) => (await text(value)) ?? ""),
     ),
+    pull_requests: await Promise.all(
+      session.pull_requests.map(async (value) => (await text(value)) ?? ""),
+    ),
     observed_commits:
       session.observed_commits === null
         ? null

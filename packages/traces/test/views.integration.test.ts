@@ -204,16 +204,21 @@ it("returns from each bounded session relation exactly the rows the unbounded on
     ],
   ];
   const relations = [
-    ["sessions", "sessions_by_id"],
-    ["session_details", "session_details_by_id"],
-    ["session_state", "session_state_by_id"],
+    ["sessions", "sessions_by_id", "*"],
+    ["session_details", "session_details_by_id", "*"],
+    ["session_state", "session_state_by_id", "*"],
+    [
+      "session_details",
+      "session_summary_by_id",
+      "session_id,title,user_email,branch,started_at,last_activity_at,message_count,child_count",
+    ],
   ] as const;
   for (const authority of [owner, member]) {
     for (const ids of sets) {
-      for (const [whole, bounded] of relations) {
+      for (const [whole, bounded, columns] of relations) {
         const expected = await select(
           authority,
-          `SELECT * FROM ${whole} WHERE session_id IN {ids:Array(UUID)} ORDER BY session_id`,
+          `SELECT ${columns} FROM ${whole} WHERE session_id IN {ids:Array(UUID)} ORDER BY session_id`,
           { ids },
         );
         const actual = await select(

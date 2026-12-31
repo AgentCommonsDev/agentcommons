@@ -320,7 +320,7 @@ physical columns and native types are declared in `packages/traces/src/schema.ts
 | `status`, `endReason`                                          | `ACTIVE`, `ENDED`, `INACTIVE` (no receipt for 6 h; displayed as inactivity, not death)                                                                                                                                                                                                                      |
 | `lifecyclePos`, `lifecycleAt`                                  | persisted source ordering markers for lifecycle replay                                                                                                                                                                                                                                                      |
 | `normalizerContext`, `projectedContext`                        | redacted latest source context and last successfully projected context; a pending pi leaf retains the prior projection, and rescan rebuilds that prior branch from redacted raw records; neither context is exposed through `api_ro`                                                                        |
-| `title`, `firstPrompt`                                         | Claude `aiTitle` → Codex thread name → first prompt (120 chars); first prompt ≤ 4 KB, redacted                                                                                                                                                                                                              |
+| `title`, `firstPrompt`                                         | the name the harness saved: Claude `customTitle`, else `aiTitle`; Codex thread name → the first message a person wrote → the first prompt (120 chars); first prompt ≤ 4 KB; all redacted                                                                                                                    |
 | `parentSessionId`, `parentRelation`, `parentNativeRef`         | relation ∈ `SUBAGENT`, `FORK`, `SPAWNED`; `parentNativeRef` keeps the harness's reference when the parent has not been ingested; resolved on parent arrival                                                                                                                                                 |
 | `parentToolUseId`                                              | projected identity of the parent's tool call that spawned this child, equal to that call's `tool_use_id` message field; known only from the parent transcript (§5.5) and resolved in either arrival order through `TraceSpawnControl`; null for pi forks, Gemini, env-spawned sessions and roots (ADR 0052) |
 | `agentType`                                                    | Claude `agent_type`; Codex `agent_role` when configured, otherwise the hook-reported `agent_type`; Codex nicknames are random display names and are never used                                                                                                                                              |
@@ -330,6 +330,10 @@ physical columns and native types are declared in `packages/traces/src/schema.ts
 | `visibility`, `purgedAt`, `purgedByUserId`, `purgeReason`      |                                                                                                                                                                                                                                                                                                             |
 | `messageCount`, `toolCallCount`, `inputTokens`, `outputTokens` | maintained from newly accepted records only                                                                                                                                                                                                                                                                 |
 | `toolsUsed`                                                    | `text[]`                                                                                                                                                                                                                                                                                                    |
+| `pullRequests`                                                 | every pull request the transcript links (Claude `pr-link`), as `org/repo#number`, distinct, first seen first; empty when none (ADR 0114)                                                                                                                                                                    |
+| `copyKey`                                                      | equal for copies of one session, null when the transcript cannot tell; not exposed through `api_ro` (ADR 0114)                                                                                                                                                                                              |
+| `rootSessionId`                                                | derived, never stored: the top of the parent chain the caller can see, the session itself for a root (ADR 0114)                                                                                                                                                                                             |
+| `projectionVersion`                                            | control: the version of the projection rules that wrote the published revision (§5.3)                                                                                                                                                                                                                       |
 
 **SessionFile** (`sessionId`, `path` repo-relative, `ops text[]`): from explicit file
 tools only (Claude `Read/Edit/Write/MultiEdit/NotebookEdit`; Codex `apply_patch`;
@@ -340,8 +344,20 @@ within organization, session, generation and revision; no PostgreSQL text index 
 apply to the corpus.
 
 Relationships are an adjacency list: `parentSessionId` plus `parentRelation`. Root,
-depth, and descendants are computed with recursive SQL. Resume is a lifecycle event on
+depth, and descendants are computed from it when read, so a parent linked, hidden or
+purged after its child was published changes the answer at once. `root_session_id` follows
+parents while they are published, not purged and visible to the caller. The control view
+computes two ends of that walk, an admin's and a member's, and the session views expose
+only the caller's: a hidden session's id is never shown, and the chain below it starts a
+root of its own. It equals the `root_session_id` of `get` and of the tree. Resume is a lifecycle event on
 the same session, not an edge. Forks are recorded only from explicit native metadata.
+
+**Copies (ADR 0114).** A transcript that is resumed, compacted into a new file or moved to
+another machine is stored as another session that opens with the same records. `copyKey` is
+a SHA-256 over the harness, the owner and, for Claude Code, `startedAt` as the transcript
+records it; for the other harnesses, the times of the first three messages. It is null for
+a Claude Code transcript with no timestamp and for any other with fewer than three timed
+messages.
 
 **Automated sessions (ADR 0109).** A session nobody drove (a script's headless run, a
 launcher's probe, a session another session started) is ingested, stored, read through
@@ -379,7 +395,7 @@ revision. Canonical views choose the newest published, non-deleted version. The 
 text index uses the shared English Snowball token expression (§7.1); optional vectors
 have native cosine HNSW indexes (§11). There are no PostgreSQL corpus/GIN indexes.
 
-Search reads a separate published-only corpus, `messages_current`: a `ReplacingMergeTree(revision, deleted)` keyed by `(organization_id, session_id, message_id)`, carrying only the search columns (`seq`, `role`, `kind`, `searchable`, `search_terms`) and the message metadata every non-payload search filter tests (`message_time` = `coalesce(timestamp, received_at)`, `tool_name`, `tool_use_id`, `model`; ADR 0098) plus `revision` and a `deleted` tombstone, with the `message_terms` text index over `search_terms`. The projection writes it at publish and never for a pending revision, so it holds exactly one row per message at its latest published, current-generation content; a single `FINAL` scan resolves that content and drops tombstones, without the cross-revision `latest` GROUP-BY the primary `messages` table needs. Its row policy fences it by live control identically to `messages` (ADR 0092). A row written before the metadata columns existed reads `message_time` null; worker maintenance copies the metadata into such rows from the `messages` row of the same revision, a bounded batch of sessions per statement, so the historical corpus and rows an older release publishes while the migration runs are filled on the next tick. Until then such a row stays out of time-filtered results and browses (stale, never wrong).
+Search reads a separate published-only corpus, `messages_current`: a `ReplacingMergeTree(revision, deleted)` keyed by `(organization_id, session_id, message_id)`, carrying only the search columns (`seq`, `role`, `kind`, `searchable`, `search_terms`) and the message metadata every non-payload search filter tests (`message_time` = `coalesce(timestamp, received_at)`, `tool_name`, `tool_use_id`, `model`; ADR 0098; `author`, ADR 0114) plus `revision` and a `deleted` tombstone, with the `message_terms` text index over `search_terms`. The projection writes it at publish and never for a pending revision, so it holds exactly one row per message at its latest published, current-generation content; a single `FINAL` scan resolves that content and drops tombstones, without the cross-revision `latest` GROUP-BY the primary `messages` table needs. Its row policy fences it by live control identically to `messages` (ADR 0092). A row written before the metadata columns existed reads `message_time` null; worker maintenance copies the metadata into such rows from the `messages` row of the same revision, a bounded batch of sessions per statement, so the historical corpus and rows an older release publishes while the migration runs are filled on the next tick. Until then such a row stays out of time-filtered results and browses (stale, never wrong).
 
 ### 4.3 Records and messages
 
@@ -426,6 +442,22 @@ reads select this scalar with the same revision, generation and publication rule
 other fields, so sizing a page never decompresses full payloads. Migration backfills
 existing parts before switching metadata views, records completion only after the
 backfill finishes, and safely resumes an interrupted upgrade (ADR 0096).
+
+`author` says who wrote a message with role `USER` and kind `TEXT`; it is null on every
+other row and on one a release before ADR 0114 projected (§5.3). `PERSON` typed it.
+`AGENT` is another agent: a delegating prompt, a teammate or peer message. `SUMMARY` is
+the harness's summary of a compacted conversation. `HARNESS` is text the harness injected.
+The first evidence that applies decides:
+
+1. Claude Code's own fields: `isCompactSummary`, `origin.kind`, `isMeta`. The kinds `peer`
+   and `coordinator` are agents.
+2. The session: every prompt of a `SUBAGENT`, and the first prompt of a `SPAWNED` session
+   (every text block of that record), was written by the agent that started it. A `FORK`
+   copies prompts a person typed.
+3. The text, by one table (`packages/core/metadata/author.ts`): it is `HARNESS` when
+   nothing but harness tag blocks is in it, and a few fixed openings name an agent, a
+   summary or the harness. A slash command with words is the person's. Anything else is
+   `PERSON`.
 
 **TraceReceipt** (logical ingest batch): primary key `(organizationId, id)`; `id`, `sessionId`, `apiKeyId`, `userId`, `installationId`, `ip`,
 `userAgent`, `behavior`, `startResume` (explicit native resume, default false), `nativeEvent`, `receivedAt`, `recordCount`, `duplicateCount`,
@@ -554,7 +586,9 @@ never a 401: an overloaded server is a retry, not a lost session.
   tombstones messages absent from the new generation. It runs after the commit, never during
   build, so no pending row enters the corpus. A corpus write failure leaves search stale for
   that delta — never wrong and never an isolation break — is audited (`trace.search.corpus`,
-  with session, revision and generation), and is repaired by the idempotent backfill.
+  with session, revision and generation). Control's `projected_revision` moves to the
+  published revision only after the copy, so the next publication of a session it lags
+  behind copies the whole session, and the rebuild below makes one when no upload does.
 - The JSON-document reader records `transcriptMetadata.sourceRecordCount` on each
   observed rewrite. The Gemini normalizer projects only positions within that current
   document length. A shrinking document removes obsolete derived slots while retaining
@@ -779,6 +813,30 @@ tombstoned targets. It stores no request headers or credentials in job data.
 `GET /admin/redaction/rescan/:id` exposes organization-scoped progress as specified in
 §7.6. Completed and failed progress is retained for `AUDIT_RETENTION_DAYS`. See ADR 0016.
 
+**Rebuild (ADR 0114).** Stored sessions are rebuilt from their raw records when the
+projection rules gain something readers need on past sessions. `PROJECTION_VERSION` names
+the current rules. Every publication records it in `projection_version`, and in
+`projected_revision` the published revision whose rows and search corpus copy are complete.
+A published, unpurged session is stale when it is behind the version or when
+`projected_revision` is not its published revision: an older server published it since, or
+its corpus copy failed or was cut off. Maintenance (at start and every ten minutes) looks
+for one stale session and enqueues the job `trace-rebuild` when there is one. The job takes
+the stale sessions one at a time, the most recently active first and those tried before
+last. A pi session that has never displayed the branch it names is not stale. For each it queues
+an outbox row of kind `reproject`, which carries no records, and publishes it like an
+upload: same lease, same fence, a new revision in the same generation. It rests as long as
+each session took, ends after nine minutes, and has its own queue, so uploads keep their
+worker. A session with a pending upload is published with it, and an upload brings its own
+session up to date. The control row is the checkpoint: after a crash the next job starts
+from what is still stale, and a queued revision is finished by it or by outbox recovery. A publication deletes
+any `reproject` row at or below its revision, and recovery ignores outbox rows at or below
+the published one: an older server publishes past a row of a kind it does not know. A
+session that fails is reported and left for the next job. A rebuild writes only the rows whose content changed, applies no redaction
+policy to the records, creates no redaction run, and keeps the session's vectors when no message text
+changed. It is audited as `trace.publish` with `rebuild: true`. Every publication redacts the
+assembled `pull_requests` references with the current policies, because a policy can match
+a reference and none of the fields it is made from.
+
 ### 5.4 Normalization
 
 `Normalizer { harness, toMessages(records), sessionDelta(records), links(records), spawns(records) }`
@@ -788,9 +846,12 @@ are raw-only. Zod `passthrough()` keeps unknown fields.
 
 **Claude Code** (`~/.claude/projects/<slug>/<sessionId>.jsonl`). Types `user`,
 `assistant`, `system`, `attachment`, `summary`, `ai-title`, `last-prompt`,
-`queue-operation`, `atis-latch`. Fields `uuid`, `parentUuid`, `sessionId`, `cwd`,
+`queue-operation`, `atis-latch`, `custom-title`, `pr-link`. Fields `uuid`, `parentUuid`, `sessionId`, `cwd`,
 `gitBranch`, `version`, `timestamp`, `isSidechain`, `agentId`, `entrypoint`,
-`message.{role, model, content[], usage}`, `toolUseResult`, `aiTitle`. Blocks `text`,
+`message.{role, model, content[], usage}`, `toolUseResult`, `aiTitle`, `customTitle`,
+`prNumber`, `prUrl`, `prRepository`, `origin.kind`, `promptSource`, `isMeta`,
+`isCompactSummary`. A name the person saved (`custom-title`) is kept over a generated one
+(`ai-title`), in whichever order they are written. Blocks `text`,
 `thinking`, `tool_use`, `tool_result`, `image`. Tool results arrive as `user`-role
 records and are classified by block. Subagent transcripts:
 `<slug>/<sessionId>/subagents/agent-<agentId>.jsonl` (+ `.meta.json`); the parent
@@ -1053,38 +1114,67 @@ release) still exits 0 and, when no uploader is live for the session, spawns one
 the uploader's update check runs whatever its drain does (**Self-update**, below), so the
 release that fixes the fault reaches the machine instead of every later hook of the
 session failing the same way in silence.
-On an event flagged `hint` in `HARNESSES` hook mode also reads the repository's cached
-recall data (**Recall hint**, below) and prints the harness's documented context output,
+On an event flagged `hint` in `HARNESSES` hook mode also reads the repository's recall
+index (**Recall index**, below) and may print the harness's documented context output,
 `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"…"}}`, and
-nothing else (ADR 0069, ADR 0070). The repository is the state's git context or, before
+nothing else (ADR 0069, ADR 0117). The repository is the state's git context or, before
 the uploader has recorded one, `remote.origin.url` read from the working tree's `.git`
 (directory, or a worktree's `gitdir:` pointer and its `commondir`), so the first event of
 a session and a fresh clone of an indexed repository are hinted too. Before any hint the
 shim reads the harness's own MCP configuration (`mcpConfigPath`, in the installer's
-`--config-home` or the home directory, at most on the start event and the first prompt,
+`--config-home` or the home directory, once per session on its first hinted event,
 files over 1 MB skipped): when the `agentcommons` entry is missing or still carries an
 unexpanded `${…}` placeholder the harness has dropped the server (Appendix A), so the only
 context that session receives is one repair notice naming the file, the cause and `node
 <data directory>/hook.js install`, and no instruction to search (R-CAP-24). Otherwise:
 
 - `hint: "start"` (Claude Code and Gemini `SessionStart`; Codex documents no such output):
-  once per session state, the **session overview**: "AgentCommons has N indexed sessions
-  on <repo_name>; newest: "<title>" (<age>, get <session_id>); …" for up to three newest
-  root sessions, then the search-first instruction. A resume's `SessionStart` is silent
-  (R-CAP-23).
-- `hint: "prompt"` (Claude Code and Codex `UserPromptSubmit`, Gemini `BeforeAgent`): when
-  cached sessions match the prompt (title or branch shares two words, or one identifier
-  or path, with the prompt; stopwords ignored; prompt bounded to 4 KB), the **matched
-  hint** names them with title, age and `get <session_id>`, each session once per
-  session; otherwise the count-and-repository nudge "<N> prior AgentCommons sessions
-  touch <repo_name>; search them for what your task names (search, get, sql over MCP)." on
-  the first prompt of a session that had no overview and then every 25 prompts
-  (R-CAP-20).
+  once per session state, that earlier sessions exist: "AgentCommons has N indexed sessions
+  on <repo_name>." and the search guidance of §8.3. It names no session. A resume's
+  `SessionStart` is silent (R-CAP-23).
+- `hint: "prompt"` (Claude Code and Codex `UserPromptSubmit`, Gemini `BeforeAgent`): the
+  earlier sessions that worked on exactly what the prompt names, otherwise nothing
+  (R-CAP-20). A session matches on
+  - a pull request of this repository the prompt names (`#123`, `org/repo#123`, `PR 123`,
+    `pull request 123`, or its URL) among its `pull_requests`. A number the prose places in
+    another repository (`org/other PR 123`, `#123 in org/other`) is not one, and neither is
+    a bare `#1` to `#9`, which reads as a rank or a step;
+  - a branch the prompt names whole (`origin/` before it allowed), or the checkout's own
+    branch, among its `branch` and `observed_branches`. The default branch (what
+    `refs/remotes/origin/HEAD` records, else `main` and `master`) never matches. A branch
+    whose name is one plain word matches only as the checkout's own, and not even then when
+    `origin/HEAD` is not recorded, since it may be the default (`develop`);
+  - a repository-relative file path the prompt names among its files. An absolute path
+    inside the checkout counts as its relative form; `@` before it and a line number after
+    it are ignored; a file name of one plain word (`Makefile`) does not match.
+
+  The prompt is read to its last whole word within 4 KB. The hint names at most three
+  sessions, newest first, never the current one (its id as the harness gives it, or the
+  digest the server stores when a redaction rule matches it), and each once per session. One
+  pull request, branch or file offers only its three newest sessions, so later prompts on
+  one branch do not work back through its history. The block is
+
+  ```
+  AgentCommons: earlier work on pull request 516:
+  "<title>"
+  <person> · started Dec 10 · <branch>
+  Open: get(session_id="<session_id>")
+  ```
+
+  with the last three lines once per session, the heading naming what the listed sessions
+  share with the prompt, and the year when the session did not start this year.
+
+- A turn the harness started gets no hint and changes no state (R-CAP-34). The hook's
+  `prompt` field carries such turns like typed ones; what tells them apart is the block they
+  open with. `packages/core/metadata/author.ts` is the one table of those tags:
+  a `turn` block (`<task-notification>`, `<scheduled-task>`, a message from another agent)
+  makes the whole prompt the harness's; a `context` block (`<system-reminder>`, `<bash-…>`,
+  `<local-command-…>`) is skipped and only the rest is matched.
 
 The per-session state is `<state>.hint`, written by hook mode (the uploader owns the state
-file): prompts seen, the prompt of the last hint, whether the overview and the repair
-notice were given, the sessions already named and the registration verdict. Reading a few
-small files and writing one keeps the 150 ms budget. This is the only stdout a hook ever
+file): whether the start line and the repair notice were given, the sessions already named
+and the registration verdict. Reading a few small files and writing one keeps the 150 ms
+budget. This is the only stdout a hook ever
 writes: Claude Code adds plain stdout on these events as context too, and Gemini parses
 stdout as JSON (Appendix A). pi has no shell hook and gets no hint.
 The budget is a whole-process figure for an idle developer machine; the perf test times
@@ -1196,44 +1286,47 @@ for its next hook or another session's sweep; after the post-turn settle there i
 timer. Nothing is lost while the disk survives: `ackedCursor` only advances on `202`,
 and the server dedupes.
 
-**Recall hint.** After its drain, the uploader refreshes the recall data of the session's
-repository, so the hook can hint from the cache without a request. The repository is the
+**Recall index.** After its drain, the uploader refreshes the recall index of the session's
+repository, so the hook can match against it without a request. The repository is the
 checkout at the state's root as it is now (`repositoryAt`: the `origin` in its
-`.git/config`, read on every run, the identity the recall cache and hint request share; the state's `remoteUrl` dates from the first drain
-and outlives a renamed remote), and its name is `repositoryIdentity` of that remote, the
-same `repo_name` the server derives, so the cache key and the list filter agree. Hook mode
-resolves the same identity from the state's root, else from `cwd`. One request, `GET /api/v1/sessions?limit=10&roots_only=true&automated=exclude&recall=true&filters={"repo_name":"<repo_name>"}`
-with the installation key (10 s timeout), whose `total.sessions` comes from the page's own
-scan (§7.6) and whose ten newest root sessions become the recent list; automated sessions
-(§4.2) are left out of both, since a script's run or a probe is not prior work to open; at most every 15
-minutes per repository. The cache is `recall/<sha256(repo_name)>.json` in the data
-directory, `{ v: 2, repoName, sessions, fetchedAt, recent: [{ id, title, startedAt, branch, reuseCount, byTeammate, messageCount, endReason, files }] }`
-(titles bounded to 100 characters, `endReason` to 40, `files` to 3 paths of 200; each
-distilled field read tolerantly; a v1 count-only cache stays readable until its refresh).
-The recall page is ordered by proven value (reuse_count desc, then recency) and each item
-carries a files preview (§7.6); the attempt is recorded before the request so a failing server is asked again
-only after the interval. Failures are logged to `hook.log` and ignored; nothing here
-touches `pending` or `ackedCursor`. No request is made for a session outside a repository
-with a remote, and a newly indexed session reaches the cache after at most one refresh.
-The data is the caller's visibility (row policies): the hint carries only what the same
-key already reads through the list endpoint in recall mode: the distilled
-reuse/teammate/size/end signal and up to three representative files per session (still the
-caller's visibility under row policies). The overview and the prompt-match hint distill
-each named session — title, then the markers that say why it is worth opening (reused N×, a
-teammate's work, its top file, an unusual end), then age and `get <id>` — and the overview
-ranks by reuse_count, then teammate, then recency; a session with no signal reads as title,
-age and get.
+`.git/config`, read on every run; the state's `remoteUrl` dates from the first drain and
+outlives a renamed remote), and its name is `repositoryIdentity` of that remote, the same
+`repo_name` the server derives, so the index and the list filter agree. Hook mode resolves
+the same identity from the state's root, else from `cwd`. A refresh reads `GET
+/api/v1/sessions?limit=100&roots_only=true&automated=exclude&recall=true&filters={"repo_name":"<repo_name>"}`
+(§7.6) with the installation key and follows its cursor until it holds the repository's 500
+newest root sessions, in at most eight requests and 30 s, at most every 15 minutes per
+repository and key. Automated sessions (§4.2) are left out, since a script's run or a probe
+is not prior work to open.
+
+The index is `recall/<sha256([server, key, repo_name])>.json` in the data directory (the
+digest of the three as a JSON array, so the key is not written), `{ v: 3, repoName,
+sessions, fetchedAt, recent: [{ id, nativeId, title, person, startedAt, branches,
+pullRequests, files }] }`: `sessions` is the list's total, `nativeId` the harness's own id
+(how a hook event names the current session), `person` the author's `user_name` or, when
+empty, `user_email`, `pullRequests` the numbers of this repository's own. A title is cut at
+120 characters and a name at 60. A session keeps at most 8 branches and 40 files; one longer
+than 200 characters is left out, since a cut one would name something else. The file holds
+at most 512 KB of sessions, dropping the oldest. A recall field the server does not send
+reads as empty. A file of another shape is no index and is replaced by the next refresh.
+
+The attempt is recorded before the first request, so a failing server is asked again only
+after the interval. A failure keeps the last index, is logged to `hook.log` and is otherwise
+ignored; nothing here touches `pending` or `ackedCursor`. No request is made for a session
+outside a repository with a remote, and a newly indexed session reaches the index after at
+most one refresh. The data is the caller's visibility (row policies): the index holds only
+what the same key already reads through the list endpoint, and another key, organization or
+server on the same machine finds neither the index nor its refresh time.
 
 **Before-edit recall.** When a pre-tool event is for one of the harness's edit/write tools
 (`preTool.recall.editTools` in `HARNESSES`) and the policy decision is `allow`, hook mode checks the
-refreshed cache for a session whose files include the file about to be edited (the tool's
-path resolved to a repo-relative cached path and compared by equality). On a match it
-surfaces one line on the harness's informational `context` channel (Claude Code
-`additionalContext`, Gemini `systemMessage`) naming the strongest such session and its
-reuse/teammate/age with `get <id>`, at most once per file per session (`<state>.edits`); it
-carries no decision or permission field, so the allow is unchanged. Only a file match, never
-same-repository membership; it reads the cache, never the network, and never blocks or
-throws.
+recall index for sessions whose files include the file about to be edited (the tool's path
+resolved to its repository-relative form and compared by equality). On a match it surfaces
+the block above for the newest such session other than the current one, on the harness's
+informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`),
+at most once per file per session (`<state>.edits`); it carries no decision or permission
+field, so the allow is unchanged. Only a file match, never same-repository membership; it
+reads the index, never the network, and never blocks or throws.
 
 **Repository guidance.** Capture hooks and the uploader never create or modify repository
 instructions files, stage files, commit changes, or ask an agent to commit guidance
@@ -1392,7 +1485,7 @@ shape, `{"decision":"block","reason":R}` at exit 0, and Antigravity denies with
 (Codex `hookSpecificOutput.additionalContext`, Gemini `systemMessage`, Claude both). Antigravity has no
 warn channel: every decision it documents is a permission, and `allow` would run the call past the user's
 own prompt, so a warn writes nothing there and the call goes through the user's permission flow. `allow`
-writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall line (§6.2) on the harness's informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged; Codex and Antigravity have no such tool or channel. pi's handler returns `{block:true,reason:R}` or notifies the user
+writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall block (§6.2) on the harness's informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged; Codex and Antigravity have no such tool or channel. pi's handler returns `{block:true,reason:R}` or notifies the user
 and returns nothing. The opencode plugin's `tool.execute.before` (1.x) and
 `execute.before` (2.x) hooks throw `R` on a deny, which opencode reports to the model as
 the tool's error without running it; a warn runs silently, since a plugin has no channel
@@ -1401,7 +1494,7 @@ slow or crashing hook, so it never touches the network and never reads more than
 cached policy.
 
 The cache is `tool-policy.json` in the data directory (`{ v, fetchedAt, revision, policy }`,
-`0600`), beside the recall cache. Only the uploader writes it, refreshing at
+`0600`), beside the recall index. Only the uploader writes it, refreshing at
 most every five minutes from `GET /api/v1/tool-policy` (`{ enabled, rules, revision,
 updated_at }`); a failed refresh keeps the last-known policy. A rule may name a harness the
 bundle does not know (a newer server's); the bundle keeps the name, which never matches its own
@@ -1542,7 +1635,8 @@ Input (`packages/core/schemas/search.ts`):
   GET requests can JSON-encode `filters` to preserve primitive types and literal JSON
   path keys; the generated dashboard client uses that encoding.
 - `limit` = hit messages before window merging (default 5, max 50), with at most 3 hits
-  per session so one noisy session cannot fill a page. `context` 0–3 (default 1) counts
+  per session so one noisy session cannot fill a page (the `search` tool counts pieces of
+  work, §8.2). `context` 0–3 (default 1) counts
   normalized messages either side, skipping thinking records and META records other than the
   anchoring message itself (a META record is never a ranked hit; a filter-only browse may
   anchor on one; ADR 0106).
@@ -1563,12 +1657,19 @@ Input (`packages/core/schemas/search.ts`):
   query, the search retries once with a session-level matcher (ADR 0081): a session matches when its
   messages together carry every query token, so a natural-language query whose words are
   spread across a session still finds it. A search that already returned hits is untouched,
-  a cursor continuation stays on its page's strategy, and a genuine miss stays empty. The search box is a text query, with structured filters for conditions; SQL
+  a cursor continuation stays on its page's strategy and matcher
+  (`search_messages_session_as_of` judges sessions as they were at the first page), and a genuine miss stays
+  empty. The search box is a text query, with structured filters for conditions; SQL
   uses native ClickHouse syntax. PostgreSQL websearch operators are superseded by ADR0047.
   Rank is weighted matching-token frequency divided by `1 + log(1 + token_count)`;
   weights are user text 1.0, assistant text 0.4, tool input 0.2 and tool result 0.1.
+  A match in text whose `author` is AGENT counts one fifth of that
+  (`AGENT_RANK_WEIGHT = 0.2`); a SUMMARY, and a message without a recorded author, count in
+  full (ADR 0119).
   Embeddings, when enabled, fuse native cosine neighbors with lexical rank. Ordering is
-  `(rank desc, session_id, seq)`. Candidates are read and filtered on the corpus alone
+  `(rank desc, session_id, seq)`. The cursor carries the time of the newest message the first
+  page matched, and later pages leave out messages with a later time, so no row repeats or is
+  skipped while sessions go on writing (ADR 0119). Candidates are read and filtered on the corpus alone
   (ADR 0098): `search_messages` returns each match's `message_id`, `role`, `kind`,
   `message_time`, `tool_name`, `tool_use_id` and `model`, the internal `search_corpus`
   relation gives every live corpus message for a search without a query and for
@@ -1611,8 +1712,9 @@ Input (`packages/core/schemas/search.ts`):
   (ADR 0090).
 - Empty `query` with filters: one most-recent anchor message per matching session.
 - Output: blocks `{ session_id, title, harness, model, repo_name, branch, user_email, by_teammate,
-started_at, messages: [{ seq, role, kind, tool_name?, tool_use_id?, content, hit,
-truncated, truncated_fields }], truncated_fields }`,
+started_at, last_activity_at, message_count, hits, messages: [{ seq, role, kind, timestamp,
+tool_name?, tool_use_id?, content, hit, truncated, truncated_fields }], truncated_fields }`
+  (`hits` counts the session's matching messages before the per-session cap and paging),
   `cursor` (opaque, query-bound; same in REST and MCP), `truncated_response`, and
   `total: { sessions, hits }`: the distinct sessions and the matching messages of the
   whole query under the caller's visibility, counted over the same filtered candidate
@@ -1625,8 +1727,8 @@ truncated, truncated_fields }], truncated_fields }`,
   null when the page has hits or is a bounded page. Claude Code hands its model the
   structured result, not the text, so the step is a field of the output and the text
   form prints the same sentence as `Next: …` (ADR 0078).
-  `content` is a match-centered excerpt (~300 chars around the first match; tool text
-  300 chars); when it is an excerpt, `content_range` gives its `{start, end, total}` in
+  `content` is an excerpt of about 300 characters: the passage that holds the most distinct
+  query words, inflected forms included (ADR 0119); when it is an excerpt, `content_range` gives its `{start, end, total}` in
   UTF-8 bytes of the full content (the unit `get` cursors use) and the text rendering
   shows `[truncated <start>-<end> of <total>]` after `[hit]` with an ellipsis at each cut
   end, so a mid-message fragment is recognisable and readable on with
@@ -1636,6 +1738,8 @@ truncated, truncated_fields }], truncated_fields }`,
   message tool name and tool identity previews, are bounded to 256 UTF-8 bytes,
   including an ellipsis when shortened. Each object's `truncated_fields` identifies
   shortened metadata. Full stored values remain available through SQL.
+- The `search` tool takes the friendlier input and returns the smaller shape of §8.2
+  (ADR 0113, ADR 0119); REST and the dashboard keep this input and the blocks.
 
 ### 7.3 `get`
 
@@ -1662,20 +1766,16 @@ A bounded message does not end the page: the page continues with the following m
 so a whole session reads as one bounded preview per message, and `next` names the next
 message, or the rest of the last message when the range ends inside it. The rest of one
 message is read with `from` and `to` set to its `seq` and `cursor` set to its
-`content_cursor` (ADR 0061). The text form an agent reads (§8) carries the full header,
-without `organization_id` and `installation_id`, on the first page of a read and one line
-(`session <id> | title | harness | N messages | continued`) on a continuation page (a call
-with a cursor); each message shows its seq, role, kind, timestamp, model, tool fields,
-content, `message_id`, token counts when recorded, `content_cursor` when bounded and
-`truncated_fields` when any. `raw_record_id`, `ingest_batch_id` and the omitted header
-fields stay in the JSON. REST callers may raise `page_bytes` up to the 256 KB page cap, and the
+`content_cursor` (ADR 0061). The text the dashboard copies carries the full header
+without `organization_id` and `installation_id`; a copied message shows its seq, role,
+kind, timestamp, model, tool fields, content, `message_id`, token counts when recorded,
+`content_cursor` when bounded and `truncated_fields` when any. `raw_record_id`,
+`ingest_batch_id` and the omitted header fields stay in the JSON. REST callers may raise `page_bytes` up to the 256 KB page cap, and the
 dashboard reads at that cap (§10). The header is the expensive part of a read (one
 `sessions` scan carrying the row with its parent and child refs, plus the parent and
 root links from control); a REST caller that already holds it passes
 `header=false` and gets `header: null` with the messages, its visibility checked against
-the light session state instead, so a whole transcript computes the header once. The MCP
-tool advertises neither `page_bytes` nor `header` and rejects both, so agents always read
-32 KB pages with the header (ADR 0061). Full file lists, commits, and trees come from SQL.
+the light session state instead, so a whole transcript computes the header once. Full file lists, commits, and trees come from SQL.
 The header includes at most ten visible child references, exact `child_count`, and
 `children_truncated`. `truncated_fields` names any free-text or array fields shortened
 to keep the header within 12 KB; complete values remain queryable through SQL. Header
@@ -1683,6 +1783,9 @@ size must never prevent transcript pagination. Message tool name, tool identity,
 model, and agent identity previews use the same 256-byte metadata bound as search;
 each message includes `truncated_fields`. Oversized metadata must not block content
 pagination, and stable database IDs are never shortened (ADR 0022).
+
+All of this is the REST read. The MCP `get` tool has its own input and output and always
+reads 32 KB pages (§8.2, ADR 0118).
 
 ### 7.4 `sql`
 
@@ -1698,8 +1801,8 @@ pagination, and stable database IDs are never shortened (ADR 0022).
   `schema_functions` describes parameterized search views.
   Both hide embedding capabilities unless available to the current organization.
 - `search_messages(q='words')` returns an uncapped `(session_id, seq, rank, message_id,
-role, kind, message_time, tool_name, tool_use_id, model)` relation over the search corpus
-  (ADR 0098). It composes with ordinary predicates and aggregates; its own columns filter a
+role, kind, message_time, tool_name, tool_use_id, model, author)` relation over the search
+  corpus (ADR 0098). It composes with ordinary predicates and aggregates; its own columns filter a
   match without reading `messages`, and `session_id IN (SELECT session_id FROM
 search_messages(…))` narrows another view to the matched sessions. The schema reference
   (§10) teaches that semi-join and reading a hit's text by literal `session_id` and `seq`,
@@ -1710,21 +1813,39 @@ search_messages(…))` narrows another view to the matched sessions. The schema 
 [[row, col]], duration_ms }`. Native column types and duplicate column order survive.
   Fetch 501 to set `capped`; Int64/UInt64 and decimals retain the driver's lossless
   representation. Decimal constants requiring explicit precision use native string
-  conversion, such as `toDecimal128('1.234567890123456789',18)`. Text cells are cut at
-  2 KB; total output is at most 256 KB. A capped result's text form ends its count line
-  with "Add LIMIT/OFFSET to page." Errors contain a stable code, a safe message and a
+  conversion, such as `toDecimal128('1.234567890123456789',18)`. Every text
+  cell may hold 2 KB; which rows fit the 256 KB response is settled at that length, and
+  what those rows leave over lengthens the cut cells alike, up to the whole budget for a
+  single value (`apps/api/src/services/sql-cells.ts`, ADR 0116). `truncated_cells` lists
+  every cell still cut. A capped result's text form ends its count line
+  with "Add LIMIT/OFFSET to page."
+- A name agents guess for a column that has another name reads as that column (ADR 0116):
+  `created_at` on `sessions` (`started_at`) and on `messages` (`timestamp`),
+  `message_time` on `messages`, `file_path` (`path`) and `operation` (`ops`) on
+  `session_files`. `operation = 'edit'` and `operation IN ('edit', 'write')` ask whether
+  the file's list holds the operation; a selected `operation` is the list. The guard
+  rewrites them in the vetted statement (`packages/core/sql-names.ts`): the result keeps
+  the caller's name, `SELECT *` and `schema_columns` list the real columns only, and a real
+  column or an alias of that name always wins.
+- Errors contain a stable code, a safe message and a
   position, mapped in one place for REST, MCP and dashboard tiles: `SQL_REJECTED` and
   `EMBEDDINGS_DISABLED` from the guard, `SQL_RESULT_TOO_WIDE`, and for a query ClickHouse
-  refused `QUERY_INVALID` (unknown column, table or function, type mismatch, syntax,
-  alias, aggregate and parameter errors; the message names the class of mistake and
-  points to `schema_columns`; `apps/api/src/repositories/sql-guard.ts`). The §7.5 limits
+  refused `QUERY_INVALID` (unknown column or function, type mismatch, syntax,
+  alias, aggregate, regular expression and parameter errors;
+  `apps/api/src/repositories/sql-guard.ts`). An unknown view, function or column is named
+  with the closest real one: `sessions has no column "last_message_at". Closest:
+last_activity_at.`; with none close, the message gives the query that lists them. Any
+  other message names the class of mistake and points to `schema_columns`. The §7.5 limits
   and availability use the read codes every trace read shares
   (`apps/api/src/repositories/read-failure.ts`, below in §7.5): `READ_TIME_LIMIT`,
   `READ_BUSY`, `TRACE_QUERY_UNAVAILABLE` (all 503 with `retry_after`), while a caller's
   own SELECT outgrowing the memory or result limit is its own to narrow: `400
 QUERY_MEMORY_LIMIT` and `400 QUERY_RESULT_LIMIT`.
   `500 QUERY_FAILED` covers an unclassified native error, logged with its cause. Native
-  error numbers never appear as codes, and messages never echo the SQL or its values.
+  error numbers never appear as codes. A message repeats nothing of the SQL but such a
+  name, taken from the parsed statement and never from the native message: letters, digits
+  and underscores, at most 64, and nowhere in the statement next to a quote, so it cannot
+  be a value.
   Native SQL bodies and errors containing values are not logged.
 
 ### 7.5 Security, silently
@@ -1748,15 +1869,16 @@ QUERY_MEMORY_LIMIT` and `400 QUERY_RESULT_LIMIT`.
    `TIMEOUT_EXCEEDED`, or the read budget around it) is `READ_TIME_LIMIT` (retry; narrow
    the time range or filters; for text search run `sql` over `search_messages(q=…)`);
    the memory limit is `READ_MEMORY_LIMIT` and the result limit `READ_RESULT_LIMIT`
-   (narrow the range). A first-page `search` whose read hits the time or memory limit
-   makes one bounded second attempt in a fresh fenced read before failing: the same query
-   and filters over the 50 most recently active matching sessions (one `session_details`
-   scan resolves the set; the array bounds the corpus scan by primary key, ADR 0098),
-   `context` 0, no cursor; its result
-   carries `partial: { sessions_searched }` and the text rendering says what the page
-   covered and how to narrow. The same shape is never retried: the scan cost does not
-   depend on `context` or `limit`, and the fenced budget leaves no room for it.
-   Continuation pages surface the limit they hit and a failing bounded attempt its own (ADR 0074);
+   (narrow the range). A first-page `search` that hits the time or memory limit goes on in
+   the same fenced read (ADR 0119): it picks the sessions the filters and `since` allow, most recently active first but those
+   that started after `until` last, and searches them in batches of 50 doubling to 1,000
+   until its time is spent. One 6.5 second budget covers everything: at most 3.5 seconds for the whole
+   search of a first page, and one second kept for reading the rows. When the batches reach
+   every session and match nothing, the session-level matcher goes over them in the time left.
+   The result carries
+   `partial: { sessions_searched }`, or is complete when the batches reached every session, and
+   the text says what was covered and how to narrow. When not even one batch finishes, and on a
+   continuation page, the search fails with the limit it hit (ADR 0074);
    a PostgreSQL lock or statement timeout, serialization failure,
    deadlock or exhausted pool during the read is `READ_BUSY` (retry); an unreachable,
    cancelled or saturated trace database is `TRACE_QUERY_UNAVAILABLE`. A caller's own
@@ -1922,7 +2044,8 @@ Reads by id are bounded (ADR 0111, ADR 0112). A read that already knows its sess
 nodes) takes them from the parameterized relations `sessions_by_id(session_ids)`,
 `session_details_by_id(session_ids)` and `session_state_by_id(session_ids)`. Each is the SQL
 of the relation it is named after with the ids applied to every scan inside it, so its cost
-follows the ids and not the size of the organization; row policies and visibility are those
+follows the ids and not the size of the organization; `session_summary_by_id(session_ids)`
+is the eight details columns the `get` tool shows, without the joins of the others; row policies and visibility are those
 of the unbounded relation, and both return the same rows for the same sessions. A filter
 of up to 128 ids reaches the control tables as a keyed PostgreSQL read. A header's row,
 parent and children are one such query: the API names the children from control in the
@@ -1933,17 +2056,14 @@ one bounded query. Verification holds 30,000 sessions of five stored revisions e
 a `get`, a tree and a list page succeed as admin and member under the unchanged reader
 limits.
 
-Recall ranking. `GET /api/v1/sessions?recall=true` orders the page for the install hook's
-cache by proven value — `reuse_count` descending, then `started_at` descending, `session_id`
-breaking ties — overriding `sort`/`order`. It is one ranking scan of `api_ro.sessions` under the
-reader fence, scoped by `filters` (the hook passes `{repo_name}`), `roots_only` and
-`automated` (the hook passes `exclude`) like any list call, with totals from the same window aggregates and a cursor bound to the mode. In
-recall mode each item also carries `files`: up to three representative paths the session
-touched — files it changed ranked ahead of read-only, then alphabetical — from one bounded
-scan of `api_ro.session_files` over the page's own session ids (empty when none); the field is
-absent for an ordinary list, which keeps its single scan. The at-a-glance value fields —
-`reuse_count`, `by_teammate`, `message_count`, `end_reason` — are the session header's own
-(R-GET-04, R-GET-08); recall only fixes order and adds the files sample.
+Recall mode. `GET /api/v1/sessions?recall=true` is the same list, order, totals and cursor,
+whose items also carry what the install hook's recall index (§6.2) needs beside the header:
+`user_name` and `harness_session_id`, columns of the row the page already reads, and
+`files`, up to 40 repository-relative paths the session touched, files it changed ranked
+ahead of read-only ones, then alphabetical (empty when none). The files come from one
+bounded scan of `api_ro.session_files` over the page's own session ids. Each item also
+carries `pull_requests`, the 50 most recently linked, so the hook can match the pull request
+at hand. An ordinary list carries none of the four and keeps its single scan.
 
 `agentcommons_search_calls` and `reuses_made` are the reading side of the stored reads
 (§10, ADR 0060): per session, the `search` and `sql` calls credited to it while it was
@@ -2061,7 +2181,7 @@ error name and code, since their messages can contain SQL text and query values.
 ### 8.2 Catalog: static, permission-filtered
 
 The default catalog is the read tools and nothing else. User tools (`sessions:read`):
-`search`, `get`, `sql`, exactly as §7.2–7.4; discovery of views and columns is
+`search`, `get`, `sql`, over the operations of §7.2–7.4; discovery of views and columns is
 `schema_columns` via `sql`, so no further tool is needed to write a query. The organization
 dashboard tools `dashboard_list`, `dashboard_get`, `dashboard_render`, `dashboard_save` and
 `dashboard_delete` (§10) form the `dashboards` tool group, listed only for keys whose
@@ -2091,8 +2211,8 @@ No data-derived schema content. The `sql` description lists the
 views by name with one line each and the discovery query; it does not enumerate every
 column. Every `search` filter carries its one-line meaning in the advertised input schema,
 and the `search` description says how filters combine and gives one example call using the
-files filters (`file_prefix` with `file_operation`); the `get` description names what the
-header and messages carry and how to continue with `next`. The catalog advertises the
+files filters (`file_prefix` with `file_operation`); the `get` description says how to
+outline a session, read messages whole and continue with `next`. The catalog advertises the
 compact `searchToolInputSchema`, whose `where` item is one object (`field`, `op`, `path`,
 `value`) with the operator meanings on `op`, instead of the four-variant union; calls are
 still parsed with the strict `searchInputSchema`, and a unit test proves every condition the
@@ -2117,6 +2237,69 @@ stays under 1,200 bytes. Claude Code 2.1.266 hands the model a tool
 result's `structuredContent` JSON, not its text rendering (Appendix A), so the text form
 serves other clients and people; guidance for the agent belongs in the descriptions and
 the hint, not in result text.
+
+`search` gives an agent its own result, not the REST blocks (ADR 0113): the same JSON as
+`structuredContent` and as the text. `complete` comes first; a search that ran out of time
+or memory has `complete: false`, no `total_sessions`, and a `note` saying how many sessions
+it covered, between which days, and how to narrow it.
+
+Each entry of `results` is one piece of work (ADR 0119): a session, its subagent runs and its
+copies share a row. It has `title`, `user_email`, `active` (first and last UTC day),
+`message_count`, `branch`, its best `match` (`seq`, `at`, `role`, `author` for USER text,
+`tool_name`, `excerpt`) and `session_id`, the session that holds the match, with
+`root_session_id` when that is a run of another session and `copies_hidden` when copies were
+merged. `total_sessions`, `limit` and `cursor` count rows. When `filters.session_id` names the
+sessions, `limit` counts matches, `cursor` pages through all of them, and each entry
+carries `matches` in `seq` order and `total_matches`. A match carries `offset` only when `get`
+would return its message in parts. `link` is the one address pattern for every match, on the
+deployment's `PUBLIC_URL`. Fields without a value are left out. The tool does not take
+`context`; `get` reads the messages around a match.
+
+The tool also reads what an agent naturally writes. `since` and `until` accept a plain date,
+meaning that UTC day, all of it included. `user_email` accepts a first or full name; no match is
+`400 UNKNOWN_MEMBER` and several `400 AMBIGUOUS_MEMBER`, naming the candidates the caller may
+see. `role` accepts `PERSON`, text a person typed (`author = 'PERSON'`, or the shared guess for
+a session projected before authors were stored); `hidden.messages_not_by_person` counts the
+USER matches it left out.
+
+An empty `query` lists the work with messages in the dates asked for, latest first, 20 a page.
+There `active` and `message_count` cover only the messages the filters match, and `started`
+is given when the session began on an earlier day. Subagent runs and sessions without a model
+reply are left out and counted in `hidden` (`subagent_runs`, `empty_sessions`).
+`include_subagents: true` lists the runs, and with `filters.session_id` only the runs of those sessions (not their forks; the newest 3,000). On a first page,
+`active_on_this_machine` gives up to five other root sessions active now on the installation the
+key belongs to, as `title` and `session_id`.
+
+`get` gives an agent its own input and result too (ADR 0118), again the same JSON as
+`structuredContent` and as the text.
+
+- `session_id` is a full id, its first 13 characters, or a dashboard link. A link's `#seq`
+  is where reading starts unless the call gives `from`, `to` or `seqs`, and its `?child=` run
+  is the session when present. A prefix resolves among the sessions the caller can browse;
+  one that names several answers `400 SESSION_AMBIGUOUS` and lists them. A session the
+  caller cannot see answers as one that does not exist.
+- A call chooses messages by `from`/`to`, `role`, `kinds`, `last` (applied after the others)
+  and `preview_chars` (the first N characters of each message, at most 4,000), or names up to
+  100 by `seqs`. `role` returns `TEXT` unless `kinds` is set. Calls that mix the two ways or
+  contradict themselves are refused with what to change.
+- `role: "PERSON"` returns only what a person typed, by the stored author (ADR 0114) or, in a
+  session without stored authors, by the shared best guess, which `note` says. `hidden` names
+  the `USER` text messages left out between the page's start and end: the first 50, with
+  `hidden_count` when there are more. One read considers 2,000 `USER` text messages.
+- The result is `session` on the first page (`session_id`, `title`, `user_email`, `active`,
+  `message_count`, `child_count`, `branch`), `details` (the whole §7.3 header) on the first
+  page when asked, `note`, `hidden`, `link` (the address pattern of this session's messages),
+  `messages` (`seq`, `at`, `role`, `author`, `kind`, `tool_name`, `tool_use_id`, `content`,
+  `length`) and `next` (`seq`, `offset`, and after `last` the `to` it ends at, so that messages
+  written meanwhile stay out). Fields without a value are left out, as are `kind` for `TEXT`, `role`
+  when the call named it, and `author` for a person's message.
+- A page is at most 32 KB of JSON. Messages are whole when all those selected fit. When they
+  do not, one over 8 KB is cut to its first 8 KB and carries `length`, its full size in
+  characters, unless it is the last selected or named in `seqs`. A message that does not fit
+  in the rest of the page starts the next one; only a message longer than a page is split,
+  and `next` continues inside it.
+- Filters and `last` run on message metadata; only the text of the page's messages is read,
+  and previews are cut in ClickHouse.
 
 Search, get, SQL and administrative history descriptions open with this governing sentence:
 _"Use this to check whether earlier sessions already worked on what your task names, and
@@ -2207,11 +2390,10 @@ server, tell the user once that the AgentCommons install is missing and continue
 it.
 ```
 
-The recall hint (§6.2) is the fourth surface, from the capture hook: a distilled session overview
-ranked by reuse and teammate authorship at session start, the sessions
-matching a prompt when there are any, the count nudge every 25 prompts otherwise, and a
-repair notice instead of all of these when the harness has no usable `agentcommons`
-registration. Before an edit to a file a prior session touched, the hook adds one line naming that session (§6.2).
+The recall hint (§6.2) is the fourth surface, from the capture hook: one line at session
+start that earlier sessions exist, then the sessions that worked on exactly the pull request,
+branch or file a prompt names or an edit is about to change, and a repair notice instead of
+all of these when the harness has no usable `agentcommons` registration.
 
 ### 8.4 Client configuration
 
@@ -2891,7 +3073,7 @@ investigation, and the UI never invents a spawning link the harness did not reco
 where it sits (under its call or in the section), loads the child's pages until `seq` is
 present and selects that message; the plain `#<seq>` hash keeps selecting the root's own
 message. Search hits and `get` child refs carry `root_session_id` and
-`parent_tool_use_id`, and the `get` text header lists each child with `spawned_by`, so
+`parent_tool_use_id`, and the copied header text lists each child with `spawned_by`, so
 a reader or an agent places a child under its call without another call. The sessions
 list always sends `roots_only` and has no control to list child runs as rows: they are read
 inside their root. Its Subagents column shows `child_count`.
@@ -2922,13 +3104,13 @@ not the Sessions list keep every session: the Install page's arrival check lists
 the machine just sent, Moderation lists every control row (§9.5), search and the Messages
 view are unchanged, and the shipped dashboard tiles still count automated root sessions;
 a tile author filters with `automation IS NULL` on `sessions`. The install hook's recall
-cache asks for `automated=exclude` (§6.2).
+index asks for `automated=exclude` (§6.2).
 Beside the list controls it shows the response's `total.sessions` and `total.messages`
 ("128 sessions · 4,210 messages"), and the Messages view heads its results with
 `total.hits` in `total.sessions` ("12 hits in 4 sessions"); both are server counts over
 everything the current filters or words match under the caller's visibility, never a
 count of the rows on the page.
-The `get` text header ends with a `subagent_runs` line naming the child sessions so an
+The copied header text ends with a `subagent_runs` line naming the child sessions so an
 agent can follow them; a **Reused by** panel listing every later session that read this one
 through `get` (session, user, harness, when) and a "Reused from" list of the sessions this
 one read; a Raw tab paging the redacted raw records; a **Download CSV** action beside the
@@ -3146,11 +3328,22 @@ backfill named for the rule (`session_reads_v2`) clears each organization's rows
 derives them again from retained audit history once, then records its completion.
 The attribution relation is parameterized by the audit ids it credits
 (`attributed_reads(audit_ids=…)`, ADR 0099) and derives windows for those reads alone: from
-the receipts of sessions on a read's installation that were active within a day of the
-window that could admit it (six hours before the earliest read to ten minutes after the
-latest). A flush therefore reads in proportion to its batch's installations and time
-span, never to the organization's receipt history, and the backfill attributes history a
-flush-sized page of attributable audit events at a time through the same relation.
+sessions on a read's installation that were active within a day of the window that could
+admit it (six hours before the earliest read to ten minutes after the latest). Of their
+receipts it reads the lifecycle receipts and those sent in a clock hour in which a window
+admitting some read of the batch could have opened, each once (ADR 0115). A flush therefore
+reads in proportion to its batch, never to the organization's receipt history or to how
+long a session has run, and the backfill attributes history a page of attributable audit
+events at a time through the same relation. Among equally near sessions the lowest id is
+credited. An attribution query that hits a reader limit (§7.5) is split, down to single
+reads. A single read that still hits it is projected without attribution, named with the
+limit in the `audit.projection` audit detail and reported to the server log; the rest of the
+batch goes on, up to 100 such reads in a flush. The backfill names them in an audit row per
+page. Any other failure, or a database that no longer answers a trivial read, retries the
+whole batch, of which no attribution was stored. A flush starts attribution queries for 15
+seconds, and after that until one read is settled, and leaves the reads it did not reach
+queued; its transaction allows 54, enough for a page, a tenth of it, a single read and the
+trivial read each to take the longest a read can.
 Native row policies on the table require the caller's organization, audit retention, and a
 published, unpurged, caller-visible source and target, so both reading and read sessions
 must be caller-visible and nonpurged. Only
@@ -3862,7 +4055,7 @@ field and message was compared with the native JSONL). Facts the adapter relies 
   `git rev-parse --abbrev-ref HEAD` and reads `HEAD` when detached; the adapter treats
   that as no branch so the uploader's `symbolic-ref` result (null) stands.
 - Record types seen in real transcripts beyond §5.4 (all raw-only): `mode`,
-  `permission-mode`, `pr-link`, `file-history-snapshot`, `file-history-delta`,
+  `permission-mode`, `file-history-snapshot`, `file-history-delta`,
   `agent-name`, `cost-state`. `system.subtype` values: `turn_duration`,
   `away_summary`, `stop_hook_summary`, `compact_boundary`, `local_command`,
   `informational`, `model_refusal_fallback`. Content block type `fallback` (model
@@ -4115,7 +4308,7 @@ the documented stdin (`session_id, transcript_path, cwd, hook_event_name, source
 model's only reply was the injected sentinel, the transcript stored a `hook_success`
 attachment with the stdout and a `hook_additional_context` attachment rendered as
 `<system-reminder>SessionStart hook additional context: …</system-reminder>`, and the
-user's configuration was untouched; the shim's session overview rides on this. Gemini CLI
+user's configuration was untouched; the shim's start line rides on this. Gemini CLI
 0.35.3's bundled `docs/hooks/reference.md` documents `hookSpecificOutput.additionalContext`
 on `SessionStart` ("Interactive: injected as the first turn in history. Non-interactive:
 prepended to the user's prompt"); implemented against the documented contract,
@@ -4265,13 +4458,13 @@ the byte budgets of §8.2.
 [
   {
     "name": "search",
-    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one piece of work, a session with its subagents and copies, and its best match; open it with get at that seq. An empty query lists sessions instead: who did what on which days. complete: false means the search stopped early. Filters must all hold: user_email and since narrow to who and when; file_prefix with file_operation selects sessions that touched a file; role PERSON is what people typed. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "query": {
           "type": "string",
-          "description": "Words to find; every word must appear (English stems match). May be empty when a filter is given"
+          "description": "Words to find; every word must appear (English stems match). Empty lists the sessions with messages the filters match, latest first"
         },
         "filters": {
           "default": {},
@@ -4313,24 +4506,24 @@ the byte budgets of §8.2.
               ]
             },
             "user_email": {
-              "description": "Sessions run by these members (exact email)",
+              "description": "Sessions run by these members: email or first name",
               "anyOf": [
                 {
                   "type": "string",
-                  "format": "email"
+                  "minLength": 1
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "format": "email"
+                    "minLength": 1
                   }
                 }
               ]
             },
             "ingest_api_key_id": {
-              "description": "Sessions uploaded with these ingest API keys (key id, exact); the Install page uses it to show one machine's sessions",
+              "description": "Sessions uploaded with these ingest API keys (key id, exact)",
               "anyOf": [
                 {
                   "type": "string",
@@ -4398,18 +4591,30 @@ the byte budgets of §8.2.
               ]
             },
             "role": {
-              "description": "Messages with these roles",
+              "description": "Messages with these roles; PERSON is what someone typed, USER also what agents and the harness sent",
               "anyOf": [
                 {
                   "type": "string",
-                  "enum": ["USER", "ASSISTANT", "TOOL_RESULT", "SYSTEM"]
+                  "enum": [
+                    "USER",
+                    "ASSISTANT",
+                    "TOOL_RESULT",
+                    "SYSTEM",
+                    "PERSON"
+                  ]
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "enum": ["USER", "ASSISTANT", "TOOL_RESULT", "SYSTEM"]
+                    "enum": [
+                      "USER",
+                      "ASSISTANT",
+                      "TOOL_RESULT",
+                      "SYSTEM",
+                      "PERSON"
+                    ]
                   }
                 }
               ]
@@ -4432,41 +4637,37 @@ the byte budgets of §8.2.
               ]
             },
             "since": {
-              "description": "Messages at or after this UTC time (inclusive)",
+              "description": "Messages from this UTC date (2026-08-01) or time (2026-08-01T09:00:00Z) on",
               "anyOf": [
                 {
-                  "type": "string",
-                  "format": "date-time"
+                  "type": "string"
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   }
                 }
               ]
             },
             "until": {
-              "description": "Messages before this UTC time (exclusive)",
+              "description": "Messages to the end of this UTC date, or before this time",
               "anyOf": [
                 {
-                  "type": "string",
-                  "format": "date-time"
+                  "type": "string"
                 },
                 {
                   "minItems": 1,
                   "type": "array",
                   "items": {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   }
                 }
               ]
             },
             "where": {
-              "description": "Up to 10 extra conditions that must all hold, on a message field (tool_name, tool_use_id, content, role, kind, model, or a JSON path inside tool_input) or a session field (harness, title, repo_name, branch, user_email, status)",
+              "description": "Up to 10 extra conditions that must all hold, on a message or its session",
               "minItems": 1,
               "maxItems": 10,
               "type": "array",
@@ -4495,10 +4696,10 @@ the byte budgets of §8.2.
                   "op": {
                     "type": "string",
                     "enum": ["eq", "contains", "starts_with", "exists"],
-                    "description": "eq: exact, case-sensitive, null matches missing; contains and starts_with: literal, case-insensitive; exists: non-null, takes no value"
+                    "description": "eq is exact and null matches missing; contains and starts_with are literal and ignore case; exists takes no value"
                   },
                   "path": {
-                    "description": "JSON keys or array positions inside tool_input; only with field tool_input",
+                    "description": "JSON keys or array positions, only with field tool_input",
                     "type": "array",
                     "items": {
                       "type": "string"
@@ -4530,16 +4731,12 @@ the byte budgets of §8.2.
           },
           "additionalProperties": false
         },
-        "context": {
-          "default": 1,
-          "description": "Neighbouring messages either side of each hit, skipping thinking and META records",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 3
+        "include_subagents": {
+          "description": "Empty query only: list subagent runs too, or only the runs of filters.session_id",
+          "type": "boolean"
         },
         "limit": {
-          "default": 5,
-          "description": "Hit messages per page; at most 3 hits per session",
+          "description": "Results per page; 20 by default for an empty query",
           "type": "integer",
           "minimum": 1,
           "maximum": 50
@@ -4569,52 +4766,21 @@ the byte budgets of §8.2.
   },
   {
     "name": "get",
-    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit: a header (who ran it, harness, model, repository, branch, start, end, status, message, tool call, token, file, commit and reuse counts, tools_used, root_session_id, parent and child sessions) and its messages in seq order with role, kind, tool_name, tool_use_id and content. Each child ref carries parent_tool_use_id, the tool_use_id of the TOOL_USE message here that spawned it (null when unrecorded), so a subagent run reads in place under its call. Bound a range with from/to; when next is not null, pass it as cursor. Example, the first 40 messages: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"from\":0,\"to\":40}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit, and read its messages in seq order. Outline it with preview_chars, then read messages whole with seqs. role: \"PERSON\" is what someone typed; role: \"ASSISTANT\" with last: 1 is the final answer; from and to bound a range, such as around a hit's seq. When a page does not hold every message, long ones are cut and carry length, their full size. next, when present, is the cursor of the following page. Cite link with the seq you used. Example, what the person asked for: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"role\":\"PERSON\",\"preview_chars\":200}.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "from": {
-          "description": "First message seq to return (inclusive)",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
+        "session_id": {
+          "type": "string",
+          "description": "Full id, its first 13 characters, or a dashboard link; a link's #seq is where reading starts"
         },
-        "to": {
-          "description": "Last message seq to return (inclusive)",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "cursor": {
-          "description": "The next value of a previous page; omit to start at from",
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "seq": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991,
-                  "description": "Message position (seq) to continue from"
-                },
-                "offset": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991,
-                  "description": "Byte offset inside that message's content"
-                }
-              },
-              "required": ["seq", "offset"],
-              "additionalProperties": false,
-              "description": "Position inside a session's messages for continuing a read"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "role": {
+          "description": "One role, TEXT only unless kinds is set. PERSON: only what someone typed, without the notifications, reminders and agent prompts USER also holds",
+          "type": "string",
+          "enum": ["PERSON", "USER", "ASSISTANT"]
         },
         "kinds": {
-          "description": "Message kinds to return, in seq order. Left out: META, the harness's housekeeping records (tool listings, skill listings, reminders); list it to read them. Default TEXT, THINKING, TOOL_USE, TOOL_RESULT",
+          "description": "Default TEXT, THINKING, TOOL_USE, TOOL_RESULT, or TEXT with role. META is harness housekeeping",
           "minItems": 1,
           "type": "array",
           "items": {
@@ -4622,10 +4788,76 @@ the byte budgets of §8.2.
             "enum": ["TEXT", "THINKING", "TOOL_USE", "TOOL_RESULT", "META"]
           }
         },
-        "session_id": {
-          "type": "string",
-          "format": "uuid",
-          "description": "Session to read, from a search result or the sessions view"
+        "from": {
+          "description": "First seq",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "to": {
+          "description": "Last seq, inclusive",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "last": {
+          "description": "Only the last N messages, after the other filters",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "preview_chars": {
+          "description": "First N characters of each message, with its full length",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4000
+        },
+        "seqs": {
+          "description": "These messages, whole; use instead of a range and filters",
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "details": {
+          "description": "Also send every session field: harness, model, repository, commits, tools_used, counts, parent and children",
+          "type": "boolean"
+        },
+        "cursor": {
+          "description": "next of the previous page; repeat the other arguments",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                },
+                "offset": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Byte offset inside that message's content"
+                },
+                "to": {
+                  "description": "Where a read with last ends",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
+                }
+              },
+              "required": ["seq", "offset"],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["session_id"],
@@ -5057,40 +5289,58 @@ the complete schemas are the route's in the OpenAPI document.
 | `admin_tool_policy_set`             | Replace the organization's tool and command policy.                                        | `enabled`, `rules`                                                                      |
 | `admin_tool_policy_violations_list` | List recorded tool-policy violations: session, rule, decision, severity and time.          | `limit`, `cursor`, `sort`, `order`, `filters`                                           |
 
-`search` text rendering; structuredContent contains the corresponding schema-validated fixture value.
+`search` result, the same JSON in the text and in structuredContent (ADR 0113), indented here.
 
-```text
-1 hit in 1 session
-
-session_id: 00000000-0000-4000-8000-000000000001 | Investigate the transport session index
-repo_name: github.com/rek7/agentcommons | branch: main | user_email: transport-primary@example.com
-harness: CLAUDE_CODE | model: null | started_at: 2026-09-07T01:00:00.000Z
-seq 0 USER TEXT [hit]
-Investigate the transport session index
+```json
+{
+  "complete": true,
+  "total_sessions": 1,
+  "note": "Times are UTC.",
+  "link": "http://localhost:3000/app/sessions/{session_id}#{seq}",
+  "results": [
+    {
+      "title": "Investigate the transport session index",
+      "user_email": "transport-primary@example.com",
+      "active": "2026-09-07",
+      "message_count": 1,
+      "branch": "main",
+      "match": {
+        "seq": 0,
+        "at": "2026-09-07 01:00",
+        "role": "USER",
+        "author": "PERSON",
+        "excerpt": "Investigate the transport session index"
+      },
+      "session_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ]
+}
 ```
 
-`get` text rendering; structuredContent contains the corresponding schema-validated fixture value.
+`get` result, the same JSON in the text and in structuredContent (ADR 0118), indented here.
 
-```text
-session_id: 00000000-0000-4000-8000-000000000001 | title: Investigate the transport session index | harness: CLAUDE_CODE
-harness_version: null | entrypoint: null | model: null
-models_used: [] | user_email: transport-primary@example.com | installation_hostname: transport-fixture
-repo_name: github.com/rek7/agentcommons | repo_url: github.com/rek7/agentcommons | branch: main
-observed_branches: ["main"] | cwd_relative: . | start_commit: abc123
-end_commit: null | started_at: 2026-09-07T01:00:00.000Z | ended_at: null
-status: ACTIVE | visibility: PUBLIC | purged_at: null
-end_reason: null | message_count: 1 | tool_call_count: 0
-input_tokens: 0 | output_tokens: 0 | tools_used: []
-file_count: 0 | observed_commit_count: 0 | observed_branch_count: 1
-reuse_count: 0 | agentcommons_search_calls: 0 | reuses_made: 0
-agent_type: null | automation: null | parent_session_id: null
-parent_relation: null | parent_tool_use_id: null | parent: null
-children: [] | child_count: 0 | children_truncated: false
-truncated_fields: [] | root_session_id: 00000000-0000-4000-8000-000000000001
-
-seq 0 USER TEXT timestamp=2026-09-07T01:00:00.000Z model=null
-Investigate the transport session index
-message_id: 00000000-0000-4000-8000-000000000003
+```json
+{
+  "session": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "title": "Investigate the transport session index",
+    "user_email": "transport-primary@example.com",
+    "active": "2026-09-07",
+    "message_count": 1,
+    "child_count": 0,
+    "branch": "main"
+  },
+  "note": "Times are UTC.",
+  "link": "http://localhost:3000/app/sessions/00000000-0000-4000-8000-000000000001#{seq}",
+  "messages": [
+    {
+      "seq": 0,
+      "at": "2026-09-07 01:00",
+      "role": "USER",
+      "content": "Investigate the transport session index"
+    }
+  ]
+}
 ```
 
 `sql` text rendering; structuredContent contains the corresponding schema-validated fixture value.

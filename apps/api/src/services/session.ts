@@ -12,6 +12,8 @@ import {
   messageSchema,
   paginationSchema,
   rawOutputSchema,
+  RECALL_PULL_REQUESTS,
+  recallFilesPerSession,
   responseBytes,
   sessionsInputSchema,
   sessionsOutputSchema,
@@ -27,6 +29,7 @@ import {
   sessionReuseOutputSchema,
   reusePagePositionSchema,
   sessionIdSchema,
+  type agentGetInputSchema,
   type CallerContext,
   type ContentCursor,
   type GetOutput,
@@ -35,12 +38,6 @@ import {
   type SessionHeader,
 } from "@agentcommons/core";
 import type { TraceReadClient } from "@agentcommons/traces";
-import {
-  formatGet,
-  formatMessage,
-  formatSessionHeader,
-  formatSessionLine,
-} from "@agentcommons/core/format";
 import { hasAdminAuthority } from "@agentcommons/db";
 import { z } from "zod";
 import {
@@ -61,11 +58,11 @@ import {
   messageText,
   readMessagePayloads,
 } from "../repositories/message-payload.js";
+import { readAgentPage } from "./agent-get.js";
 import { ServiceError, type ServiceContext } from "./context.js";
 import {
   boundedPage,
   compactMetadata,
-  fitsToolBudget,
   offsetPage,
   pickSchema,
   wireRow,
@@ -130,64 +127,35 @@ const CATALOG_TEXT_FIELDS = [
   "repo_url",
 ];
 
-/**
- * Running JSON and text sizes of one get page, mirroring how `formatGet` joins the header,
- * messages and `next` with blank lines, so each candidate message costs one serialization
- * instead of re-rendering the whole page.
- */
+/** The running JSON size of one page, so each candidate message costs one serialization. */
 class GetPageBudget {
-  private json: number;
-  private text: number;
+  private bytes: number;
   private count = 0;
   constructor(
     header: SessionHeader | null,
     private readonly limit: number,
-    continuation: boolean,
   ) {
-    this.json =
+    this.bytes =
       jsonByteLength({ header, messages: [], next: null }) -
       jsonByteLength(null);
-    this.text = header
-      ? Buffer.byteLength(
-          continuation
-            ? formatSessionLine(header)
-            : formatSessionHeader(header),
-        )
-      : 0;
   }
   private cost(message: Message) {
-    return {
-      json: jsonByteLength(message) + (this.count ? 1 : 0),
-      text: 2 + Buffer.byteLength(formatMessage(message)),
-    };
+    return jsonByteLength(message) + (this.count ? 1 : 0);
   }
   fits(message: Message, next: ContentCursor | null): boolean {
-    const added = this.cost(message);
-    const tail =
-      next === null
-        ? { json: jsonByteLength(null), text: 0 }
-        : {
-            json: jsonByteLength(next),
-            text: 2 + Buffer.byteLength(`next: ${JSON.stringify(next)}`),
-          };
-    return (
-      this.json + added.json + tail.json <= this.limit &&
-      this.text + added.text + tail.text <= this.limit
-    );
+    return this.bytes + this.cost(message) + jsonByteLength(next) <= this.limit;
   }
   add(message: Message): void {
-    const added = this.cost(message);
-    this.json += added.json;
-    this.text += added.text;
+    this.bytes += this.cost(message);
     this.count++;
   }
 }
 /**
- * Up to 3 representative file paths per session for the recall preview (§7.6): one bounded
- * scan of `session_files` over the page's own ids, run on the list's own reader connection
- * under its fence. A file the session changed (a write, edit or delete `op`) ranks ahead of
- * one it only read, then paths sort so the sample is a stable, useful glance across pages.
- * Paths are already repository-relative (`repositoryPath`), so the hook can match them.
+ * The file paths of a recall list's sessions (§7.6): one bounded scan of `session_files`
+ * over the page's own ids, run on the list's own reader connection under its fence. A file
+ * the session changed (a write, edit or delete `op`) ranks ahead of one it only read, then
+ * paths sort, so what a long session leaves out is stable. Paths are already
+ * repository-relative (`repositoryPath`), so the hook can match them.
  */
 async function recallFiles(
   client: TraceReadClient,
@@ -196,7 +164,7 @@ async function recallFiles(
   if (!ids.length) return new Map();
   const params = new Parameters();
   const result = await client.query(
-    `SELECT session_id,arraySlice(arrayMap(pair->pair.2,arraySort(pair->(pair.1,pair.2),groupArray((if(hasAny(ops,['write','edit','delete']),0,1),path)))),1,3) AS files FROM api_ro.session_files WHERE session_id IN ${params.add(ids, "Array(UUID)")} GROUP BY session_id`,
+    `SELECT session_id,arraySlice(arrayMap(pair->pair.2,arraySort(pair->(pair.1,pair.2),groupArray((if(hasAny(ops,['write','edit','delete']),0,1),path)))),1,${params.add(recallFilesPerSession)}) AS files FROM api_ro.session_files WHERE session_id IN ${params.add(ids, "Array(UUID)")} GROUP BY session_id`,
     params.values,
   );
   return new Map(
@@ -301,6 +269,38 @@ export class SessionService {
   }
 
   /**
+   * The `get` tool's read (ADR 0118): the same audited action as `get`, with the agent's
+   * own input and output. The audit names the session the reference resolved to.
+   */
+  getForAgent(
+    context: ServiceContext,
+    input: z.input<typeof agentGetInputSchema>,
+    publicUrl: string,
+  ) {
+    let sessionId: string | null = null;
+    return readOperation(
+      this.dependencies.audit,
+      context,
+      { action: "get", resourceType: "session", detail: input },
+      (caller) =>
+        this.dependencies.readers.read(caller, async (client) => {
+          const page = await readAgentPage(client, caller, input, publicUrl);
+          sessionId = page.sessionId;
+          return page.output;
+        }),
+      {
+        describeResult: (result) => ({
+          session_id: sessionId,
+          header: result.session !== undefined,
+          message_count: result.messages.length,
+          next: result.next ?? null,
+        }),
+        describeResources: () => (sessionId === null ? [] : [sessionId]),
+      },
+    );
+  }
+
+  /**
    * One `get` page as a fenced read produces it, with no audit of its own: the header
    * (unless `header` is false), the messages that fit `page_bytes` in seq order, and the
    * `next` cursor. `get` wraps it in one audited read; the CSV export reads every page of
@@ -338,17 +338,13 @@ export class SessionService {
       ),
     ]);
     const output: GetOutput = { header, messages: [], next: null };
-    if (header && !fitsToolBudget(output, formatGet))
+    if (header && jsonByteLength(output) > responseBytes.read)
       throw new ServiceError(
         413,
         "SESSION_HEADER_TOO_LARGE",
         "The session header exceeds the response limit. Use SQL to select the fields you need.",
       );
-    const budget = new GetPageBudget(
-      header,
-      request.page_bytes,
-      request.cursor !== null && request.cursor !== undefined,
-    );
+    const budget = new GetPageBudget(header, request.page_bytes);
     // Fetch only a prefix that can contribute to this bounded page. One large
     // first message remains readable through the existing lossless byte cursor.
     // A row costs the slice the page will carry, not its whole payload, so a page
@@ -397,7 +393,7 @@ export class SessionService {
       );
       let item: Message | null = null;
       // JSON escaping and the header affect the remaining byte budget. Reduce the
-      // content slice until both representations fit, preserving character boundaries.
+      // content slice until the page fits, preserving character boundaries.
       const sliceBytes = contentSliceBytes(
         request.page_bytes,
         messageKindSchema.parse(message.kind),
@@ -491,7 +487,7 @@ export class SessionService {
           caller,
           async (client) => ({
             first: await this.readPage(caller, client, request),
-            descendantIds: await sessionDescendants(client, caller, rootId),
+            descendantIds: await sessionDescendants(client, caller, [rootId]),
           }),
         );
         return {
@@ -700,12 +696,8 @@ export class SessionService {
               // The totals are window aggregates of the page's own scan: the same
               // predicate, fence and row policies, evaluated before the window is cut.
               const totalParameters = { ...params.values };
-              // Recall (§7.6) ranks the page by proven value — reuse_count desc, then
-              // started_at desc — for the install hook's cache; every other caller keeps the
-              // requested sort. session_id breaks ties either way so the ordering is total.
-              const orderBy = request.recall
-                ? "s.reuse_count DESC,s.started_at DESC,s.session_id"
-                : `s.${sort} ${request.order} NULLS LAST,s.session_id`;
+              // session_id breaks ties, so the ordering is total.
+              const orderBy = `s.${sort} ${request.order} NULLS LAST,s.session_id`;
               // The page is chosen by a scan that carries only the session id, the totals
               // and whatever the predicate and sort name, so the wide header columns of
               // the organization's other sessions are never read; the rows of the chosen
@@ -737,15 +729,12 @@ export class SessionService {
                 messages: Number(counts?.messages ?? 0),
               });
               // A row the first scan ranked is in the bounded read under the same fence.
-              const sessions = await sessionPageById(client, caller, pageIds);
-              // Recall mode attaches a compact files preview: one bounded scan of
-              // session_files over the page's own ids, so the ordinary list path is untouched.
-              const files = request.recall
-                ? await recallFiles(
-                    client,
-                    sessions.map(({ row }) => String(row.session_id)),
-                  )
-                : null;
+              // Recall mode attaches the page's files with one bounded scan of
+              // session_files; the ordinary list does without it.
+              const [sessions, files] = await Promise.all([
+                sessionPageById(client, caller, pageIds),
+                request.recall ? recallFiles(client, pageIds) : null,
+              ]);
               return sessions.map(({ row, header }) => ({
                 ...header,
                 duration_seconds:
@@ -754,7 +743,15 @@ export class SessionService {
                     : Number(row.duration_seconds),
                 last_activity_at: wireValue(row.last_activity_at),
                 ...(files
-                  ? { files: files.get(String(row.session_id)) ?? [] }
+                  ? {
+                      user_name: String(row.user_name),
+                      harness_session_id: String(row.harness_session_id),
+                      files: files.get(String(row.session_id)) ?? [],
+                      pull_requests: z
+                        .array(z.string())
+                        .parse(row.pull_requests)
+                        .slice(-RECALL_PULL_REQUESTS),
+                    }
                   : {}),
               }));
             }),

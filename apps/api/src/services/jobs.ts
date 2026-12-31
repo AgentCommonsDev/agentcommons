@@ -5,12 +5,10 @@ import {
   RESCAN_JOB_BUDGET_MS,
   traceRescanPayloadSchema,
 } from "./trace-rescan.js";
-import { setImmediate } from "node:timers/promises";
-import {
-  AUDIT_PROJECTION_BATCH,
-  type TraceAuditProjectionService,
-} from "./trace-audit-projection.js";
+import type { TraceAuditProjectionService } from "./trace-audit-projection.js";
 import type { TraceProjectionService } from "./trace-projection.js";
+import { queueRevision } from "./trace-outbox.js";
+import type { TraceRebuildService } from "./trace-rebuild.js";
 import type { BillingMeterService } from "./billing-meter.js";
 import { organizationEmbeddingSetting } from "../embeddings/settings.js";
 import PgBoss from "pg-boss";
@@ -75,6 +73,13 @@ const catchupJobSchema = z.strictObject({ organizationId: z.string().min(1) });
 const PRERENDER_WINDOW_DAYS = 7;
 /** Cache scopes pre-rendered per organization and run, most recently active first. */
 const PRERENDER_SCOPES_PER_ORGANIZATION = 20;
+/**
+ * How long one audit projection job keeps flushing. It ends, with its last flush, before the
+ * job expires: an expired handler would go on beside the next tick's. A longer backlog
+ * continues in the tick that queued meanwhile.
+ */
+const TRACE_AUDIT_DRAIN_MS = 120_000;
+const TRACE_AUDIT_EXPIRE_SECONDS = 200;
 interface Dependencies {
   prisma: PrismaClient;
   audit: AuditService;
@@ -87,6 +92,7 @@ interface Dependencies {
   /** When present, saved dashboards are pre-rendered hourly for recently active callers. */
   dashboards?: DashboardService;
   traces: TraceProjectionService;
+  rebuild: TraceRebuildService;
   traceAudit: TraceAuditProjectionService;
 }
 
@@ -102,6 +108,8 @@ function prismaJobDatabase(tx: Prisma.TransactionClient): PgBoss.Db {
 export class JobService implements AdminJobs {
   readonly boss: PgBoss;
   private readonly saas: boolean;
+  /** Aborts when the service stops, so a long background job ends between two sessions. */
+  private readonly stopping = new AbortController();
   constructor(private readonly dependencies: Dependencies) {
     this.saas = dependencies.authConfiguration.instanceMode === "saas";
     this.boss = new PgBoss({
@@ -142,6 +150,11 @@ export class JobService implements AdminJobs {
     const id = await this.boss.send(JOB_QUEUES.traceProjection, data, options);
     if (!id) throw new Error("The accepted trace could not be queued.");
   }
+  /**
+   * Requeues sessions with work no job is left to do. An outbox row at or below the published
+   * revision is not work: an older server leaves a `reproject` row there when it publishes a
+   * later upload, and the session's next rebuild deletes it (ADR 0114).
+   */
   private async recoverTraceOutboxes(): Promise<void> {
     const pending = await this.dependencies.prisma.$queryRaw<
       { id: string; organizationId: string; sessionId: string }[]
@@ -149,7 +162,7 @@ export class JobService implements AdminJobs {
       SELECT coalesce(o.id,c.id) AS id,c.organization_id AS "organizationId",c.id AS "sessionId"
       FROM trace_session_control c LEFT JOIN LATERAL (
         SELECT id,organization_id,session_id FROM trace_outbox
-        WHERE organization_id=c.organization_id AND session_id=c.id ORDER BY revision LIMIT 1
+        WHERE organization_id=c.organization_id AND session_id=c.id AND revision>c.published_revision ORDER BY revision LIMIT 1
       ) o ON true WHERE (o.id IS NOT NULL OR c.redaction_cleaned_generation<c.redaction_generation OR EXISTS (
         SELECT 1 FROM trace_receipt r WHERE r.organization_id=c.organization_id AND r.session_id=c.id AND r.published_at IS NULL
       )) AND (c.purged_at IS NULL OR c.purge_completed_at IS NULL)
@@ -209,19 +222,16 @@ export class JobService implements AdminJobs {
 
   async start(): Promise<void> {
     await this.boss.start();
-    await this.boss.work(JOB_QUEUES.traceAudit, async () => {
-      while (
-        (await this.dependencies.traceAudit.flush()) === AUDIT_PROJECTION_BATCH
-      )
-        await setImmediate();
-    });
+    await this.boss.work(JOB_QUEUES.traceAudit, () =>
+      this.dependencies.traceAudit.drain(TRACE_AUDIT_DRAIN_MS),
+    );
     await this.boss.schedule(
       JOB_QUEUES.traceAudit,
       "* * * * *",
       {},
       // The next minute's tick is the retry. A failed flush held the shared publication fence
       // for a whole read budget, so repeating it at once would starve publication.
-      { retryLimit: 0, expireInSeconds: 180 },
+      { retryLimit: 0, expireInSeconds: TRACE_AUDIT_EXPIRE_SECONDS },
     );
     await this.boss.send(
       JOB_QUEUES.traceAudit,
@@ -268,6 +278,10 @@ export class JobService implements AdminJobs {
             "Trace publication failed for a fetched batch; its jobs retry.",
           );
       },
+    );
+    // Its own queue, so a rebuild never holds a place in the live publication worker.
+    await this.boss.work(JOB_QUEUES.traceRebuild, () =>
+      this.dependencies.rebuild.run(this.stopping.signal),
     );
     await this.recoverTraceOutboxes();
     if (this.dependencies.billingMeter) {
@@ -427,6 +441,7 @@ export class JobService implements AdminJobs {
   }
 
   async stop(): Promise<void> {
+    this.stopping.abort();
     await this.boss.stop({ graceful: true, timeout: 30_000, wait: true });
   }
 
@@ -649,35 +664,16 @@ export class JobService implements AdminJobs {
             },
           });
           if (!pending) {
-            const id = uuidv7();
-            const revision = control.acceptedRevision + 1n;
-            await tx.traceOutbox.create({
-              data: {
-                id,
-                organizationId: data.organizationId,
-                sessionId: target.sessionId,
-                revision,
-                kind: "rescan",
-                payload: traceRescanPayloadSchema.parse(data),
-              },
-            });
             // The rescan job publishes the target itself; its own pg-boss retries re-claim
             // a target whose outbox is still pending, and maintenance recovers an outbox a
             // failed run left behind (recoverTraceOutboxes). A projection job per target
             // would only race this job for the same outbox.
-            await tx.traceSessionControl.update({
-              where: {
-                organizationId_id: {
-                  organizationId: data.organizationId,
-                  id: target.sessionId,
-                },
-              },
-              data: {
-                acceptedRevision: revision,
-                projectionState: "queued",
-                projectionError: null,
-              },
-            });
+            await queueRevision(
+              tx,
+              control,
+              "rescan",
+              traceRescanPayloadSchema.parse(data),
+            );
           }
         }
         await this.dependencies.audit.write(
@@ -995,6 +991,18 @@ export class JobService implements AdminJobs {
     await this.recoverTraceOutboxes();
     await this.dependencies.traces.reconcileSearchCorpus();
     await this.dependencies.traceAudit.backfill();
+    if (await this.dependencies.rebuild.pending())
+      await this.boss.send(
+        JOB_QUEUES.traceRebuild,
+        {},
+        // The next maintenance tick is the retry, across every process of the deployment.
+        {
+          singletonKey: "rebuild",
+          singletonSeconds: 600,
+          retryLimit: 0,
+          expireInSeconds: 900,
+        },
+      );
     if (this.dependencies.embeddings) await this.catchupEmbeddings();
     const cutoff = new Date(
       now.getTime() - this.dependencies.auditRetentionDays * 86_400_000,

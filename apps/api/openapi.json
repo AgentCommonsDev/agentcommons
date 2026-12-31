@@ -13696,7 +13696,7 @@
                             ]
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"
@@ -13752,6 +13752,24 @@
                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
                             "description": "When the session started (UTC)"
                           },
+                          "last_activity_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                            "description": "Last captured activity"
+                          },
+                          "message_count": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "Rows in messages for this session"
+                          },
+                          "hits": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991,
+                            "description": "Matching messages in this session, before the per-session cap and paging"
+                          },
                           "messages": {
                             "type": "array",
                             "items": {
@@ -13783,6 +13801,19 @@
                                     "META"
                                   ],
                                   "description": "TEXT, THINKING, TOOL_USE, TOOL_RESULT or META"
+                                },
+                                "timestamp": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "When the harness recorded the block"
                                 },
                                 "tool_name": {
                                   "description": "Tool called or answered, for TOOL_USE and TOOL_RESULT",
@@ -13860,6 +13891,7 @@
                                 "seq",
                                 "role",
                                 "kind",
+                                "timestamp",
                                 "content",
                                 "hit",
                                 "truncated",
@@ -13893,6 +13925,9 @@
                           "user_email",
                           "by_teammate",
                           "started_at",
+                          "last_activity_at",
+                          "message_count",
+                          "hits",
                           "messages",
                           "truncated_fields"
                         ],
@@ -15002,7 +15037,7 @@
             "in": "query",
             "name": "recall",
             "required": false,
-            "description": "Recall ranking: order by reuse_count desc then started_at desc (overriding sort and order) and attach up to 3 representative files per session"
+            "description": "Attach user_name, harness_session_id and the files and pull requests of each session, as the install hook's recall index reads them"
           },
           {
             "schema": {
@@ -15056,7 +15091,7 @@
                             "description": "Owning organization (already scoped)"
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"
@@ -15378,7 +15413,7 @@
                                     "description": "Related session; pass to get"
                                   },
                                   "title": {
-                                    "description": "Short title derived from the session",
+                                    "description": "Saved name of the session, else its generated title or first typed prompt",
                                     "type": [
                                       "string",
                                       "null"
@@ -15442,7 +15477,7 @@
                                   "description": "Related session; pass to get"
                                 },
                                 "title": {
-                                  "description": "Short title derived from the session",
+                                  "description": "Saved name of the session, else its generated title or first typed prompt",
                                   "type": [
                                     "string",
                                     "null"
@@ -15525,9 +15560,25 @@
                             "format": "date-time",
                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                           },
+                          "user_name": {
+                            "description": "Display name of that member; present only in recall mode",
+                            "type": "string"
+                          },
+                          "harness_session_id": {
+                            "description": "Session id assigned by the harness; present only in recall mode",
+                            "type": "string"
+                          },
                           "files": {
-                            "description": "Up to 3 representative file paths this session touched; present only in recall mode",
-                            "maxItems": 3,
+                            "description": "Up to 40 repository-relative paths this session touched, changed files first; present only in recall mode",
+                            "maxItems": 40,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "pull_requests": {
+                            "description": "Up to 50 pull requests linked in the session as org/repo#number, latest last; present only in recall mode",
+                            "maxItems": 50,
                             "type": "array",
                             "items": {
                               "type": "string"
@@ -15778,7 +15829,7 @@
                             "description": "Owning organization (already scoped)"
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"
@@ -16100,7 +16151,7 @@
                                     "description": "Related session; pass to get"
                                   },
                                   "title": {
-                                    "description": "Short title derived from the session",
+                                    "description": "Saved name of the session, else its generated title or first typed prompt",
                                     "type": [
                                       "string",
                                       "null"
@@ -16164,7 +16215,7 @@
                                   "description": "Related session; pass to get"
                                 },
                                 "title": {
-                                  "description": "Short title derived from the session",
+                                  "description": "Saved name of the session, else its generated title or first typed prompt",
                                   "type": [
                                     "string",
                                     "null"
@@ -16540,7 +16591,7 @@
                               "description": "Owning organization (already scoped)"
                             },
                             "title": {
-                              "description": "Short title derived from the session",
+                              "description": "Saved name of the session, else its generated title or first typed prompt",
                               "type": [
                                 "string",
                                 "null"
@@ -16862,7 +16913,7 @@
                                       "description": "Related session; pass to get"
                                     },
                                     "title": {
-                                      "description": "Short title derived from the session",
+                                      "description": "Saved name of the session, else its generated title or first typed prompt",
                                       "type": [
                                         "string",
                                         "null"
@@ -16926,7 +16977,7 @@
                                     "description": "Related session; pass to get"
                                   },
                                   "title": {
-                                    "description": "Short title derived from the session",
+                                    "description": "Saved name of the session, else its generated title or first typed prompt",
                                     "type": [
                                       "string",
                                       "null"
@@ -17725,7 +17776,7 @@
                             "description": "Primary key; every other view joins on it"
                           },
                           "title": {
-                            "description": "Short title derived from the session",
+                            "description": "Saved name of the session, else its generated title or first typed prompt",
                             "type": [
                               "string",
                               "null"

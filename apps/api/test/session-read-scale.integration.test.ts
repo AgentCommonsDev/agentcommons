@@ -159,7 +159,7 @@ async function timed<T>(read: () => Promise<T>) {
   return { ms: slowest, value: value as T };
 }
 
-// @req R-GET-11
+// @req R-GET-11 @req R-GET-09
 for (const admin of [true, false])
   it(`reads one session, its tree and the list page under the reader limits (${admin ? "admin" : "member"})`, async () => {
     const child = SESSIONS - 5;
@@ -211,6 +211,29 @@ for (const admin of [true, false])
     expect(filtered.value.result.total.sessions).toBe(
       SESSIONS / 2 - WIDE_CHILDREN / 2,
     );
+    // The pages the install hook's recall index reads, one after another (§6.2).
+    const recallPage = (cursor: string | null) =>
+      sessions.list(context(admin), {
+        limit: 100,
+        roots_only: true,
+        recall: true,
+        filters: { repo_name: [REPO] },
+        cursor,
+      });
+    const recall = await timed(() => recallPage(null));
+    expect(recall.value.result.items).toHaveLength(100);
+    expect(recall.value.result.items[0]?.files).toHaveLength(FILES);
+    const recallIndex = await timed(async () => {
+      const seen = new Set<string>();
+      let cursor: string | null = null;
+      for (let page = 0; page < 5; page += 1) {
+        const { result } = await recallPage(cursor);
+        for (const item of result.items) seen.add(item.session_id);
+        cursor = result.cursor;
+      }
+      return seen.size;
+    });
+    expect(recallIndex.value).toBe(500);
     // A session with more children than one bounded read names: its header still lists
     // the first ten started, and counts them all.
     const wideChildren = Array.from(
@@ -241,6 +264,8 @@ for (const admin of [true, false])
           tree: Math.round(tree.ms),
           list: Math.round(list.ms),
           list_filtered: Math.round(filtered.ms),
+          recall_page: Math.round(recall.ms),
+          recall_index: Math.round(recallIndex.ms),
           get_wide: Math.round(wide.ms),
         })}\n`,
       );

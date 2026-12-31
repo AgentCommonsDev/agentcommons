@@ -4,7 +4,8 @@
 
 Accepted. Builds on ADR 0090 (cross-user reuse boost and the `by_teammate` label) and the
 recall hint (§6.2); the pre-tool tool-policy path (§6.5) gains a new, non-blocking output.
-Reverses no prior decision.
+Reverses no prior decision. The reuse ranking of the start hint, the prompt hint, the
+before-edit hint and `recall=true` was superseded by ADR 0117.
 
 ## Context
 

@@ -2,13 +2,13 @@
   "tools": [
     {
       "name": "search",
-      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Results are message excerpts grouped by session with each session_id; open the best one with get. Filters take one value or a list (any of), all must hold: user_email and since narrow to who and when; repo_name is host/org/repo as git names the remote, or org/repo or the bare name when only one repository matches; file_prefix with file_operation selects sessions that touched a file. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
+      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Find the earlier sessions on an environment, feature, customer, PR, ticket or decision: the first call for \"has anyone…\", \"why does…\" and \"how did we…\" questions. Put 2 to 4 plain words from your task in query; every word must appear (English inflections share a stem), so a whole sentence finds nothing while its key words do. Each result is one piece of work, a session with its subagents and copies, and its best match; open it with get at that seq. An empty query lists sessions instead: who did what on which days. complete: false means the search stopped early. Filters must all hold: user_email and since narrow to who and when; file_prefix with file_operation selects sessions that touched a file; role PERSON is what people typed. Example, \"why does the payments client retry the way it does?\": {\"query\":\"payments retry\",\"filters\":{\"file_prefix\":\"src/payments\",\"file_operation\":\"edit\"}}.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "Words to find; every word must appear (English stems match). May be empty when a filter is given"
+            "description": "Words to find; every word must appear (English stems match). Empty lists the sessions with messages the filters match, latest first"
           },
           "filters": {
             "default": {},
@@ -50,24 +50,24 @@
                 ]
               },
               "user_email": {
-                "description": "Sessions run by these members (exact email)",
+                "description": "Sessions run by these members: email or first name",
                 "anyOf": [
                   {
                     "type": "string",
-                    "format": "email"
+                    "minLength": 1
                   },
                   {
                     "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "string",
-                      "format": "email"
+                      "minLength": 1
                     }
                   }
                 ]
               },
               "ingest_api_key_id": {
-                "description": "Sessions uploaded with these ingest API keys (key id, exact); the Install page uses it to show one machine's sessions",
+                "description": "Sessions uploaded with these ingest API keys (key id, exact)",
                 "anyOf": [
                   {
                     "type": "string",
@@ -145,7 +145,7 @@
                 ]
               },
               "role": {
-                "description": "Messages with these roles",
+                "description": "Messages with these roles; PERSON is what someone typed, USER also what agents and the harness sent",
                 "anyOf": [
                   {
                     "type": "string",
@@ -153,7 +153,8 @@
                       "USER",
                       "ASSISTANT",
                       "TOOL_RESULT",
-                      "SYSTEM"
+                      "SYSTEM",
+                      "PERSON"
                     ]
                   },
                   {
@@ -165,7 +166,8 @@
                         "USER",
                         "ASSISTANT",
                         "TOOL_RESULT",
-                        "SYSTEM"
+                        "SYSTEM",
+                        "PERSON"
                       ]
                     }
                   }
@@ -189,41 +191,37 @@
                 ]
               },
               "since": {
-                "description": "Messages at or after this UTC time (inclusive)",
+                "description": "Messages from this UTC date (2026-08-01) or time (2026-08-01T09:00:00Z) on",
                 "anyOf": [
                   {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   },
                   {
                     "minItems": 1,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "format": "date-time"
+                      "type": "string"
                     }
                   }
                 ]
               },
               "until": {
-                "description": "Messages before this UTC time (exclusive)",
+                "description": "Messages to the end of this UTC date, or before this time",
                 "anyOf": [
                   {
-                    "type": "string",
-                    "format": "date-time"
+                    "type": "string"
                   },
                   {
                     "minItems": 1,
                     "type": "array",
                     "items": {
-                      "type": "string",
-                      "format": "date-time"
+                      "type": "string"
                     }
                   }
                 ]
               },
               "where": {
-                "description": "Up to 10 extra conditions that must all hold, on a message field (tool_name, tool_use_id, content, role, kind, model, or a JSON path inside tool_input) or a session field (harness, title, repo_name, branch, user_email, status)",
+                "description": "Up to 10 extra conditions that must all hold, on a message or its session",
                 "minItems": 1,
                 "maxItems": 10,
                 "type": "array",
@@ -257,10 +255,10 @@
                         "starts_with",
                         "exists"
                       ],
-                      "description": "eq: exact, case-sensitive, null matches missing; contains and starts_with: literal, case-insensitive; exists: non-null, takes no value"
+                      "description": "eq is exact and null matches missing; contains and starts_with are literal and ignore case; exists takes no value"
                     },
                     "path": {
-                      "description": "JSON keys or array positions inside tool_input; only with field tool_input",
+                      "description": "JSON keys or array positions, only with field tool_input",
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -295,16 +293,12 @@
             },
             "additionalProperties": false
           },
-          "context": {
-            "default": 1,
-            "description": "Neighbouring messages either side of each hit, skipping thinking and META records",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 3
+          "include_subagents": {
+            "description": "Empty query only: list subagent runs too, or only the runs of filters.session_id",
+            "type": "boolean"
           },
           "limit": {
-            "default": 5,
-            "description": "Hit messages per page; at most 3 hits per session",
+            "description": "Results per page; 20 by default for an empty query",
             "type": "integer",
             "minimum": 1,
             "maximum": 50
@@ -336,55 +330,25 @@
     },
     {
       "name": "get",
-      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit: a header (who ran it, harness, model, repository, branch, start, end, status, message, tool call, token, file, commit and reuse counts, tools_used, root_session_id, parent and child sessions) and its messages in seq order with role, kind, tool_name, tool_use_id and content. Each child ref carries parent_tool_use_id, the tool_use_id of the TOOL_USE message here that spawned it (null when unrecorded), so a subagent run reads in place under its call. Bound a range with from/to; when next is not null, pass it as cursor. Example, the first 40 messages: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"from\":0,\"to\":40}.",
+      "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit, and read its messages in seq order. Outline it with preview_chars, then read messages whole with seqs. role: \"PERSON\" is what someone typed; role: \"ASSISTANT\" with last: 1 is the final answer; from and to bound a range, such as around a hit's seq. When a page does not hold every message, long ones are cut and carry length, their full size. next, when present, is the cursor of the following page. Cite link with the seq you used. Example, what the person asked for: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"role\":\"PERSON\",\"preview_chars\":200}.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "from": {
-            "description": "First message seq to return (inclusive)",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
+          "session_id": {
+            "type": "string",
+            "description": "Full id, its first 13 characters, or a dashboard link; a link's #seq is where reading starts"
           },
-          "to": {
-            "description": "Last message seq to return (inclusive)",
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "cursor": {
-            "description": "The next value of a previous page; omit to start at from",
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "seq": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991,
-                    "description": "Message position (seq) to continue from"
-                  },
-                  "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991,
-                    "description": "Byte offset inside that message's content"
-                  }
-                },
-                "required": [
-                  "seq",
-                  "offset"
-                ],
-                "additionalProperties": false,
-                "description": "Position inside a session's messages for continuing a read"
-              },
-              {
-                "type": "null"
-              }
+          "role": {
+            "description": "One role, TEXT only unless kinds is set. PERSON: only what someone typed, without the notifications, reminders and agent prompts USER also holds",
+            "type": "string",
+            "enum": [
+              "PERSON",
+              "USER",
+              "ASSISTANT"
             ]
           },
           "kinds": {
-            "description": "Message kinds to return, in seq order. Left out: META, the harness's housekeeping records (tool listings, skill listings, reminders); list it to read them. Default TEXT, THINKING, TOOL_USE, TOOL_RESULT",
+            "description": "Default TEXT, THINKING, TOOL_USE, TOOL_RESULT, or TEXT with role. META is harness housekeeping",
             "minItems": 1,
             "type": "array",
             "items": {
@@ -398,10 +362,79 @@
               ]
             }
           },
-          "session_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Session to read, from a search result or the sessions view"
+          "from": {
+            "description": "First seq",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "to": {
+            "description": "Last seq, inclusive",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "last": {
+            "description": "Only the last N messages, after the other filters",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "preview_chars": {
+            "description": "First N characters of each message, with its full length",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4000
+          },
+          "seqs": {
+            "description": "These messages, whole; use instead of a range and filters",
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "details": {
+            "description": "Also send every session field: harness, model, repository, commits, tools_used, counts, parent and children",
+            "type": "boolean"
+          },
+          "cursor": {
+            "description": "next of the previous page; repeat the other arguments",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Byte offset inside that message's content"
+                  },
+                  "to": {
+                    "description": "Where a read with last ends",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "seq",
+                  "offset"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2454,122 +2487,48 @@
     }
   ],
   "search": {
-    "blocks": [
+    "complete": true,
+    "total_sessions": 1,
+    "note": "Times are UTC.",
+    "link": "http://localhost:3000/app/sessions/{session_id}#{seq}",
+    "results": [
       {
-        "session_id": "00000000-0000-4000-8000-000000000001",
-        "root_session_id": "00000000-0000-4000-8000-000000000001",
-        "parent_relation": null,
-        "agent_type": null,
-        "parent_tool_use_id": null,
         "title": "Investigate the transport session index",
-        "harness": "CLAUDE_CODE",
-        "model": null,
-        "repo_name": "github.com/rek7/agentcommons",
-        "branch": "main",
         "user_email": "transport-primary@example.com",
-        "by_teammate": false,
-        "started_at": "2026-09-07T01:00:00.000Z",
-        "messages": [
-          {
-            "seq": 0,
-            "role": "USER",
-            "kind": "TEXT",
-            "tool_name": null,
-            "tool_use_id": null,
-            "content": "Investigate the transport session index",
-            "hit": true,
-            "truncated": false,
-            "content_range": null,
-            "truncated_fields": []
-          }
-        ],
-        "truncated_fields": []
+        "active": "2026-09-07",
+        "message_count": 1,
+        "branch": "main",
+        "match": {
+          "seq": 0,
+          "at": "2026-09-07 01:00",
+          "role": "USER",
+          "author": "PERSON",
+          "excerpt": "Investigate the transport session index"
+        },
+        "session_id": "00000000-0000-4000-8000-000000000001"
       }
-    ],
-    "cursor": null,
-    "truncated_response": false,
-    "total": {
-      "sessions": 1,
-      "hits": 1
-    },
-    "partial": null,
-    "next": null
+    ]
   },
   "get": {
-    "header": {
+    "session": {
       "session_id": "00000000-0000-4000-8000-000000000001",
-      "organization_id": "fixture-organization",
       "title": "Investigate the transport session index",
-      "harness": "CLAUDE_CODE",
-      "harness_version": null,
-      "entrypoint": null,
-      "model": null,
-      "models_used": [],
       "user_email": "transport-primary@example.com",
-      "by_teammate": false,
-      "installation_hostname": "transport-fixture",
-      "installation_id": "00000000-0000-4000-8000-000000000002",
-      "repo_name": "github.com/rek7/agentcommons",
-      "repo_url": "github.com/rek7/agentcommons",
-      "branch": "main",
-      "observed_branches": [
-        "main"
-      ],
-      "cwd_relative": ".",
-      "start_commit": "abc123",
-      "end_commit": null,
-      "started_at": "2026-09-07T01:00:00.000Z",
-      "ended_at": null,
-      "status": "ACTIVE",
-      "visibility": "PUBLIC",
-      "purged_at": null,
-      "end_reason": null,
+      "active": "2026-09-07",
       "message_count": 1,
-      "tool_call_count": 0,
-      "input_tokens": "0",
-      "output_tokens": "0",
-      "tools_used": [],
-      "file_count": 0,
-      "observed_commit_count": 0,
-      "observed_branch_count": 1,
-      "reuse_count": 0,
-      "agentcommons_search_calls": 0,
-      "reuses_made": 0,
-      "agent_type": null,
-      "automation": null,
-      "parent_session_id": null,
-      "parent_relation": null,
-      "parent_tool_use_id": null,
-      "parent": null,
-      "children": [],
       "child_count": 0,
-      "children_truncated": false,
-      "truncated_fields": [],
-      "root_session_id": "00000000-0000-4000-8000-000000000001"
+      "branch": "main"
     },
+    "note": "Times are UTC.",
+    "link": "http://localhost:3000/app/sessions/00000000-0000-4000-8000-000000000001#{seq}",
     "messages": [
       {
-        "message_id": "00000000-0000-4000-8000-000000000003",
-        "session_id": "00000000-0000-4000-8000-000000000001",
-        "raw_record_id": "00000000-0000-4000-8000-000000000004",
-        "ingest_batch_id": null,
         "seq": 0,
+        "at": "2026-09-07 01:00",
         "role": "USER",
-        "kind": "TEXT",
-        "content": "Investigate the transport session index",
-        "content_cursor": null,
-        "tool_name": null,
-        "tool_use_id": null,
-        "model": null,
-        "timestamp": "2026-09-07T01:00:00.000Z",
-        "received_at": "2026-09-07T01:00:00.000Z",
-        "input_tokens": null,
-        "output_tokens": null,
-        "agent_id": null,
-        "truncated_fields": []
+        "content": "Investigate the transport session index"
       }
-    ],
-    "next": null
+    ]
   },
   "sql": {
     "columns": [
