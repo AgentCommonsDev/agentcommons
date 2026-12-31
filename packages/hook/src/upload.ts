@@ -29,7 +29,7 @@ import { spawnUpload } from "./hook.js";
 import { acquireLock, liveOwner, MAX_UPLOADER_MS, type Lock } from "./lock.js";
 import { note } from "./paths.js";
 import { flushToolPolicyViolations, refreshToolPolicy } from "./policy-sync.js";
-import { refreshRecallHint } from "./recall.js";
+import { refreshRecallIndex } from "./recall-index.js";
 import { hookIdentity, reconcileInstall, selfUpdate } from "./update.js";
 import {
   OversizedSourceRecord,
@@ -92,7 +92,7 @@ interface UploadOptions {
   ) => Promise<void>;
   sweep?: boolean;
   update?: boolean;
-  /** Refresh the repository's recall hint cache after the drain (§6.2); tests turn it off. */
+  /** Refresh the repository's recall index after the drain (§6.2); tests turn it off. */
   recall?: boolean;
   /** Refresh the cached tool policy and flush blocked/warned telemetry (§6.4); tests turn it off. */
   policy?: boolean;
@@ -910,7 +910,7 @@ async function drain(
 }
 /**
  * One uploader run: drains the session, its children and one swept session, refreshes the
- * recall hint, then checks for a bundle update and brings harness wiring in step with
+ * recall index, then checks for a bundle update and brings harness wiring in step with
  * the bundle and the CLIs present. The update runs whatever the drain's outcome (a
  * rejected batch, a corrupt state file, an interrupted checkpoint): a stale bundle whose
  * drain fails must still receive the release that fixes it on the machine's next hook.
@@ -1044,10 +1044,10 @@ async function drainAll(
   } catch {
     return retry;
   }
-  // The session's repository count is refreshed at most every 15 minutes so the next
-  // prompt hook answers from the cache without a request (§6.2 recall hint).
+  // The repository's recall index is refreshed at most every 15 minutes, so the next
+  // prompt hook answers from it without a request (§6.2).
   if (options.recall !== false)
-    await refreshRecallHint(
+    await refreshRecallIndex(
       directory,
       config,
       git,

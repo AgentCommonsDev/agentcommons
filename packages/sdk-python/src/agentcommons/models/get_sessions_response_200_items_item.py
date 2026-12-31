@@ -98,7 +98,10 @@ class GetSessionsResponse200ItemsItem:
         root_session_id (UUID): Top of this session's parent chain; equals session_id for a root session
         duration_seconds (float | None):
         last_activity_at (datetime.datetime):
-        files (list[str] | Unset): Up to 3 representative file paths this session touched; present only in recall mode
+        user_name (str | Unset): Display name of that member; present only in recall mode
+        harness_session_id (str | Unset): Session id assigned by the harness; present only in recall mode
+        files (list[str] | Unset): Up to 40 repository-relative paths this session touched, changed files first; present
+            only in recall mode
         pull_requests (list[str] | Unset): Up to 50 pull requests linked in the session as org/repo#number, latest last;
             present only in recall mode
     """
@@ -152,6 +155,8 @@ class GetSessionsResponse200ItemsItem:
     duration_seconds: float | None
     last_activity_at: datetime.datetime
     by_teammate: bool = False
+    user_name: str | Unset = UNSET
+    harness_session_id: str | Unset = UNSET
     files: list[str] | Unset = UNSET
     pull_requests: list[str] | Unset = UNSET
 
@@ -301,6 +306,10 @@ class GetSessionsResponse200ItemsItem:
 
         last_activity_at = self.last_activity_at.isoformat()
 
+        user_name = self.user_name
+
+        harness_session_id = self.harness_session_id
+
         files: list[str] | Unset = UNSET
         if not isinstance(self.files, Unset):
             files = self.files
@@ -364,6 +373,10 @@ class GetSessionsResponse200ItemsItem:
                 "last_activity_at": last_activity_at,
             }
         )
+        if user_name is not UNSET:
+            field_dict["user_name"] = user_name
+        if harness_session_id is not UNSET:
+            field_dict["harness_session_id"] = harness_session_id
         if files is not UNSET:
             field_dict["files"] = files
         if pull_requests is not UNSET:
@@ -660,6 +673,10 @@ class GetSessionsResponse200ItemsItem:
 
         last_activity_at = datetime.datetime.fromisoformat(d.pop("last_activity_at"))
 
+        user_name = d.pop("user_name", UNSET)
+
+        harness_session_id = d.pop("harness_session_id", UNSET)
+
         files = cast(list[str], d.pop("files", UNSET))
 
         pull_requests = cast(list[str], d.pop("pull_requests", UNSET))
@@ -714,6 +731,8 @@ class GetSessionsResponse200ItemsItem:
             root_session_id=root_session_id,
             duration_seconds=duration_seconds,
             last_activity_at=last_activity_at,
+            user_name=user_name,
+            harness_session_id=harness_session_id,
             files=files,
             pull_requests=pull_requests,
         )

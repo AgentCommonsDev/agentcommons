@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import * as z from "zod";
 import {
   authorOfText,
   guessAuthor,
   HARNESS_TAGS,
   personText,
+  TURN_TAGS,
+  typedText,
 } from "../metadata/author.js";
 import { redactSourceRecord, Redactor } from "../redaction/index.js";
 import { claudeCode, codex, pi } from "./index.js";
@@ -163,6 +167,12 @@ describe("message authors (ADR 0114)", () => {
       expect(authorOfText(`<${tag} id="1"/>\n`), tag).toBe("HARNESS");
       expect(authorOfText(`<${tag}>cut short`), tag).toBe("HARNESS");
     }
+    for (const [tag, author] of Object.entries(TURN_TAGS)) {
+      expect(authorOfText(`<${tag} from="x">y</${tag}>\nRead #7`), tag).toBe(
+        author,
+      );
+      expect(authorOfText(`<${tag}-list> renders twice`), tag).toBe("PERSON");
+    }
     expect(
       authorOfText(
         "This session is being continued from a previous conversation that ran out of context. Summary:",
@@ -183,6 +193,32 @@ describe("message authors (ADR 0114)", () => {
     expect(guessAuthor("Do it", { ...spawned, first: false })).toBe("PERSON");
     expect(guessAuthor("<bash-stdout>x</bash-stdout>", spawned)).toBe(
       "HARNESS",
+    );
+  });
+
+  // @req R-CAP-34
+  it("leaves a hint only what a person typed", () => {
+    const captured = readFileSync(
+      "fixtures/hooks/claude-code-2.1.263-hook-events.jsonl",
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((line) =>
+        z
+          .looseObject({ prompt: z.string().optional() })
+          .parse(JSON.parse(line) as unknown),
+      )
+      .flatMap((event) => (event.prompt === undefined ? [] : [event.prompt]));
+    expect(captured).toHaveLength(2);
+    expect(typedText(captured[0] ?? "")).toBe(captured[0]);
+    expect(captured[1]).toMatch(/^<task-notification>/);
+    expect(typedText(captured[1] ?? "")).toBe("");
+    const note = "<system-reminder>src/a.ts #12</system-reminder>";
+    expect(typedText(`${note}\nmerge #7\n${note}`)).toBe("merge #7");
+    expect(typedText("<system-reminder>never closed, #12")).toBe("");
+    expect(typedText("Why is <task-notification> shown twice?")).toBe(
+      "Why is <task-notification> shown twice?",
     );
   });
 

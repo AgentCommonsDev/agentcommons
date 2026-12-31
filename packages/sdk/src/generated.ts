@@ -4345,7 +4345,7 @@ export interface operations {
         roots_only?: boolean;
         /** @description include: every session; exclude: only sessions whose automation is NULL; only: only sessions whose automation is set */
         automated?: "include" | "exclude" | "only";
-        /** @description Recall ranking: order by reuse_count desc then started_at desc (overriding sort and order) and attach up to 3 representative files per session */
+        /** @description Attach user_name, harness_session_id and the files and pull requests of each session, as the install hook's recall index reads them */
         recall?: boolean;
         /** @description true: only sessions whose agent made a search or sql call while active; false: only sessions that made none */
         searched?: boolean;
@@ -4527,7 +4527,11 @@ export interface operations {
               duration_seconds: number | null;
               /** Format: date-time */
               last_activity_at: string;
-              /** @description Up to 3 representative file paths this session touched; present only in recall mode */
+              /** @description Display name of that member; present only in recall mode */
+              user_name?: string;
+              /** @description Session id assigned by the harness; present only in recall mode */
+              harness_session_id?: string;
+              /** @description Up to 40 repository-relative paths this session touched, changed files first; present only in recall mode */
               files?: string[];
               /** @description Up to 50 pull requests linked in the session as org/repo#number, latest last; present only in recall mode */
               pull_requests?: string[];

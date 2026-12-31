@@ -42,6 +42,7 @@ export const traceFunctionColumns: Readonly<Record<string, readonly string[]>> =
       "tool_name",
       "tool_use_id",
       "model",
+      "author",
     ],
     similar_sessions: ["session_id", "distance"],
   };
