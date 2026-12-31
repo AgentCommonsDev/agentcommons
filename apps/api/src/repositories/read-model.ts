@@ -18,6 +18,9 @@ import {
   reusePagePositionSchema,
   type ReuseSort,
   type ReusePagePosition,
+  parentRelationSchema,
+  type ParentRelation,
+  type SessionReference,
 } from "@agentcommons/core";
 import {
   sessionReadAggregateColumns,
@@ -249,7 +252,7 @@ export async function filterSql(
   return plan;
 }
 
-const sessionNotFound = () =>
+export const sessionNotFound = () =>
   new ServiceError(404, "SESSION_NOT_FOUND", "This session is not available.");
 /** The light visibility answer for a read that carries no header: state from `session_state`. */
 export async function visibleSession(
@@ -258,6 +261,63 @@ export async function visibleSession(
 ): Promise<Record<string, unknown>> {
   const result = await client.query(
     "SELECT session_id,status,message_count,last_activity_at FROM api_ro.session_state_by_id(session_ids={ids:Array(UUID)})",
+    { ids: [sessionId] },
+  );
+  const row = result.rows[0];
+  if (!row) throw sessionNotFound();
+  return row;
+}
+/** What a read needs of a session before its messages: its id and how its parent started it. */
+export interface NamedSession {
+  id: string;
+  parentRelation: ParentRelation | null;
+}
+/** How many sessions an ambiguous prefix lists. */
+const AMBIGUOUS_SESSIONS = 10;
+/**
+ * The session a reference names. A prefix resolves among the sessions the caller can
+ * browse, by a range over the primary key, and one that names several is an error listing
+ * them. A full id is taken as given: the read that follows decides whether it is visible.
+ */
+export async function namedSession(
+  control: Prisma.TransactionClient,
+  caller: CallerContext,
+  reference: SessionReference,
+): Promise<NamedSession> {
+  const named =
+    "id" in reference
+      ? Prisma.sql`s.id=${reference.id}::uuid`
+      : Prisma.sql`s.id BETWEEN ${`${reference.prefix}-0000-0000-000000000000`}::uuid AND ${`${reference.prefix}-ffff-ffff-ffffffffffff`}::uuid AND ${visibleControlSql(caller)}`;
+  const rows = await control.$queryRaw<
+    { id: string; parent_relation: string | null }[]
+  >`
+    SELECT s.id::text AS id,s.parent_relation::text AS parent_relation FROM public.trace_session_control s
+    WHERE s.organization_id=${caller.organizationId} AND ${named} ORDER BY s.id LIMIT ${AMBIGUOUS_SESSIONS + 1}`;
+  const [first, second] = rows;
+  if (!first) throw sessionNotFound();
+  if (second)
+    throw new ServiceError(
+      400,
+      "SESSION_AMBIGUOUS",
+      `More than one session starts with these characters. Use a full session_id: ${rows
+        .slice(0, AMBIGUOUS_SESSIONS)
+        .map((row) => row.id)
+        .join(", ")}${rows.length > AMBIGUOUS_SESSIONS ? ", …" : "."}`,
+    );
+  return {
+    id: first.id,
+    parentRelation: parentRelationSchema
+      .nullable()
+      .parse(first.parent_relation),
+  };
+}
+/** The few session fields the `get` tool shows, without the header's relatives and read counts. */
+export async function sessionSummary(
+  client: TraceQueryClient,
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  const result = await client.query(
+    "SELECT session_id,title,user_email,branch,started_at,last_activity_at,message_count,child_count FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})",
     { ids: [sessionId] },
   );
   const row = result.rows[0];

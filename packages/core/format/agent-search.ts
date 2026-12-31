@@ -13,8 +13,19 @@ const BROAD_SEARCH_SESSIONS = 500;
 type Hit = SearchBlock["messages"][number];
 
 const day = (timestamp: string) => timestamp.slice(0, 10);
-const minute = (timestamp: string) =>
+/** A timestamp to the minute, `YYYY-MM-DD HH:MM` in UTC. */
+export const minute = (timestamp: string) =>
   `${day(timestamp)} ${timestamp.slice(11, 16)}`;
+/** The UTC day a session was active, or its first and last. */
+export function activeDays(startedAt: string, lastActivityAt: string): string {
+  const [first, last] = [day(startedAt), day(lastActivityAt)];
+  // The start is the client's clock and the activity the server's, so a session that
+  // began just before midnight can seem to end the day before.
+  return last > first ? `${first} to ${last}` : first;
+}
+/** The dashboard address of a message, with the parts a reader fills in left in braces. */
+export const messageLink = (publicUrl: string, sessionId = "{session_id}") =>
+  `${publicUrl}/app/sessions/${sessionId}#{seq}`;
 
 /** An excerpt with its cut ends marked, so a mid-JSON fragment reads as one. */
 export function excerptText({ content, content_range: range }: Hit): string {
@@ -42,14 +53,11 @@ function row(
 ): AgentSearchRow[] {
   const [best] = hits;
   if (!best) return [];
-  const [first, last] = [day(block.started_at), day(block.last_activity_at)];
   return [
     {
       title: block.title ?? "Untitled session",
       user_email: block.user_email,
-      // The start is the client's clock and the activity the server's, so a session that
-      // began just before midnight can seem to end the day before.
-      active: last > first ? `${first} to ${last}` : first,
+      active: activeDays(block.started_at, block.last_activity_at),
       message_count: block.message_count,
       ...(block.branch ? { branch: block.branch } : {}),
       ...(namedSessions
@@ -92,9 +100,7 @@ export function agentSearchOutput(
   );
   const page = {
     note: note(result),
-    ...(results.length
-      ? { link: `${options.publicUrl}/app/sessions/{session_id}#{seq}` }
-      : {}),
+    ...(results.length ? { link: messageLink(options.publicUrl) } : {}),
     results,
     ...(result.cursor === null ? {} : { cursor: result.cursor }),
   };

@@ -15,7 +15,7 @@ import {
   type GetOutput,
   type MessageKind,
 } from "@agentcommons/core";
-import { formatGet, formatSearch } from "@agentcommons/core/format";
+import { formatSearch } from "@agentcommons/core/format";
 import { traceFunctionColumns, traceViewCatalog } from "@agentcommons/core/sql";
 import { claudeCode } from "@agentcommons/core/normalizers";
 import { z } from "zod";
@@ -663,12 +663,6 @@ describe("read services on ClickHouse", () => {
     expect(
       Buffer.byteLength(JSON.stringify(detail.result)),
     ).toBeLessThanOrEqual(32768);
-    expect(
-      Buffer.byteLength(formatGet(detail.result).text),
-    ).toBeLessThanOrEqual(32768);
-    expect(formatGet(detail.result).text).toContain(
-      'truncated_fields: ["agent_id","model","tool_name","tool_use_id"]',
-    );
     const found = await search.execute(context(), {
       query: "oversizedmetadataprobe",
     });
@@ -745,9 +739,6 @@ describe("read services on ClickHouse", () => {
     expect(Buffer.byteLength(JSON.stringify(first.result))).toBeLessThanOrEqual(
       32768,
     );
-    expect(Buffer.byteLength(formatGet(first.result).text)).toBeLessThanOrEqual(
-      32768,
-    );
     const tool = await sessions.get(context(), {
       session_id: ids.long,
       from: 1,
@@ -811,7 +802,6 @@ describe("read services on ClickHouse", () => {
     expect(light.header).toBeNull();
     expect(light.messages).toEqual(page.messages);
     expect(light.next).toBeNull();
-    expect(formatGet(light).text.startsWith("seq 0 USER TEXT")).toBe(true);
     // The budget is bounded, and neither it nor the header switch widens what a caller may see.
     for (const page_bytes of [32767, 262145])
       await expect(
@@ -907,11 +897,6 @@ describe("read services on ClickHouse", () => {
         expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(
           32768,
         );
-        expect(
-          Buffer.byteLength(
-            formatGet(page, { continuation: cursor !== null }).text,
-          ),
-        ).toBeLessThanOrEqual(32768);
         cursor = page.next;
       } while (cursor !== null);
       return { seen, pages };
@@ -1094,11 +1079,12 @@ describe("read services on ClickHouse", () => {
       adminRoots.result.items.find((item) => item.session_id === ids.public)
         ?.child_count,
     ).toBe(1);
-    const formatted = formatGet(
-      (await sessions.get(context(), { session_id: ids.child })).result,
-    ).text;
-    expect(formatted).toContain("subagent_runs: 1");
-    expect(formatted).toContain(ids.leaf);
+    expect(
+      (await sessions.get(context(), { session_id: ids.child })).result.header,
+    ).toMatchObject({
+      child_count: 1,
+      children: [{ session_id: ids.leaf }],
+    });
   });
   // @req R-DASH-41
   it("sorts the list by message count in both directions with a session_id tie-break that cursors continue", async () => {
@@ -1265,16 +1251,12 @@ describe("read services on ClickHouse", () => {
       scansPerRelation(counter.drain());
     expect(relatives).toBeLessThanOrEqual(1);
     expect(pageScans).toEqual({ sessions: 1, sessions_by_id: 1 });
-    // The header carries both counts, in JSON and in the text form agents read.
+    // The header carries both counts.
     const got = await sessions.get(context(), { session_id: ids.public });
     expect(got.result.header).toMatchObject({
       agentcommons_search_calls: 2,
       reuses_made: 0,
     });
-    expect(formatGet(got.result).text).toContain(
-      "agentcommons_search_calls: 2",
-    );
-    expect(formatGet(got.result).text).toContain("reuses_made: 0");
   });
   // @req R-DASH-37 @req R-SRCH-17
   it("reports session, message and hit totals over the whole visible set beside every page", async () => {

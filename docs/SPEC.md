@@ -1741,20 +1741,16 @@ A bounded message does not end the page: the page continues with the following m
 so a whole session reads as one bounded preview per message, and `next` names the next
 message, or the rest of the last message when the range ends inside it. The rest of one
 message is read with `from` and `to` set to its `seq` and `cursor` set to its
-`content_cursor` (ADR 0061). The text form an agent reads (§8) carries the full header,
-without `organization_id` and `installation_id`, on the first page of a read and one line
-(`session <id> | title | harness | N messages | continued`) on a continuation page (a call
-with a cursor); each message shows its seq, role, kind, timestamp, model, tool fields,
-content, `message_id`, token counts when recorded, `content_cursor` when bounded and
-`truncated_fields` when any. `raw_record_id`, `ingest_batch_id` and the omitted header
-fields stay in the JSON. REST callers may raise `page_bytes` up to the 256 KB page cap, and the
+`content_cursor` (ADR 0061). The text the dashboard copies carries the full header
+without `organization_id` and `installation_id`; a copied message shows its seq, role,
+kind, timestamp, model, tool fields, content, `message_id`, token counts when recorded,
+`content_cursor` when bounded and `truncated_fields` when any. `raw_record_id`,
+`ingest_batch_id` and the omitted header fields stay in the JSON. REST callers may raise `page_bytes` up to the 256 KB page cap, and the
 dashboard reads at that cap (§10). The header is the expensive part of a read (one
 `sessions` scan carrying the row with its parent and child refs, plus the parent and
 root links from control); a REST caller that already holds it passes
 `header=false` and gets `header: null` with the messages, its visibility checked against
-the light session state instead, so a whole transcript computes the header once. The MCP
-tool advertises neither `page_bytes` nor `header` and rejects both, so agents always read
-32 KB pages with the header (ADR 0061). Full file lists, commits, and trees come from SQL.
+the light session state instead, so a whole transcript computes the header once. Full file lists, commits, and trees come from SQL.
 The header includes at most ten visible child references, exact `child_count`, and
 `children_truncated`. `truncated_fields` names any free-text or array fields shortened
 to keep the header within 12 KB; complete values remain queryable through SQL. Header
@@ -1762,6 +1758,9 @@ size must never prevent transcript pagination. Message tool name, tool identity,
 model, and agent identity previews use the same 256-byte metadata bound as search;
 each message includes `truncated_fields`. Oversized metadata must not block content
 pagination, and stable database IDs are never shortened (ADR 0022).
+
+All of this is the REST read. The MCP `get` tool has its own input and output and always
+reads 32 KB pages (§8.2, ADR 0118).
 
 ### 7.4 `sql`
 
@@ -2155,7 +2154,7 @@ error name and code, since their messages can contain SQL text and query values.
 ### 8.2 Catalog: static, permission-filtered
 
 The default catalog is the read tools and nothing else. User tools (`sessions:read`):
-`search`, `get`, `sql`, exactly as §7.2–7.4; discovery of views and columns is
+`search`, `get`, `sql`, over the operations of §7.2–7.4; discovery of views and columns is
 `schema_columns` via `sql`, so no further tool is needed to write a query. The organization
 dashboard tools `dashboard_list`, `dashboard_get`, `dashboard_render`, `dashboard_save` and
 `dashboard_delete` (§10) form the `dashboards` tool group, listed only for keys whose
@@ -2185,8 +2184,8 @@ No data-derived schema content. The `sql` description lists the
 views by name with one line each and the discovery query; it does not enumerate every
 column. Every `search` filter carries its one-line meaning in the advertised input schema,
 and the `search` description says how filters combine and gives one example call using the
-files filters (`file_prefix` with `file_operation`); the `get` description names what the
-header and messages carry and how to continue with `next`. The catalog advertises the
+files filters (`file_prefix` with `file_operation`); the `get` description says how to
+outline a session, read messages whole and continue with `next`. The catalog advertises the
 compact `searchToolInputSchema`, whose `where` item is one object (`field`, `op`, `path`,
 `value`) with the operator meanings on `op`, instead of the four-variant union; calls are
 still parsed with the strict `searchInputSchema`, and a unit test proves every condition the
@@ -2224,6 +2223,36 @@ carries `matches` in `seq` order and `total_matches`. A match carries `offset` o
 parts. `link` is the one address pattern for every match, on the deployment's `PUBLIC_URL`.
 Fields without a value are left out. The tool does not take `context`;
 `get` reads the messages around a match.
+
+`get` gives an agent its own input and result too (ADR 0118), again the same JSON as
+`structuredContent` and as the text.
+
+- `session_id` is a full id, its first 13 characters, or a dashboard link. A link's `#seq`
+  is where reading starts unless the call gives `from`, `to` or `seqs`, and its `?child=` run
+  is the session when present. A prefix resolves among the sessions the caller can browse;
+  one that names several answers `400 SESSION_AMBIGUOUS` and lists them. A session the
+  caller cannot see answers as one that does not exist.
+- A call chooses messages by `from`/`to`, `role`, `kinds`, `last` (applied after the others)
+  and `preview_chars` (the first N characters of each message, at most 4,000), or names up to
+  100 by `seqs`. `role` returns `TEXT` unless `kinds` is set. Calls that mix the two ways or
+  contradict themselves are refused with what to change.
+- `role: "PERSON"` returns only what a person typed, by the stored author (ADR 0114) or, in a
+  session without stored authors, by the shared best guess, which `note` says. `hidden` names
+  the `USER` text messages left out between the page's start and end: the first 50, with
+  `hidden_count` when there are more. One read considers 2,000 `USER` text messages.
+- The result is `session` on the first page (`session_id`, `title`, `user_email`, `active`,
+  `message_count`, `child_count`, `branch`), `details` (the whole §7.3 header) on the first
+  page when asked, `note`, `hidden`, `link` (the address pattern of this session's messages),
+  `messages` (`seq`, `at`, `role`, `author`, `kind`, `tool_name`, `tool_use_id`, `content`,
+  `length`) and `next`. Fields without a value are left out, as are `kind` for `TEXT`, `role`
+  when the call named it, and `author` for a person's message.
+- A page is at most 32 KB of JSON. Messages are whole when all those selected fit. When they
+  do not, one over 8 KB is cut to its first 8 KB and carries `length`, its full size in
+  characters, unless it is the last selected or named in `seqs`. A message that does not fit
+  in the rest of the page starts the next one; only a message longer than a page is split,
+  and `next` continues inside it.
+- Filters and `last` run on message metadata; only the text of the page's messages is read,
+  and previews are cut in ClickHouse.
 
 Search, get, SQL and administrative history descriptions open with this governing sentence:
 _"Use this to check whether earlier sessions already worked on what your task names, and
@@ -2997,7 +3026,7 @@ investigation, and the UI never invents a spawning link the harness did not reco
 where it sits (under its call or in the section), loads the child's pages until `seq` is
 present and selects that message; the plain `#<seq>` hash keeps selecting the root's own
 message. Search hits and `get` child refs carry `root_session_id` and
-`parent_tool_use_id`, and the `get` text header lists each child with `spawned_by`, so
+`parent_tool_use_id`, and the copied header text lists each child with `spawned_by`, so
 a reader or an agent places a child under its call without another call. The sessions
 list always sends `roots_only` and has no control to list child runs as rows: they are read
 inside their root. Its Subagents column shows `child_count`.
@@ -3034,7 +3063,7 @@ Beside the list controls it shows the response's `total.sessions` and `total.mes
 `total.hits` in `total.sessions` ("12 hits in 4 sessions"); both are server counts over
 everything the current filters or words match under the caller's visibility, never a
 count of the rows on the page.
-The `get` text header ends with a `subagent_runs` line naming the child sessions so an
+The copied header text ends with a `subagent_runs` line naming the child sessions so an
 agent can follow them; a **Reused by** panel listing every later session that read this one
 through `get` (session, user, harness, when) and a "Reused from" list of the sessions this
 one read; a Raw tab paging the redacted raw records; a **Download CSV** action beside the
@@ -4676,24 +4705,69 @@ the byte budgets of §8.2.
   },
   {
     "name": "get",
-    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit: a header (who ran it, harness, model, repository, branch, start, end, status, message, tool call, token, file, commit and reuse counts, tools_used, root_session_id, parent and child sessions) and its messages in seq order with role, kind, tool_name, tool_use_id and content. Each child ref carries parent_tool_use_id, the tool_use_id of the TOOL_USE message here that spawned it (null when unrecorded), so a subagent run reads in place under its call. Bound a range with from/to; when next is not null, pass it as cursor. Example, the first 40 messages: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"from\":0,\"to\":40}.",
+    "description": "Use this to check whether earlier sessions already worked on what your task names, and whenever the user asks about earlier sessions; run long investigations in a subagent that returns only findings with session ids. Open one session by session_id, usually the best search hit, and read its messages in seq order. Outline it with preview_chars, then read messages whole with seqs. role: \"PERSON\" is what someone typed; role: \"ASSISTANT\" with last: 1 is the final answer; from and to bound a range, such as around a hit's seq. When a page does not hold every message, long ones are cut and carry length, their full size. next, when present, is the cursor of the following page. Cite link with the seq you used. Example, what the person asked for: {\"session_id\":\"01a08fd7-9907-72a3-9135-80162670d93a\",\"role\":\"PERSON\",\"preview_chars\":200}.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "session_id": {
+          "type": "string",
+          "description": "Full id, its first 13 characters, or a dashboard link; a link's #seq is where reading starts"
+        },
+        "role": {
+          "description": "One role, TEXT only unless kinds is set. PERSON: only what someone typed, without the notifications, reminders and agent prompts USER also holds",
+          "type": "string",
+          "enum": ["PERSON", "USER", "ASSISTANT"]
+        },
+        "kinds": {
+          "description": "Default TEXT, THINKING, TOOL_USE, TOOL_RESULT, or TEXT with role. META is harness housekeeping",
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["TEXT", "THINKING", "TOOL_USE", "TOOL_RESULT", "META"]
+          }
+        },
         "from": {
-          "description": "First message seq to return (inclusive)",
+          "description": "First seq",
           "type": "integer",
           "minimum": 0,
-          "maximum": 9007199254740991
+          "maximum": 4294967295
         },
         "to": {
-          "description": "Last message seq to return (inclusive)",
+          "description": "Last seq, inclusive",
           "type": "integer",
           "minimum": 0,
-          "maximum": 9007199254740991
+          "maximum": 4294967295
+        },
+        "last": {
+          "description": "Only the last N messages, after the other filters",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "preview_chars": {
+          "description": "First N characters of each message, with its full length",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4000
+        },
+        "seqs": {
+          "description": "These messages, whole; use instead of a range and filters",
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          }
+        },
+        "details": {
+          "description": "Also send every session field: harness, model, repository, commits, tools_used, counts, parent and children",
+          "type": "boolean"
         },
         "cursor": {
-          "description": "The next value of a previous page; omit to start at from",
+          "description": "next of the previous page; repeat the other arguments",
           "anyOf": [
             {
               "type": "object",
@@ -4701,8 +4775,7 @@ the byte budgets of §8.2.
                 "seq": {
                   "type": "integer",
                   "minimum": 0,
-                  "maximum": 9007199254740991,
-                  "description": "Message position (seq) to continue from"
+                  "maximum": 4294967295
                 },
                 "offset": {
                   "type": "integer",
@@ -4712,27 +4785,12 @@ the byte budgets of §8.2.
                 }
               },
               "required": ["seq", "offset"],
-              "additionalProperties": false,
-              "description": "Position inside a session's messages for continuing a read"
+              "additionalProperties": false
             },
             {
               "type": "null"
             }
           ]
-        },
-        "kinds": {
-          "description": "Message kinds to return, in seq order. Left out: META, the harness's housekeeping records (tool listings, skill listings, reminders); list it to read them. Default TEXT, THINKING, TOOL_USE, TOOL_RESULT",
-          "minItems": 1,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": ["TEXT", "THINKING", "TOOL_USE", "TOOL_RESULT", "META"]
-          }
-        },
-        "session_id": {
-          "type": "string",
-          "format": "uuid",
-          "description": "Session to read, from a search result or the sessions view"
         }
       },
       "required": ["session_id"],
@@ -5191,28 +5249,30 @@ the complete schemas are the route's in the OpenAPI document.
 }
 ```
 
-`get` text rendering; structuredContent contains the corresponding schema-validated fixture value.
+`get` result, the same JSON in the text and in structuredContent (ADR 0118), indented here.
 
-```text
-session_id: 00000000-0000-4000-8000-000000000001 | title: Investigate the transport session index | harness: CLAUDE_CODE
-harness_version: null | entrypoint: null | model: null
-models_used: [] | user_email: transport-primary@example.com | installation_hostname: transport-fixture
-repo_name: github.com/rek7/agentcommons | repo_url: github.com/rek7/agentcommons | branch: main
-observed_branches: ["main"] | cwd_relative: . | start_commit: abc123
-end_commit: null | started_at: 2026-09-07T01:00:00.000Z | ended_at: null
-status: ACTIVE | visibility: PUBLIC | purged_at: null
-end_reason: null | message_count: 1 | tool_call_count: 0
-input_tokens: 0 | output_tokens: 0 | tools_used: []
-file_count: 0 | observed_commit_count: 0 | observed_branch_count: 1
-reuse_count: 0 | agentcommons_search_calls: 0 | reuses_made: 0
-agent_type: null | automation: null | parent_session_id: null
-parent_relation: null | parent_tool_use_id: null | parent: null
-children: [] | child_count: 0 | children_truncated: false
-truncated_fields: [] | root_session_id: 00000000-0000-4000-8000-000000000001
-
-seq 0 USER TEXT timestamp=2026-09-07T01:00:00.000Z model=null
-Investigate the transport session index
-message_id: 00000000-0000-4000-8000-000000000003
+```json
+{
+  "session": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "title": "Investigate the transport session index",
+    "user_email": "transport-primary@example.com",
+    "active": "2026-09-07",
+    "message_count": 1,
+    "child_count": 0,
+    "branch": "main"
+  },
+  "note": "Times are UTC.",
+  "link": "http://localhost:3000/app/sessions/00000000-0000-4000-8000-000000000001#{seq}",
+  "messages": [
+    {
+      "seq": 0,
+      "at": "2026-09-07 01:00",
+      "role": "USER",
+      "content": "Investigate the transport session index"
+    }
+  ]
+}
 ```
 
 `sql` text rendering; structuredContent contains the corresponding schema-validated fixture value.

@@ -4,12 +4,22 @@ export {
   spawnPlacements,
 } from "./session-navigation.js";
 export type { SpawnedRun } from "./session-navigation.js";
-export { agentSearchOutput, formatAgentSearch } from "./agent-search.js";
+export {
+  agentSearchOutput,
+  formatAgentSearch,
+  messageLink,
+} from "./agent-search.js";
+export {
+  agentGetMessage,
+  agentGetNote,
+  agentGetSession,
+  formatAgentGet,
+} from "./agent-get.js";
 export { searchNextStep } from "./search-next.js";
 export type { SearchNextInput } from "./search-next.js";
 import type { SearchOutput } from "../schemas/search.js";
 import { excerptText } from "./agent-search.js";
-import type { GetOutput, Message, SessionHeader } from "../schemas/get.js";
+import type { Message, SessionHeader } from "../schemas/get.js";
 import type { SqlOutput } from "../schemas/sql.js";
 import type { JsonValue } from "../schemas/common.js";
 
@@ -149,12 +159,8 @@ export function formatSessionHeader(header: SessionHeader): string {
   }
   return lines.join("\n");
 }
-/** The one-line header a continuation page carries: the reader already has the full one. */
-export function formatSessionLine(header: SessionHeader): string {
-  return `session ${header.session_id} | title: ${inline(header.title)} | ${header.harness} | ${String(header.message_count)} messages | continued`;
-}
 /**
- * One message as an agent reads it: the identifying line, the content, then the message id
+ * One message as the dashboard copies it: the identifying line, the content, then the message id
  * and only the details that carry information (token counts when recorded, a cursor when
  * the content is bounded, shortened fields when any). Record and batch ids stay in the JSON.
  */
@@ -185,28 +191,6 @@ export function formatMessage(message: Message): string {
       : []),
   ];
   return `${metadata.join(" ")}\n${message.content}\n${details.join("\n")}`;
-}
-/**
- * The text of one `get` page. The first page of a read carries the full header; a
- * continuation page (the caller passed a cursor) carries one line, since the reader holds
- * the header from the first page.
- */
-export function formatGet(
-  result: GetOutput,
-  options: { continuation?: boolean } = {},
-): Formatted<GetOutput> {
-  const text = [
-    ...(result.header === null
-      ? []
-      : [
-          options.continuation
-            ? formatSessionLine(result.header)
-            : formatSessionHeader(result.header),
-        ]),
-    ...result.messages.map(formatMessage),
-    ...(result.next === null ? [] : [`next: ${JSON.stringify(result.next)}`]),
-  ].join("\n\n");
-  return { text, structuredContent: result };
 }
 export function formatSql(result: SqlOutput): Formatted<SqlOutput> {
   const cell = (item: JsonValue) => inline(item).replaceAll("|", "\\|");

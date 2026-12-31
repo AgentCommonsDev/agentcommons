@@ -29,6 +29,7 @@ import {
   sessionReuseOutputSchema,
   reusePagePositionSchema,
   sessionIdSchema,
+  type agentGetInputSchema,
   type CallerContext,
   type ContentCursor,
   type GetOutput,
@@ -37,12 +38,6 @@ import {
   type SessionHeader,
 } from "@agentcommons/core";
 import type { TraceReadClient } from "@agentcommons/traces";
-import {
-  formatGet,
-  formatMessage,
-  formatSessionHeader,
-  formatSessionLine,
-} from "@agentcommons/core/format";
 import { hasAdminAuthority } from "@agentcommons/db";
 import { z } from "zod";
 import {
@@ -63,11 +58,11 @@ import {
   messageText,
   readMessagePayloads,
 } from "../repositories/message-payload.js";
+import { readAgentPage } from "./agent-get.js";
 import { ServiceError, type ServiceContext } from "./context.js";
 import {
   boundedPage,
   compactMetadata,
-  fitsToolBudget,
   offsetPage,
   pickSchema,
   wireRow,
@@ -132,55 +127,26 @@ const CATALOG_TEXT_FIELDS = [
   "repo_url",
 ];
 
-/**
- * Running JSON and text sizes of one get page, mirroring how `formatGet` joins the header,
- * messages and `next` with blank lines, so each candidate message costs one serialization
- * instead of re-rendering the whole page.
- */
+/** The running JSON size of one page, so each candidate message costs one serialization. */
 class GetPageBudget {
-  private json: number;
-  private text: number;
+  private bytes: number;
   private count = 0;
   constructor(
     header: SessionHeader | null,
     private readonly limit: number,
-    continuation: boolean,
   ) {
-    this.json =
+    this.bytes =
       jsonByteLength({ header, messages: [], next: null }) -
       jsonByteLength(null);
-    this.text = header
-      ? Buffer.byteLength(
-          continuation
-            ? formatSessionLine(header)
-            : formatSessionHeader(header),
-        )
-      : 0;
   }
   private cost(message: Message) {
-    return {
-      json: jsonByteLength(message) + (this.count ? 1 : 0),
-      text: 2 + Buffer.byteLength(formatMessage(message)),
-    };
+    return jsonByteLength(message) + (this.count ? 1 : 0);
   }
   fits(message: Message, next: ContentCursor | null): boolean {
-    const added = this.cost(message);
-    const tail =
-      next === null
-        ? { json: jsonByteLength(null), text: 0 }
-        : {
-            json: jsonByteLength(next),
-            text: 2 + Buffer.byteLength(`next: ${JSON.stringify(next)}`),
-          };
-    return (
-      this.json + added.json + tail.json <= this.limit &&
-      this.text + added.text + tail.text <= this.limit
-    );
+    return this.bytes + this.cost(message) + jsonByteLength(next) <= this.limit;
   }
   add(message: Message): void {
-    const added = this.cost(message);
-    this.json += added.json;
-    this.text += added.text;
+    this.bytes += this.cost(message);
     this.count++;
   }
 }
@@ -303,6 +269,38 @@ export class SessionService {
   }
 
   /**
+   * The `get` tool's read (ADR 0118): the same audited action as `get`, with the agent's
+   * own input and output. The audit names the session the reference resolved to.
+   */
+  getForAgent(
+    context: ServiceContext,
+    input: z.input<typeof agentGetInputSchema>,
+    publicUrl: string,
+  ) {
+    let sessionId: string | null = null;
+    return readOperation(
+      this.dependencies.audit,
+      context,
+      { action: "get", resourceType: "session", detail: input },
+      (caller) =>
+        this.dependencies.readers.read(caller, async (client) => {
+          const page = await readAgentPage(client, caller, input, publicUrl);
+          sessionId = page.sessionId;
+          return page.output;
+        }),
+      {
+        describeResult: (result) => ({
+          session_id: sessionId,
+          header: result.session !== undefined,
+          message_count: result.messages.length,
+          next: result.next ?? null,
+        }),
+        describeResources: () => (sessionId === null ? [] : [sessionId]),
+      },
+    );
+  }
+
+  /**
    * One `get` page as a fenced read produces it, with no audit of its own: the header
    * (unless `header` is false), the messages that fit `page_bytes` in seq order, and the
    * `next` cursor. `get` wraps it in one audited read; the CSV export reads every page of
@@ -340,17 +338,13 @@ export class SessionService {
       ),
     ]);
     const output: GetOutput = { header, messages: [], next: null };
-    if (header && !fitsToolBudget(output, formatGet))
+    if (header && jsonByteLength(output) > responseBytes.read)
       throw new ServiceError(
         413,
         "SESSION_HEADER_TOO_LARGE",
         "The session header exceeds the response limit. Use SQL to select the fields you need.",
       );
-    const budget = new GetPageBudget(
-      header,
-      request.page_bytes,
-      request.cursor !== null && request.cursor !== undefined,
-    );
+    const budget = new GetPageBudget(header, request.page_bytes);
     // Fetch only a prefix that can contribute to this bounded page. One large
     // first message remains readable through the existing lossless byte cursor.
     // A row costs the slice the page will carry, not its whole payload, so a page
@@ -399,7 +393,7 @@ export class SessionService {
       );
       let item: Message | null = null;
       // JSON escaping and the header affect the remaining byte budget. Reduce the
-      // content slice until both representations fit, preserving character boundaries.
+      // content slice until the page fits, preserving character boundaries.
       const sliceBytes = contentSliceBytes(
         request.page_bytes,
         messageKindSchema.parse(message.kind),

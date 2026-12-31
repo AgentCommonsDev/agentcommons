@@ -441,6 +441,30 @@ export function baseViews(database: string): TraceViewDefinition[] {
       "message_payloads",
       `SELECT message_id,content,tool_input FROM (${messageRelationSql(database, true)})`,
     ),
+    // The start of each named message, cut inside the latest-row aggregate, so a page of
+    // previews holds and transfers what it shows and not the payloads (ADR 0118).
+    traceView(
+      "message_previews",
+      latestRowsSql(
+        database,
+        "messages",
+        {
+          message_id: messageColumns.message_id,
+          kind: messageColumns.kind,
+          content: messageColumns.content,
+          content_length: "UInt64",
+          tool_input: messageColumns.tool_input,
+          tool_input_length: "UInt64",
+        },
+        {
+          content: "substringUTF8(r.content,1,{characters:UInt32})",
+          content_length: "lengthUTF8(r.content)",
+          tool_input: "substringUTF8(r.tool_input,1,{characters:UInt32})",
+          tool_input_length: "lengthUTF8(r.tool_input)",
+        },
+        { sessions: "session_ids", rows: "message_ids" },
+      ),
+    ),
     traceView(
       "message_chunks",
       latestRowsSql(database, "message_chunks"),

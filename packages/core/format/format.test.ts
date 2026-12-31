@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   agentSearchOutput,
   formatAgentSearch,
-  formatGet,
   formatMessage,
   formatSearch,
   formatSessionHeader,
@@ -12,7 +11,6 @@ import {
 import {
   messageSchema,
   type GetOutput,
-  type Message,
   type SessionHeader,
 } from "../schemas/get.js";
 import {
@@ -415,45 +413,37 @@ describe("shared text and structured formatters", () => {
     expect(none).not.toContain("from teammates");
   });
   // @req R-GET-03 @req R-GET-06
-  it("includes every header fact an agent uses, nullable usage, thinking, and message continuation", () => {
-    const formatted = formatGet(get);
-    expect(formatted.structuredContent).toEqual(get);
+  it("copies every header fact a reader uses, nullable usage, thinking, and message continuation", () => {
+    const [message] = get.messages;
+    if (!message) throw new Error("The fixture has no message.");
+    const headerText = formatSessionHeader(header);
     for (const key of Object.keys(header))
       if (
         key === "organization_id" ||
         key === "installation_id" ||
         key === "by_teammate"
       )
-        expect(formatted.text).not.toContain(`${key}:`);
-      else expect(formatted.text).toContain(`${key}:`);
-    expect(formatted.text).toContain("input_tokens: 9007199254740993");
-    expect(formatted.text).toContain("reuse_count: 2");
-    expect(formatted.text).toContain("agentcommons_search_calls: 3");
-    expect(formatted.text).toContain("reuses_made: 1");
-    expect(formatted.text).toContain("output_tokens: null");
-    expect(formatted.text).toContain("seq 2 ASSISTANT THINKING");
-    expect(formatted.text).toContain('content_cursor: {"seq":2,"offset":4096}');
-    expect(formatted.text).toContain('next: {"seq":2,"offset":4096}');
+        expect(headerText).not.toContain(`${key}:`);
+      else expect(headerText).toContain(`${key}:`);
+    expect(headerText).toContain("input_tokens: 9007199254740993");
+    expect(headerText).toContain("output_tokens: null");
+    expect(headerText).toContain("reuse_count: 2");
+    expect(headerText).toContain("agentcommons_search_calls: 3");
+    expect(headerText).toContain("reuses_made: 1");
+    const text = formatMessage(message);
+    expect(text).toContain("seq 2 ASSISTANT THINKING");
+    expect(text).toContain('content_cursor: {"seq":2,"offset":4096}');
     // Record and batch ids stay in the JSON; a message without recorded usage has no
-    // token line; a continuation page carries one header line, not the full header.
-    expect(formatted.text).not.toContain("raw_record_id");
-    expect(formatted.text).not.toContain("ingest_batch_id");
-    expect(formatted.text).toContain(
-      `message_id: ${get.messages[0]?.message_id ?? ""}`,
-    );
+    // token line.
+    expect(text).not.toContain("raw_record_id");
+    expect(text).not.toContain("ingest_batch_id");
+    expect(text).toContain(`message_id: ${message.message_id}`);
     const quiet = formatMessage({
-      ...(get.messages[0] as Message),
+      ...message,
       input_tokens: null,
       output_tokens: null,
     });
     expect(quiet).not.toContain("input_tokens");
-    const continued = formatGet(get, { continuation: true }).text;
-    expect(continued.startsWith(`session ${header.session_id} | title:`)).toBe(
-      true,
-    );
-    expect(continued).toContain("| continued");
-    expect(continued).not.toContain("repo_url:");
-    expect(continued).toContain("seq 2 ASSISTANT THINKING");
   });
   // @req R-GET-03
   it("names child sessions so agents can follow subagent runs", () => {
@@ -479,7 +469,7 @@ describe("shared text and structured formatters", () => {
         },
       ],
     };
-    const text = formatGet({ ...get, header: withChildren }).text;
+    const text = formatSessionHeader(withChildren);
     expect(text).toContain("subagent_runs: 3 child sessions");
     expect(text).toContain(
       `${childId} SUBAGENT agent_type=Explore spawned_by=redacted-${"a".repeat(64)}`,
@@ -487,7 +477,7 @@ describe("shared text and structured formatters", () => {
     expect(text).toContain(`${sessionId} FORK`);
     expect(text).not.toContain(`${sessionId} FORK spawned_by`);
     expect(text).toContain("truncated");
-    expect(formatGet(get).text).not.toContain("subagent_runs");
+    expect(formatSessionHeader(header)).not.toContain("subagent_runs");
   });
   // @req R-GET-08
   it("marks a teammate-authored session's author in the header", () => {

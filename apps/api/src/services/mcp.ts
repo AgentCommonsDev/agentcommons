@@ -9,7 +9,7 @@ import * as schema from "@agentcommons/core/schemas";
 import {
   agentSearchOutput,
   formatAgentSearch,
-  formatGet,
+  formatAgentGet,
   formatSql,
   formatJson,
   formatDashboard,
@@ -111,8 +111,8 @@ interface Definition<
     context: ServiceContext,
     input: z.output<I>,
   ): Promise<ServiceResult<unknown>>;
-  /** Renders the text form; `input` lets a formatter know what was asked (a continuation page). */
-  format(value: z.output<O>, input: z.output<I>): Formatted<z.output<O>>;
+  /** Renders the text form. */
+  format(value: z.output<O>): Formatted<z.output<O>>;
 }
 /** Types one tool's input and output from its schemas; the catalog holds the erased form. */
 const define = <I extends z.ZodType, O extends z.ZodType>(
@@ -299,14 +299,11 @@ export class McpService {
         permission: "read",
         readOnly: true,
         destructive: false,
-        input: schema.getInputSchema,
-        toolInput: schema.getToolInputSchema,
-        output: schema.getOutputSchema,
-        execute: (ctx, input) => services.sessions.get(ctx, input),
-        format: (result, input) =>
-          formatGet(result, {
-            continuation: input.cursor !== null && input.cursor !== undefined,
-          }),
+        input: schema.agentGetInputSchema,
+        output: schema.agentGetOutputSchema,
+        execute: (ctx, input) =>
+          services.sessions.getForAgent(ctx, input, options.publicUrl),
+        format: formatAgentGet,
       }),
       define({
         name: "sql",
@@ -685,14 +682,13 @@ export class McpService {
             );
           requirePermission(current, definition.permission);
           // A call satisfies the advertised schema first: fields the catalog does not
-          // show (the REST page budget, the CSV format) are not open to agents.
+          // show (such as `search`'s neighbour count) are not open to agents.
           const args = input ?? {};
           definition.toolInput?.parse(args);
           const parsed = definition.input.parse(args);
           const value = await definition.execute(current, parsed);
           const formatted = definition.format(
             definition.output.parse(value.result),
-            parsed,
           );
           return {
             content: [{ type: "text" as const, text: formatted.text }],

@@ -8,7 +8,12 @@ import {
 } from "./common.js";
 import {
   contentCursorSchema,
+  agentGetInputSchema,
+  agentGetMessageSchema,
+  agentGetOutputSchema,
+  agentGetSessionSchema,
   getInputSchema,
+  parseSessionReference,
   getOutputSchema,
   messageSchema,
   sessionHeaderSchema,
@@ -105,6 +110,10 @@ describe("shared search contract", () => {
       searchMessageSchema,
       searchOutputSchema,
       getInputSchema,
+      agentGetInputSchema,
+      agentGetSessionSchema,
+      agentGetMessageSchema,
+      agentGetOutputSchema,
       sessionHeaderSchema,
       messageSchema,
       getOutputSchema,
@@ -223,6 +232,80 @@ describe("get and SQL boundaries", () => {
       getInputSchema.safeParse({ session_id: sessionId, cursor: "m1:4096" })
         .success,
     ).toBe(false);
+  });
+  // @req R-GET-12
+  it("names a session by full id, by its first 13 characters, or by a dashboard link", () => {
+    const child = "0192a3f0-7c1e-7d1a-9b0e-3f2a1c9d4e66";
+    const page = `https://app.example.com/app/sessions/${sessionId}`;
+    for (const [text, reference] of [
+      [sessionId, { id: sessionId }],
+      [
+        ` ${sessionId.slice(0, 13).toUpperCase()} `,
+        { prefix: sessionId.slice(0, 13) },
+      ],
+      [page, { id: sessionId }],
+      [`${page}/#12`, { id: sessionId, seq: 12 }],
+      [`${page}?view=tree#notes`, { id: sessionId }],
+      [`${page}#99999999999`, { id: sessionId }],
+      // A page can show a run inside the session, whose messages the fragment counts.
+      [`${page}?child=${child}#3`, { id: child, seq: 3 }],
+    ] as const)
+      expect(parseSessionReference(text), text).toEqual(reference);
+    for (const text of [
+      "",
+      sessionId.slice(0, 12),
+      sessionId.slice(0, 14),
+      `https://app.example.com/app/reports/${sessionId}`,
+      `/app/sessions/${sessionId}`,
+      "https://app.example.com/app/sessions/latest",
+    ]) {
+      expect(parseSessionReference(text), text).toBeNull();
+      expect(
+        agentGetInputSchema.safeParse({ session_id: text }).error?.issues[0]
+          ?.message,
+      ).toBe(
+        "Use a full session_id, its first 13 characters, or a dashboard link to a session.",
+      );
+    }
+  });
+  // @req R-GET-13
+  it("refuses get arguments that contradict each other, and says what to change", () => {
+    const refusal = (input: object) =>
+      agentGetInputSchema
+        .safeParse({ session_id: sessionId, ...input })
+        .error?.issues.map(
+          ({ path, message }) => `${path.join(".")}: ${message}`,
+        )
+        .join(" ");
+    for (const input of [
+      {},
+      { role: "PERSON", kinds: ["TEXT"], last: 3, preview_chars: 200 },
+      { role: "ASSISTANT", kinds: ["TOOL_USE"], from: 2, to: 2 },
+      { seqs: [4, 9], details: true, cursor: { seq: 9, offset: 10 } },
+      { preview_chars: 200, cursor: { seq: 9, offset: 0 } },
+      { cursor: null },
+    ])
+      expect(refusal(input), JSON.stringify(input)).toBeUndefined();
+    for (const [input, message] of [
+      [
+        { seqs: [1], from: 0, last: 2 },
+        "seqs: seqs names the messages and returns them whole. Leave out from, last, or leave out seqs.",
+      ],
+      [{ from: 2, to: 1 }, "to: to must be at least from."],
+      [{ role: "PERSON", kinds: ["TOOL_USE"] }, 'kinds: role "PERSON" returns'],
+      [{ from: 2, cursor: { seq: 1, offset: 0 } }, "cursor: The cursor must"],
+      [{ seqs: [2], cursor: { seq: 1, offset: 0 } }, "cursor: The cursor must"],
+      [
+        { preview_chars: 9, cursor: { seq: 1, offset: 5 } },
+        "preview_chars: preview_chars shows the start",
+      ],
+      [{ preview_chars: 0 }, "preview_chars: "],
+      [{ last: 0 }, "last: "],
+      [{ seqs: [] }, "seqs: "],
+      [{ role: "SYSTEM" }, "role: "],
+      [{ page_bytes: 262144 }, "page_bytes"],
+    ] as const)
+      expect(refusal(input), JSON.stringify(input)).toContain(message);
   });
   it("limits SQL by UTF-8 bytes instead of JavaScript characters", () => {
     const sql = "界".repeat(7000);

@@ -3,20 +3,20 @@ import { z } from "zod";
 import { ToolSchema } from "@modelcontextprotocol/sdk/types.js";
 import { format, resolveConfig } from "prettier";
 import {
-  getOutputSchema,
+  agentGetOutputSchema,
   agentSearchOutputSchema,
   sqlOutputSchema,
   jsonValueSchema,
   type JsonValue,
 } from "@agentcommons/core";
-import { formatGet, formatSql } from "@agentcommons/core/format";
+import { formatSql } from "@agentcommons/core/format";
 
 const mcpFixtureSchema = z.strictObject({
   tools: z.array(ToolSchema),
   /** The `administration` group as an administrator key lists it (ADR 0072). */
   administration: z.array(ToolSchema),
   search: agentSearchOutputSchema,
-  get: getOutputSchema,
+  get: agentGetOutputSchema,
   sql: sqlOutputSchema,
 });
 const fixtureUrl = new URL(
@@ -30,6 +30,13 @@ export const appendixMarker =
 /** Replace only nondeterministic identifiers, receipt times and days, and SQL timing. */
 function normalizeMcpFixture(value: unknown): z.infer<typeof mcpFixtureSchema> {
   const identifiers = new Map<string, string>();
+  const identifier = (value: string): string => {
+    const known = identifiers.get(value);
+    if (known) return known;
+    const next = `00000000-0000-4000-8000-${String(identifiers.size + 1).padStart(12, "0")}`;
+    identifiers.set(value, next);
+    return next;
+  };
   const normalize = (value: JsonValue, field = ""): JsonValue => {
     if (Array.isArray(value)) return value.map((item) => normalize(item));
     if (value !== null && typeof value === "object")
@@ -40,19 +47,19 @@ function normalizeMcpFixture(value: unknown): z.infer<typeof mcpFixtureSchema> {
     // The seeded session is received on the day the test runs.
     if (field === "active") return "2026-09-07";
     if (typeof value !== "string") return value;
+    // A `get` link holds the id of the session it opens.
+    if (field === "link")
+      return value.replace(
+        /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/,
+        identifier,
+      );
     if (/^\d{4}-\d\d-\d\dT/.test(value)) return "2026-09-07T01:00:00.000Z";
     if (
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         value,
       )
-    ) {
-      if (!identifiers.has(value))
-        identifiers.set(
-          value,
-          `00000000-0000-4000-8000-${String(identifiers.size + 1).padStart(12, "0")}`,
-        );
-      return identifiers.get(value) ?? value;
-    }
+    )
+      return identifier(value);
     if (field === "organization_id") return "fixture-organization";
     return value;
   };
@@ -89,19 +96,7 @@ export async function renderAppendix(
     )
     .join(
       "\n",
-    )}\n\n\`search\` result, the same JSON in the text and in structuredContent (ADR 0113), indented here.\n\n\`\`\`json\n${JSON.stringify(fixture.search, null, 2)}\n\`\`\`\n\n${(
-    [
-      ["get", formatGet(fixture.get)],
-      ["sql", formatSql(fixture.sql)],
-    ] as const
-  )
-    .map(
-      ([name, formatted]) =>
-        `\`${name}\` text rendering; structuredContent contains the corresponding schema-validated fixture value.\n\n\`\`\`text\n${formatted.text}\n\`\`\``,
-    )
-    .join(
-      "\n\n",
-    )}\n\nTool failures return \`isError: true\` and a text JSON error without structuredContent.\n`;
+    )}\n\n\`search\` result, the same JSON in the text and in structuredContent (ADR 0113), indented here.\n\n\`\`\`json\n${JSON.stringify(fixture.search, null, 2)}\n\`\`\`\n\n\`get\` result, the same JSON in the text and in structuredContent (ADR 0118), indented here.\n\n\`\`\`json\n${JSON.stringify(fixture.get, null, 2)}\n\`\`\`\n\n\`sql\` text rendering; structuredContent contains the corresponding schema-validated fixture value.\n\n\`\`\`text\n${formatSql(fixture.sql).text}\n\`\`\`\n\nTool failures return \`isError: true\` and a text JSON error without structuredContent.\n`;
   return format(markdown, {
     ...(await resolveConfig(specUrl)),
     parser: "markdown",
