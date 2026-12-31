@@ -111,6 +111,14 @@ export interface TraceQueryClient {
 /** Same control transaction that holds the publication fence; never acquire a nested pool connection. */
 export interface TraceReadClient extends TraceQueryClient {
   control: Prisma.TransactionClient;
+  /** `timeoutMs` ends one query early, inside the budget every query of the read shares. */
+  query<Row extends Record<string, unknown> = Record<string, unknown>>(
+    sql: string,
+    parameters?: TraceParameters,
+    options?: { timeoutMs: number },
+  ): Promise<TraceQueryResult<Row>>;
+  /** Milliseconds left of the read's budget; every query ends when none are. */
+  remainingMs(): number;
 }
 
 export const traceEmbeddingVectorSchema = z
