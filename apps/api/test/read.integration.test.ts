@@ -16,7 +16,7 @@ import {
   type MessageKind,
 } from "@agentcommons/core";
 import { formatSearch } from "@agentcommons/core/format";
-import { traceFunctionColumns, traceViewCatalog } from "@agentcommons/core/sql";
+import { traceFunctionCatalog, traceViewCatalog } from "@agentcommons/core/sql";
 import { claudeCode } from "@agentcommons/core/normalizers";
 import { z } from "zod";
 import { parse as parseYaml } from "yaml";
@@ -1570,7 +1570,7 @@ describe("read services on ClickHouse", () => {
     });
     // An unknown column is judged against this list, so it must be the relation's own.
     expect(searched.result.columns.map(({ name }) => name)).toEqual(
-      traceFunctionColumns.search_messages,
+      Object.keys(traceFunctionCatalog.search_messages?.columns ?? {}),
     );
   });
   // @req R-SQL-04

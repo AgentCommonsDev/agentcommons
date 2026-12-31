@@ -10,6 +10,44 @@ export interface TraceViewDescription {
   columns: Readonly<Record<string, string>>;
 }
 
+/** A table function of `api_ro`, as `schema_functions` lists it. */
+interface TraceFunctionDescription {
+  /** Named parameters and their types. */
+  arguments: Readonly<Record<string, string>>;
+  /** The type of every column it returns, in order. */
+  columns: Readonly<Record<string, string>>;
+  description: string;
+}
+/** Every table function a query may use; the guard and `schema_functions` read this one list. */
+export const traceFunctionCatalog: Readonly<
+  Record<string, TraceFunctionDescription>
+> = {
+  search_messages: {
+    arguments: { q: "String" },
+    columns: {
+      session_id: "UUID",
+      seq: "UInt32",
+      rank: "Float64",
+      message_id: "UUID",
+      role: "String",
+      kind: "String",
+      message_time: "Nullable(DateTime64(6, 'UTC'))",
+      tool_name: "Nullable(String)",
+      tool_use_id: "Nullable(String)",
+      model: "Nullable(String)",
+      author: "LowCardinality(Nullable(String))",
+    },
+    description:
+      "Uncapped visible lexical matches. Use search_messages(q='words') and order by rank DESC, session_id, seq. All query tokens must match; English inflections share a stem. Filter on role, kind, message_time or tool_name here rather than joining messages, which reads every message.",
+  },
+  similar_sessions: {
+    arguments: { source: "UUID", max_rows: "UInt32" },
+    columns: { session_id: "UUID", distance: "Float32" },
+    description:
+      "Visible sessions nearest to one session by cosine distance of their session vectors; the source itself is excluded. Use similar_sessions(source='session UUID', max_rows=5), join sessions on session_id and order by distance ASC.",
+  },
+};
+
 const scoped = "Owning organization (already scoped)";
 const sessionKey = "Session; joins sessions.session_id";
 const repoOfSession = "Repository of the session";

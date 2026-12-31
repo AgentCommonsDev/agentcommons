@@ -9,7 +9,8 @@ import type {
   TableExpressionNode,
 } from "@clickhouse/parser";
 import { closestNames } from "./closest-names.js";
-import { traceViewCatalog } from "./schema-catalog.js";
+import { traceFunctionCatalog, traceViewCatalog } from "./schema-catalog.js";
+import { TraceSqlError } from "./sql-error.js";
 
 /**
  * What the column names in a vetted query refer to. One walk over the statement's scopes
@@ -28,24 +29,6 @@ const secondNames: Readonly<Record<string, Readonly<Record<string, string>>>> =
   };
 /** Second names of a list column whose name asks about one member: `operation = 'edit'`. */
 const memberNames = new Set(["operation"]);
-/** The columns each table function returns; `schema_functions` describes the same relations. */
-export const traceFunctionColumns: Readonly<Record<string, readonly string[]>> =
-  {
-    search_messages: [
-      "session_id",
-      "seq",
-      "rank",
-      "message_id",
-      "role",
-      "kind",
-      "message_time",
-      "tool_name",
-      "tool_use_id",
-      "model",
-      "author",
-    ],
-    similar_sessions: ["session_id", "distance"],
-  };
 
 /** The columns a relation offers; `open` when the walk cannot know them all. */
 interface Columns {
@@ -95,16 +78,14 @@ interface UnknownUse {
   name: string;
   relations: readonly Relation[];
 }
+/** What the walk has to say about a name; null when it is a real column or it cannot tell. */
 type Resolution =
-  | { state: "known" }
-  | { state: "unsure" }
+  | null
   | { state: "second"; name: string; column: string }
   | ({ state: "unknown" } & UnknownUse);
 type Query =
   SelectQueryNode | SelectWithUnionQueryNode | SelectIntersectExceptQueryNode;
 
-const KNOWN: Resolution = { state: "known" };
-const UNSURE: Resolution = { state: "unsure" };
 const openColumns: Columns = {
   names: new Set(),
   seconds: new Map(),
@@ -112,15 +93,13 @@ const openColumns: Columns = {
 };
 
 function catalogColumns(source: string): Columns {
-  const columns =
+  const relation =
     source in traceViewCatalog
-      ? Object.keys(
-          traceViewCatalog[source as keyof typeof traceViewCatalog].columns,
-        )
-      : traceFunctionColumns[source];
-  if (!columns) return openColumns;
+      ? traceViewCatalog[source as keyof typeof traceViewCatalog]
+      : traceFunctionCatalog[source];
+  if (!relation) return openColumns;
   return {
-    names: new Set(columns),
+    names: new Set(Object.keys(relation.columns)),
     seconds: new Map(Object.entries(secondNames[source] ?? {})),
     open: false,
   };
@@ -130,14 +109,13 @@ const nameParts = (identifier: IdentifierNode) =>
 
 /** Resolve a bare name outward through the scopes, the way ClickHouse does. */
 function resolveBare(name: string, position: Position): Resolution {
-  if (position.parameters.has(name)) return KNOWN;
+  if (position.parameters.has(name)) return null;
   for (let scope: Scope | null = position.scope; scope; scope = scope.parent) {
     // `max(x) AS x` reads the column x, not the alias it defines.
     const defining = scope === position.scope && position.defining.has(name);
-    if (scope.aliases.has(name) && !defining) return KNOWN;
-    if (scope.relations.some((relation) => relation.names.has(name)))
-      return KNOWN;
-    if (scope.relations.some((relation) => relation.open)) return UNSURE;
+    if (scope.aliases.has(name) && !defining) return null;
+    if (scope.relations.some(({ names, open }) => open || names.has(name)))
+      return null;
     const [column, ...others] = scope.relations.flatMap((relation) => {
       const found = relation.seconds.get(name);
       return found === undefined ? [] : [found];
@@ -146,12 +124,12 @@ function resolveBare(name: string, position: Position): Resolution {
       return { state: "second", name, column };
   }
   const { relations } = position.scope;
-  return relations.length ? { state: "unknown", name, relations } : UNSURE;
+  return relations.length ? { state: "unknown", name, relations } : null;
 }
 function resolve(identifier: IdentifierNode, position: Position): Resolution {
   const parts: string[] = [];
   for (const part of nameParts(identifier)) {
-    if (typeof part !== "string") return UNSURE;
+    if (typeof part !== "string") return null;
     parts.push(part);
   }
   if (parts.length > 2 && parts[0] === "api_ro") parts.shift();
@@ -162,14 +140,14 @@ function resolve(identifier: IdentifierNode, position: Position): Resolution {
       ({ qualifier }) => qualifier === first,
     );
     if (!relation) continue;
-    if (relation.names.has(name)) return KNOWN;
-    if (relation.open || parts.length > 2) return UNSURE;
+    if (relation.names.has(name) || relation.open || parts.length > 2)
+      return null;
     const column = relation.seconds.get(name);
     return column === undefined
       ? { state: "unknown", name, relations: [relation] }
       : { state: "second", name, column };
   }
-  return UNSURE;
+  return null;
 }
 
 const isQuery = (value: { type: string }): value is Query =>
@@ -377,17 +355,22 @@ class NameWalk {
   ): void {
     if (list.type !== "Identifier") return;
     const resolution = resolve(list, position);
-    if (resolution.state === "second" && memberNames.has(resolution.name))
+    if (resolution?.state === "second" && memberNames.has(resolution.name))
       this.memberships.push({ comparison, list, value });
   }
   private identifier(identifier: IdentifierNode, position: Position): void {
     const resolution = resolve(identifier, position);
-    if (resolution.state === "second")
+    if (resolution?.state === "second")
       this.seconds.push({ identifier, ...resolution });
-    if (resolution.state === "unknown") this.unknown.push(resolution);
+    if (resolution?.state === "unknown") this.unknown.push(resolution);
   }
 }
 
+const comparedLists = ({ comparison }: MembershipTest) =>
+  new TraceSqlError(
+    "Both sides of this comparison are the list column ops of session_files. Use hasAny(a.ops, b.ops) for files with an operation in common.",
+    comparison.location.start.offset + 1,
+  );
 /** `operation = 'edit'` becomes `has(ops, 'edit')`, and `IN` a list `hasAny(ops, […])`. */
 function testMembership({ comparison, list, value }: MembershipTest): void {
   const several =
@@ -429,6 +412,12 @@ export function applySecondNames(statements: readonly Statement[]): void {
     const parts = [...qualifier, column];
     identifier.name = parts.join(".");
     if (parts.length > 1) identifier.name_parts = parts;
+  }
+  const compared = new Set<FunctionNode>();
+  for (const membership of walk.memberships) {
+    // Seen from both sides: neither of two lists is a member the other could hold.
+    if (compared.has(membership.comparison)) throw comparedLists(membership);
+    compared.add(membership.comparison);
   }
   walk.memberships.forEach(testMembership);
 }
@@ -499,7 +488,7 @@ export function unknownColumnMessage(
   const [source = ""] = sources;
   if (source in traceViewCatalog)
     return `${problem} List its columns with ${columnsQuery(source)}.`;
-  return source in traceFunctionColumns
+  return source in traceFunctionCatalog
     ? `${problem} List its columns with SELECT * FROM schema_functions.`
     : problem;
 }

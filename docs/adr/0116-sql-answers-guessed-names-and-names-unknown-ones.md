@@ -82,10 +82,10 @@ from a few causes:
 
 ## Consequences
 
-- The guard's column lists come from the static view catalog, and `traceFunctionColumns`
-  for the table functions. A column added to a view or to `search_messages` must be added
-  there or an error could call it unknown. Integration tests compare both with the
-  database.
+- The guard's column lists come from the static view catalog, and from a catalog of the
+  table functions that `schema_functions` is generated from. A column added to a view or to
+  `search_messages` must be added there or an error could call it unknown. Integration tests
+  compare both with the database.
 - A result can be larger than before, up to the unchanged 256 KB limit, when it holds long
   text. A caller who wants less uses `left(content, n)`.
 - A regular expression built to be slow can hold a query past its five seconds until the

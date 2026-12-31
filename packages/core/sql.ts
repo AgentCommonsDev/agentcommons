@@ -12,7 +12,8 @@ export {
   parse as parseTraceSql,
   ParseError as TraceSqlParseError,
 } from "@clickhouse/parser";
-export { traceFunctionColumns } from "./sql-names.js";
+import { TraceSqlError, UnknownNameError } from "./sql-error.js";
+export { TraceSqlError, UnknownNameError };
 
 export const traceViews = [
   "sessions",
@@ -59,7 +60,9 @@ const vectorFunctions = new Set<string>(
 /** The guard's rejection when a query needs embeddings the caller does not have; adapters add who can change that. */
 export const embeddingsRequiredMessage = (capability: string) =>
   `${capability} needs embeddings, which are not enabled for this organization. Use search_messages(q='words') for keyword search.`;
+import { traceFunctionCatalog } from "./schema-catalog.js";
 export {
+  traceFunctionCatalog,
   traceViewCatalog,
   traceColumnDescriptions,
   sessionReadAggregateColumns,
@@ -324,21 +327,6 @@ const nodes = new Set([
 /** ClickHouse spells parameter types with optional whitespace; compare a canonical form. */
 const canonicalType = (value: string) =>
   value.replaceAll(/\s+/g, "").toLowerCase();
-export class TraceSqlError extends Error {
-  /**
-   * @param capability the vector view, table function or function the query used while
-   * embeddings were off, so the server can say why they are off; null for every other rejection.
-   */
-  constructor(
-    message: string,
-    readonly position: number | null = null,
-    readonly capability: string | null = null,
-  ) {
-    super(message);
-  }
-}
-/** A rejection that names what does not exist and what to use, so nothing need be added. */
-export class UnknownNameError extends TraceSqlError {}
 const object = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -529,11 +517,9 @@ function vet(
       if (!embeddings && name === "similar_sessions")
         failEmbeddings(node, "similar_sessions");
       const expected =
-        name === "search_messages"
-          ? ["q"]
-          : embeddings && name === "similar_sessions"
-            ? ["source", "max_rows"]
-            : null;
+        typeof name === "string" && Object.hasOwn(traceFunctionCatalog, name)
+          ? Object.keys(traceFunctionCatalog[name]?.arguments ?? {})
+          : null;
       if (
         !fn ||
         !expected ||

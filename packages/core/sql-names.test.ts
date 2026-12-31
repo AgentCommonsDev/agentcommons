@@ -80,6 +80,12 @@ it("asks a file's operation list whether it holds the compared operation", () =>
   );
   // "Not read" could mean "never read" or "something besides read", so it is not guessed.
   expect(where("operation != 'read'")).toBe("ops != 'read'");
+  // Two lists compared as one operation have no single reading.
+  expect(
+    rejection(
+      "SELECT count() FROM session_files f JOIN session_files g ON f.operation = g.operation",
+    ).message,
+  ).toContain("Use hasAny(a.ops, b.ops)");
   // The real column keeps its own meaning.
   expect(where("ops = ['edit']")).toBe("ops = ['edit']");
 });
