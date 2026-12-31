@@ -6,7 +6,10 @@ import { expect } from "@playwright/test";
 import { z } from "zod";
 import { sessionsCopy } from "../../apps/dashboard/src/copy/sessions.js";
 import { paths } from "../../apps/dashboard/src/lib/routes.js";
-import { getOutputSchema } from "../../packages/core/schemas/get.js";
+import {
+  agentGetOutputSchema,
+  getOutputSchema,
+} from "../../packages/core/schemas/get.js";
 import { hookManifestSchema } from "../../packages/core/schemas/ingest.js";
 import {
   agentSearchOutputSchema,
@@ -336,11 +339,11 @@ export async function captureHarness(
   );
   const mcpGet = await context.userClient.callTool({
     name: "get",
-    arguments: { session_id: session.id },
+    arguments: { session_id: session.id, details: true },
   });
   assert.notEqual(mcpGet.isError, true);
   assert.deepEqual(
-    getOutputSchema.parse(mcpGet.structuredContent).header,
+    agentGetOutputSchema.parse(mcpGet.structuredContent).details,
     get.header,
   );
   const prompt = session.messages.find(

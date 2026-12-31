@@ -5,9 +5,12 @@ import { appCopy } from "../apps/dashboard/src/copy/app.js";
 import { sessionsCopy } from "../apps/dashboard/src/copy/sessions.js";
 import { paths } from "../apps/dashboard/src/lib/routes.js";
 import {
+  agentGetOutputSchema,
   getOutputSchema,
+  type AgentGetOutput,
   type ContentCursor,
   type GetOutput,
+  type SessionHeader,
 } from "../packages/core/schemas/get.js";
 import { treeOutputSchema } from "../packages/core/schemas/rest.js";
 import {
@@ -53,16 +56,17 @@ export async function verifyNativeTree(input: {
   }
 
   /** Page through bounded `get` reads until one message matches. */
-  async function pageGet(
-    read: (cursor: ContentCursor | null) => Promise<GetOutput>,
-    predicate: (message: GetOutput["messages"][number]) => boolean,
-    options: { missing: string; onPage?: (result: GetOutput) => void },
+  async function pageGet<Output extends GetOutput | AgentGetOutput>(
+    read: (cursor: ContentCursor | null) => Promise<Output>,
+    predicate: (message: Output["messages"][number]) => boolean,
+    options: { missing: string; onPage?: (result: Output) => void },
   ) {
     let cursor: ContentCursor | null = null;
     for (let index = 0; index < 100; index++) {
       const result = await read(cursor);
       options.onPage?.(result);
-      const message = result.messages.find(predicate);
+      const messages: Output["messages"][number][] = result.messages;
+      const message = messages.find(predicate);
       if (message) return { message, pages: index + 1 };
       assert.ok(result.next, options.missing);
       assert.notDeepEqual(result.next, cursor, "Get cursor must advance.");
@@ -99,37 +103,45 @@ export async function verifyNativeTree(input: {
       );
     else assert.equal(node.parent_tool_use_id, null);
 
-    const childRead = {
-      predicate: (item: GetOutput["messages"][number]) =>
-        item.session_id === childId &&
-        item.kind === "TOOL_RESULT" &&
-        item.content.includes(input.probe),
-      missing: "The child's own file-read result is missing.",
-      onPage: (result: GetOutput) => {
-        assert.ok(result.header);
-        assert.equal(result.header.session_id, childId);
-        assert.equal(result.header.parent_session_id, input.parentId);
-        assert.equal(result.header.parent_relation, input.relation);
-      },
+    const missing = "The child's own file-read result is missing.";
+    const readsProbe = (item: { kind?: string | undefined; content: string }) =>
+      item.kind === "TOOL_RESULT" && item.content.includes(input.probe);
+    const isChild = (header: SessionHeader | null | undefined) => {
+      assert.ok(header);
+      assert.equal(header.session_id, childId);
+      assert.equal(header.parent_session_id, input.parentId);
+      assert.equal(header.parent_relation, input.relation);
     };
     const rest = await pageGet(
       restGet(childId),
-      childRead.predicate,
-      childRead,
+      (item) => item.session_id === childId && readsProbe(item),
+      {
+        missing,
+        onPage: (result) => {
+          isChild(result.header);
+        },
+      },
     );
     const mcp = await pageGet(
       async (cursor) => {
         const result = await input.client.callTool({
           name: "get",
-          arguments: { session_id: childId, ...(cursor ? { cursor } : {}) },
+          arguments: {
+            session_id: childId,
+            details: true,
+            ...(cursor ? { cursor } : {}),
+          },
         });
         assert.notEqual(result.isError, true, "Native child MCP get failed.");
-        return getOutputSchema.parse(result.structuredContent);
+        const page = agentGetOutputSchema.parse(result.structuredContent);
+        // Only a read's first page describes the session.
+        if (!cursor) isChild(page.details);
+        return page;
       },
-      childRead.predicate,
-      childRead,
+      readsProbe,
+      { missing },
     );
-    assert.equal(mcp.message.message_id, rest.message.message_id);
+    assert.equal(mcp.message.seq, rest.message.seq);
     const search = { query: input.probe, filters: { session_id: childId } };
     const searchResponse = await fetch(`${input.publicUrl}/api/v1/search`, {
       method: "POST",
