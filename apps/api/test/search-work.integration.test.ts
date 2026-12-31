@@ -384,7 +384,7 @@ describe("rows of work", () => {
     await seed({ title: "Lone", turns });
     const day = { since: "2026-03-08", until: "2026-03-08" };
     for (const input of [
-      { query: "theodolite" },
+      { query: "theodolite", filters: { since: "2026-03-08" } },
       { query: "theodolite", filters: { session_id: work } },
       { query: "", filters: day },
       { query: "", filters: day, include_subagents: true },
@@ -698,9 +698,12 @@ describe("filters in an agent's words", () => {
     for (const { sql } of payloads)
       expect(sql).toMatch(/api_ro\.messages p WHERE \(p\.session_id IN /);
     // Batches guess too: without it a finished search would report no match.
-    const asked = { query: "nougat", filters: { role: "PERSON" } };
+    const asked = {
+      query: "nougat",
+      filters: { role: "PERSON", session_id: [person, run, spawned] },
+    };
     const whole = await ask(asked);
-    expect(whole).toMatchObject({ complete: true, total_sessions: 1 });
+    expect(whole).toMatchObject({ complete: true, total_sessions: 2 });
     for (const most of [1, 50])
       expect(await inBatchesOf(most, () => ask(asked))).toEqual(whole);
     // A match names its author by the same guess without the filter.
