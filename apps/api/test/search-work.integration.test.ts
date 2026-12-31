@@ -22,6 +22,17 @@ let db: Awaited<ReturnType<typeof startTraceDatabase>>;
 let fixtures: TraceFixtures;
 let search: SearchService;
 let counted: ReturnType<typeof countingReaders>;
+/** The most sessions one statement can search; a search of all of them exceeds any number. */
+let mostSessions = Infinity;
+/** What `run` gives when no statement can search more than `most` sessions. */
+async function inBatchesOf<T>(most: number, run: () => Promise<T>): Promise<T> {
+  mostSessions = most;
+  try {
+    return await run();
+  } finally {
+    mostSessions = Infinity;
+  }
+}
 
 const org = "work-org";
 const machine = randomUUID();
@@ -178,7 +189,12 @@ beforeAll(async () => {
       data: { keyId: `key-${id}`, organizationId: org, userId: id },
     });
   }
-  counted = countingReaders(db.traceReaders);
+  counted = countingReaders(db.traceReaders, (sql, parameters) => {
+    if (mostSessions === Infinity || !sql.includes("total_rows")) return false;
+    const named = /m\.session_id IN \{(\w+):/.exec(sql)?.[1];
+    const sessions = named === undefined ? null : parameters[named];
+    return !Array.isArray(sessions) || sessions.length > mostSessions;
+  });
   search = new SearchService({
     prisma: db.prisma,
     readers: counted.readers,
@@ -309,6 +325,77 @@ describe("rows of work", () => {
     expect(rows).toHaveLength(3);
   });
 
+  // @req R-SRCH-18 @req R-SRCH-26
+  it("keeps a session out of later relaxed pages when it gains its missing word after the first", async () => {
+    const words = (at: string) => [
+      { content: "marimba", at: `${at}T00:00:00Z` },
+      { content: "sextant", at: `${at}T00:01:00Z` },
+    ];
+    for (const title of ["One", "Two", "Three"])
+      await seed({ title, turns: words("2026-03-06") });
+    const half = await seed({
+      title: "Half",
+      turns: [{ content: "marimba", at: "2026-03-06T00:00:00Z" }],
+    });
+    const input = { query: "marimba sextant", limit: 2 };
+    const first = await ask(input);
+    expect(first).toMatchObject({ complete: true, total_sessions: 3 });
+    await fixtures.insert("messages", half, {
+      message_id: randomUUID(),
+      seq: 1,
+      block_index: 0,
+      role: "USER",
+      kind: "TEXT",
+      author: "PERSON",
+      content: "sextant",
+      tool_input: "null",
+      searchable: true,
+      search_text: "sextant",
+      timestamp: "2026-03-07T00:00:00Z",
+      received_at: new Date("2026-03-07T00:00:00Z"),
+    });
+    const next = await ask({ ...input, cursor: first.cursor });
+    expect(next).toMatchObject({ complete: true, total_sessions: 3 });
+    expect(ids(next)).toHaveLength(1);
+    expect(ids(next)).not.toContain(half);
+    expect(await ask(input)).toMatchObject({ total_sessions: 4 });
+  });
+
+  // @req R-SRCH-16 @req R-SRCH-26
+  it("splits a piece of work too large for one batch and still gives it one row", async () => {
+    const at = "2026-03-08T00:00:00Z";
+    const turns = [{ content: "theodolite among other words", at }];
+    const work: string[] = [];
+    for (const title of ["Original", "Copy"]) {
+      const root = await seed({ title, copyKey: "surveyed", turns });
+      work.push(root);
+      for (let index = 0; index < 3; index += 1)
+        await seed({
+          title: `Run ${String(index)}`,
+          parent: { id: root, relation: "SUBAGENT" },
+          turns:
+            index === 1 && title === "Copy"
+              ? [{ content: "theodolite", at }]
+              : turns,
+        });
+    }
+    await seed({ title: "Lone", turns });
+    const day = { since: "2026-03-08", until: "2026-03-08" };
+    for (const input of [
+      { query: "theodolite" },
+      { query: "theodolite", filters: { session_id: work } },
+      { query: "", filters: day },
+      { query: "", filters: day, include_subagents: true },
+    ]) {
+      const whole = await ask(input);
+      expect(whole.complete).toBe(true);
+      for (const most of [1, 3])
+        expect(await inBatchesOf(most, () => ask(input))).toEqual(whole);
+    }
+    const [row] = (await ask({ query: "theodolite" })).results;
+    expect(row).toMatchObject({ title: "Run 1", copies_hidden: 1 });
+  });
+
   // @req R-SRCH-29
   it("counts a match in an agent's text one fifth, and a summary's in full", async () => {
     const at = "2026-03-05T00:00:00Z";
@@ -417,6 +504,23 @@ describe("filters in an agent's words", () => {
   });
 
   // @req R-SRCH-27 @req R-SEC-03
+  // @req R-SRCH-16 @req R-SRCH-27
+  it("finds messages older than their session in batches", async () => {
+    const resumed = await seed({
+      title: "Resumed",
+      startedAt: "2026-04-20T00:00:00Z",
+      turns: [
+        { content: "astrolabe copied", at: "2026-04-10T00:00:00Z" },
+        { content: "went on", at: "2026-04-20T00:00:00Z" },
+      ],
+    });
+    const found = await inBatchesOf(50, () =>
+      ask({ query: "astrolabe", filters: { until: "2026-04-11" } }),
+    );
+    expect(found).toMatchObject({ complete: true, total_sessions: 1 });
+    expect(ids(found)).toEqual([resumed]);
+  });
+
   it("takes a first name for one member and lists the visible candidates otherwise", async () => {
     const at = "2026-04-12T00:00:00Z";
     const byAda = await seed({
@@ -534,6 +638,12 @@ describe("filters in an agent's words", () => {
     );
     expect(found.hidden).toEqual({ messages_not_by_person: 3 });
     expect(found.note).not.toContain("no recorded author");
+    // Batches guess too: without it a finished search would report no match.
+    const asked = { query: "nougat", filters: { role: "PERSON" } };
+    const whole = await ask(asked);
+    expect(whole).toMatchObject({ complete: true, total_sessions: 1 });
+    for (const most of [1, 50])
+      expect(await inBatchesOf(most, () => ask(asked))).toEqual(whole);
     // A match names its author by the same guess without the filter.
     const all = await ask({
       query: "nougat",
@@ -719,6 +829,14 @@ describe("an empty query", () => {
         ),
       );
     expect(new Set(await runs(shown))).toEqual(new Set([run, deeper]));
+    // A run under two named sessions is listed once, and so is a named run of another.
+    const several = await ask({
+      query: "",
+      filters: { session_id: [shown, run, deeper] },
+      include_subagents: true,
+    });
+    expect(several.results).toHaveLength(2);
+    expect(new Set(ids(several))).toEqual(new Set([run, deeper]));
     const admin = context({ admin: true });
     expect(await runs(secret, admin)).toEqual([below]);
     // The run is public, yet a member who names its parent is not told it has one.

@@ -1,6 +1,10 @@
 import type { CallerContext, SearchFilters } from "@agentcommons/core";
 import type { SearchCoverage } from "@agentcommons/core/format";
-import { READ_BUDGET_MS, type TraceReadClient } from "@agentcommons/traces";
+import {
+  READ_BUDGET_MS,
+  type TraceParameters,
+  type TraceReadClient,
+} from "@agentcommons/traces";
 import { readLimit } from "../repositories/read-failure.js";
 import { guessedAuthorsAcross } from "../repositories/authors.js";
 import {
@@ -44,20 +48,36 @@ interface SearchRun<Scan> {
   coverage: SearchCoverage | null;
 }
 
-/** One page over all sessions, with the authors nobody recorded guessed when a person was asked for. */
-async function wholePage<Scan extends TextScan | ListScan>(
+/**
+ * One page over all sessions or those named, with the authors nobody recorded guessed when
+ * a person was asked for.
+ */
+async function judgedPage<Scan extends TextScan | ListScan>(
   client: TraceReadClient,
   caller: CallerContext,
   task: SearchTask<Scan>,
   scan: Scan,
-): Promise<{ scan: Scan; found: Found }> {
-  // Batches cannot answer a later page that they do not finish, so it keeps no time for them.
-  const timeLeft = () =>
-    client.remainingMs() - (scan.after ? 0 : READ_BUDGET_MS - WHOLE_SEARCH_MS);
-  const found = await readPage(client, task.statement(scan, null), timeLeft());
-  if (!scan.person || found.totals.unjudged === 0) return { scan, found };
-  const turns = await unjudgedTurns(client, scan, timeLeft());
-  const authors = await guessedAuthorsAcross(client, caller, turns);
+  sessions: readonly string[] | null,
+  timeLeft: () => number,
+): Promise<Found> {
+  const found = await readPage(
+    client,
+    task.statement(scan, sessions),
+    timeLeft(),
+  );
+  if (!scan.person || found.totals.unjudged === 0) return found;
+  const turns = await unjudgedTurns(client, scan, sessions, timeLeft());
+  const authors = await guessedAuthorsAcross(
+    {
+      ...client,
+      query: <Row extends Record<string, unknown>>(
+        sql: string,
+        parameters?: TraceParameters,
+      ) => client.query<Row>(sql, parameters, { timeoutMs: timeLeft() }),
+    },
+    caller,
+    turns,
+  );
   const guessed = {
     ...scan,
     person: {
@@ -68,24 +88,39 @@ async function wholePage<Scan extends TextScan | ListScan>(
       ),
     },
   };
-  return {
-    scan: guessed,
-    found: await readPage(client, task.statement(guessed, null), timeLeft()),
-  };
+  return readPage(client, task.statement(guessed, sessions), timeLeft());
 }
-/** Where a batch of about `size` sessions from `start` ends without splitting a piece of work. */
+const sameRow = (
+  sessions: readonly PickedSession[],
+  a: number,
+  b: number,
+): boolean => sessions[a]?.row_key === sessions[b]?.row_key;
+/**
+ * Where a batch of at most `size` sessions from `start` ends. It holds all the sessions of
+ * each of its rows, or some of one row's and nothing else, so that parts can be joined.
+ */
 function batchEnd(
   sessions: readonly PickedSession[],
   start: number,
   size: number,
 ): number {
-  let end = Math.min(start + size, sessions.length);
-  while (
-    end < sessions.length &&
-    sessions[end]?.work === sessions[end - 1]?.work
-  )
-    end += 1;
+  const most = Math.min(start + size, sessions.length);
+  let first = start + 1;
+  while (first < most && sameRow(sessions, start, first)) first += 1;
+  if (first === most || sameRow(sessions, start - 1, start)) return first;
+  let end = most;
+  while (end < sessions.length && sameRow(sessions, end - 1, end)) end -= 1;
   return end;
+}
+/** Two pages of sessions that share one row, as the page of all of them. */
+function joinParts(a: Found, b: Found): Found {
+  const { totals } = mergePages([a, b], 1);
+  const [best] = [...a.rows, ...b.rows].sort(compareFound);
+  const copies = new Set([...a.rows, ...b.rows].flatMap((row) => row.copies));
+  return {
+    totals: { ...totals, rows: Math.max(a.totals.rows, b.totals.rows) },
+    rows: best ? [{ ...best, copies: [...copies] }] : [],
+  };
 }
 /** The pages of disjoint batches as the page one statement over all of them would return. */
 function mergePages(pages: readonly Found[], limit: number): Found {
@@ -115,6 +150,20 @@ function mergePages(pages: readonly Found[], limit: number): Found {
 /** What a search still has for its batches, keeping back what the rows it found need. */
 const batchTimeLeft = (client: TraceReadClient) =>
   client.remainingMs() - ROWS_READ_MS;
+/** What a search of these sessions covered; null for none. */
+function coverageOf(searched: readonly PickedSession[]): SearchCoverage | null {
+  const [first] = searched;
+  const active = searched.map((session) => session.last_activity_at).sort();
+  const [oldest] = active;
+  const newest = active.at(-1);
+  if (!first || !oldest || !newest) return null;
+  return {
+    searched: searched.length,
+    sessions: first.sessions,
+    newest,
+    oldest,
+  };
+}
 /** What `read` returns, or null when a read limit ended it. */
 async function insideLimits<T>(read: () => Promise<T>): Promise<T | null> {
   try {
@@ -131,6 +180,7 @@ async function insideLimits<T>(read: () => Promise<T>): Promise<T | null> {
  */
 async function inBatches<Scan extends TextScan | ListScan>(
   client: TraceReadClient,
+  caller: CallerContext,
   task: SearchTask<Scan>,
   scan: Scan,
   sessions: readonly PickedSession[],
@@ -145,34 +195,27 @@ async function inBatches<Scan extends TextScan | ListScan>(
       .slice(covered, end)
       .map((session) => session.session_id);
     const page = await insideLimits(() =>
-      readPage(client, task.statement(scan, ids), batchTimeLeft(client)),
+      judgedPage(client, caller, task, scan, ids, () => batchTimeLeft(client)),
     );
     if (!page) {
       // Long messages can fill the reader's memory in a few sessions, so fewer are tried.
-      if (size === 1) break;
-      largest = size = Math.ceil(size / 5);
+      if (ids.length === 1) break;
+      largest = size = Math.ceil(ids.length / 5);
       continue;
     }
-    pages.push(page);
+    const part = sameRow(sessions, covered - 1, covered) ? pages.pop() : null;
+    pages.push(part ? joinParts(part, page) : page);
     covered = end;
     size = Math.min(size * 2, largest);
   }
-  const newest = sessions[0];
-  const oldest = sessions[covered - 1];
-  if (!newest || !oldest) return null;
-  return {
-    scan,
-    found: mergePages(pages, scan.limit),
-    coverage:
-      covered === newest.sessions
-        ? null
-        : {
-            searched: covered,
-            sessions: newest.sessions,
-            newest: newest.last_activity_at,
-            oldest: oldest.last_activity_at,
-          },
-  };
+  const coverage = coverageOf(sessions.slice(0, covered));
+  return (
+    coverage && {
+      scan,
+      found: mergePages(pages, scan.limit),
+      coverage: coverage.searched === coverage.sessions ? null : coverage,
+    }
+  );
 }
 /** Whether a finished scan matched nothing at all, so that the wider one is worth a try. */
 const foundNothing = ({ found, coverage }: SearchRun<unknown>) =>
@@ -183,6 +226,7 @@ const byWords = <Scan extends TextScan | ListScan>(scan: Scan): Scan =>
 /** The search in batches: `scan`, then the task's relaxed one when that matched nothing. */
 async function batched<Scan extends TextScan | ListScan>(
   client: TraceReadClient,
+  caller: CallerContext,
   task: SearchTask<Scan>,
   scan: Scan,
 ): Promise<SearchRun<Scan> | null> {
@@ -190,29 +234,19 @@ async function batched<Scan extends TextScan | ListScan>(
     pickSessions(client, scan, task.dates, batchTimeLeft(client)),
   );
   if (!sessions) return null;
-  const run = await inBatches(client, task, byWords(scan), sessions);
+  const run = await inBatches(client, caller, task, byWords(scan), sessions);
   if (!run || !task.relaxed || scan === task.relaxed || !foundNothing(run))
     return run;
   const relaxed = await inBatches(
     client,
+    caller,
     task,
     byWords(task.relaxed),
     sessions,
   );
   if (relaxed) return relaxed;
-  const [newest] = sessions;
-  const oldest = sessions.at(-1);
-  if (!newest || !oldest) return null;
   // Every session was searched for the words themselves, but not for the looser match.
-  return {
-    ...run,
-    coverage: {
-      searched: newest.sessions,
-      sessions: newest.sessions,
-      newest: newest.last_activity_at,
-      oldest: oldest.last_activity_at,
-    },
-  };
+  return { ...run, coverage: coverageOf(sessions) };
 }
 /**
  * One page of a search inside one read budget. It covers every session at once; when that
@@ -225,8 +259,12 @@ export async function runSearch<Scan extends TextScan | ListScan>(
   task: SearchTask<Scan>,
 ): Promise<SearchRun<Scan>> {
   let scan = task.scan;
+  // Batches cannot answer a later page that they do not finish, so it keeps no time for them.
+  const timeLeft = () =>
+    client.remainingMs() - (scan.after ? 0 : READ_BUDGET_MS - WHOLE_SEARCH_MS);
   const whole = async (): Promise<SearchRun<Scan>> => ({
-    ...(await wholePage(client, caller, task, scan)),
+    scan,
+    found: await judgedPage(client, caller, task, scan, null, timeLeft),
     coverage: null,
   });
   try {
@@ -236,7 +274,7 @@ export async function runSearch<Scan extends TextScan | ListScan>(
     return await whole();
   } catch (error) {
     if (!readLimit(error) || scan.after?.strategy === "rrf") throw error;
-    const run = await batched(client, task, scan);
+    const run = await batched(client, caller, task, scan);
     if (!run || (scan.after && run.coverage)) throw error;
     return run;
   }

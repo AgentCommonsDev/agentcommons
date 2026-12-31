@@ -43,6 +43,16 @@ describe("search excerpt", () => {
     expect(shown(text, "prefixed").content).toContain("Prefixes");
   });
 
+  it("reads a word of a million letters in linear time", () => {
+    // Zero bytes in base64 are such a word. Backtracking takes minutes here, not milliseconds.
+    for (const ending of ["", "ing", "1"]) {
+      const text = `${"A".repeat(1_000_000)}${ending} stopped payments`;
+      const started = performance.now();
+      expect(shown(text, "stop").content).toContain("stopped");
+      expect(performance.now() - started).toBeLessThan(2_000);
+    }
+  });
+
   it("counts characters and bytes apart", () => {
     const text = `${"é ".repeat(300)}needle ${"é ".repeat(300)}`;
     const { content, content_range } = shown(text, "needle");

@@ -518,6 +518,32 @@ describe("durable organization embedding index", () => {
         .flatMap((block) => block.messages.filter((message) => message.hit)),
     ).toHaveLength(3);
   });
+  it("ranks a person's messages by meaning without those role PERSON leaves out @req R-EMB-03 @req R-SRCH-29", async () => {
+    const account = await provisionOrganization(db, "embedding-person");
+    const envelope = request("placeholder");
+    const agent = `<teammate-message>${"orchard ".repeat(40)}</teammate-message>`;
+    envelope.records = [
+      agent,
+      agent,
+      agent,
+      "orchard among many other unrelated words a person typed at length",
+    ].map((text, pos) => textRecord(pos, text));
+    envelope.sourcePos = envelope.records.length;
+    const { result } = await services.publish(account.context, envelope);
+    await index({
+      organizationId: account.context.caller?.organizationId ?? "",
+      sessionId: result.sessionId,
+    });
+    // No message holds "zebra", so only the vectors can find one.
+    const found = await searchService(5).forAgent(
+      account.context,
+      { query: "orchard zebra", filters: { role: "PERSON" } },
+      { publicUrl: "https://commons.example" },
+    );
+    expect(found.result.results).toMatchObject([
+      { session_id: result.sessionId, match: { seq: 3, author: "PERSON" } },
+    ]);
+  });
   it("validates cursors before billing and keeps their ranking basis through provider failures @req R-EMB-03", async () => {
     const account = await provisionOrganization(db, "embedding-cursor");
     const one = await corpus("cursor orchard one", account);

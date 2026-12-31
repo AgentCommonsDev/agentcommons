@@ -7,6 +7,7 @@ import { SessionService } from "../src/services/session.js";
 import { CursorCodec } from "../src/services/cursor.js";
 import { requireCaller, type ServiceContext } from "../src/services/context.js";
 import { sessionDescendants } from "../src/repositories/read-model.js";
+import { sessionRuns } from "../src/repositories/search.js";
 import {
   releaser,
   syntheticContext,
@@ -335,3 +336,20 @@ it("streams a >500-descendant subtree through the real CSV export with no gap or
   expect(new Set(descendantIds)).toEqual(new Set(descendants));
   expect(descendantIds).toEqual(await keysetOrder(descendants));
 }, 300_000);
+
+// @req R-SRCH-30
+it("walks a deep chain once however many of its sessions are named", async () => {
+  const { root, descendants } = await seedSubtree(1500, { branch: 1 });
+  await db.prisma.traceSessionControl.updateMany({
+    where: { id: { in: descendants } },
+    data: { parentRelation: "SUBAGENT" },
+  });
+  const caller = requireCaller(context({ admin: true }));
+  const began = performance.now();
+  const runs = await db.traceReaders.read(caller, (client) =>
+    sessionRuns(client.control, caller, [root, ...descendants], 2000),
+  );
+  expect(performance.now() - began).toBeLessThan(2000);
+  expect(runs).toHaveLength(1500);
+  expect(new Set(runs)).toEqual(new Set(descendants));
+});

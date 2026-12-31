@@ -64,6 +64,10 @@ export function fitRows(
   let fitted = cutRows(source, budget, sqlLimits.cellBytes);
   if (!fitted.truncated_cells.length) return fitted;
   const kept = source.slice(0, fitted.rows.length);
+  // A cut list is sent as JSON text, whose quotes are escaped again, so it can take more
+  // room than the whole list. The search below would then never try it whole.
+  const whole = cutRows(kept, budget, Infinity);
+  if (whole.rows.length === kept.length) return whole;
   let shortest: number = sqlLimits.cellBytes;
   let tooLong = budget;
   while (tooLong - shortest > CELL_STEP_BYTES) {

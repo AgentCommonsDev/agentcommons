@@ -61,6 +61,10 @@ describe("sharing the response budget between cells", () => {
     expect(text(many.rows[0]?.[0])).toBeGreaterThanOrEqual(sqlLimits.cellBytes);
     expect(used(many)).toBeLessThanOrEqual(BUDGET);
   });
+  it("returns a list whole that would take more room cut, as text", () => {
+    const rows = [[['"'.repeat(100_000)]]];
+    expect(fitRows(rows, BUDGET)).toEqual({ rows, truncated_cells: [] });
+  });
   it("cuts a long list as JSON text and returns one that fits as a list", () => {
     const list = Array.from({ length: 1_000 }, () => "word");
     expect(fitRows([[list]], BUDGET).rows).toEqual([[list]]);

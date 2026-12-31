@@ -86,7 +86,10 @@ const summarySchema = z.object({
 const invalidCursor = (message: string) =>
   new ServiceError(400, "INVALID_CURSOR", message);
 
-/** The message rows of one session that pass the filters, without their text, in seq order. */
+/**
+ * The message rows of one session that pass the filters, without their text, in seq order,
+ * and where the ones `last` chose end, which can be past `limit`.
+ */
 async function selectRows(
   client: TraceReadClient,
   sessionId: string,
@@ -100,12 +103,12 @@ async function selectRows(
     last: number | null;
     limit: number;
   },
-): Promise<Row[]> {
+): Promise<{ rows: Row[]; end: number | null }> {
   const matching = `SELECT ${ROW_COLUMNS} FROM api_ro.message_metadata WHERE session_id={id:UUID} AND seq>={from:UInt32}${filter.to === null ? "" : " AND seq<={to:UInt32}"}${filter.seqs ? " AND seq IN {seqs:Array(UInt32)}" : ""}${filter.role ? " AND role={role:String}" : ""} AND kind IN {kinds:Array(String)}`;
   const chosen =
     filter.last === null
       ? matching
-      : `SELECT * FROM (${matching} ORDER BY seq DESC LIMIT {last:UInt32})`;
+      : `SELECT *,max(seq) OVER () AS last_seq FROM (${matching} ORDER BY seq DESC LIMIT {last:UInt32})`;
   const result = await client.query(
     `${chosen} ORDER BY seq LIMIT {limit:UInt32}`,
     {
@@ -119,7 +122,11 @@ async function selectRows(
       ...(filter.last === null ? {} : { last: filter.last }),
     },
   );
-  return result.rows.map((row) => rowSchema.parse(wireRow(row)));
+  const [first] = result.rows;
+  return {
+    rows: result.rows.map((row) => rowSchema.parse(wireRow(row))),
+    end: filter.last === null || !first ? null : Number(first.last_seq),
+  };
 }
 /**
  * The rows with an author on every USER text message. A session the projection has not
@@ -157,6 +164,8 @@ interface Selection {
   guessed: boolean;
   /** Where to go on when the read stopped before the end of the range. */
   resume: number | null;
+  /** The last seq `last` chose from, so later pages take no message written since. */
+  end: number | null;
   /** Set when a PERSON read with `last` gave up after this many user messages. */
   searched: number | null;
 }
@@ -168,7 +177,11 @@ async function selectMessages(
 ): Promise<Selection> {
   // A cursor continues what `last` chose, so the choice is not made again.
   const last = request.cursor ? null : (request.last ?? null);
-  const range = { from, to: request.to ?? null, seqs: request.seqs ?? null };
+  const range = {
+    from,
+    to: request.cursor?.to ?? request.to ?? null,
+    seqs: request.seqs ?? null,
+  };
   if (request.role === "PERSON")
     return selectPersonMessages(client, session, { ...range, last });
   const kinds: readonly MessageKind[] =
@@ -178,7 +191,7 @@ async function selectMessages(
       : request.seqs
         ? messageKindSchema.options
         : defaultMessageKinds.json);
-  const rows = await selectRows(client, session.id, {
+  const { rows, end } = await selectRows(client, session.id, {
     ...range,
     role: request.role ?? null,
     kinds,
@@ -188,6 +201,7 @@ async function selectMessages(
   return {
     ...(await withAuthors(client, session, rows)),
     hidden: [],
+    end,
     resume: null,
     searched: null,
   };
@@ -207,7 +221,7 @@ async function selectPersonMessages(
   },
 ): Promise<Selection> {
   const { from, last } = range;
-  const found = await selectRows(client, session.id, {
+  const { rows: found, end } = await selectRows(client, session.id, {
     ...range,
     role: "USER",
     kinds: ["TEXT"],
@@ -230,19 +244,22 @@ async function selectPersonMessages(
       .filter((row) => row.author !== "PERSON" && row.seq >= first)
       .map((row) => row.seq),
     guessed: labelled.guessed,
+    end,
     resume: over && last === null ? (found[USER_MESSAGES]?.seq ?? null) : null,
     searched:
       over && last !== null && rows.length < last ? USER_MESSAGES : null,
   };
 }
 
+/** What a message takes of a page, with the comma after it. */
+const listedBytes = (message: AgentGetMessage) => jsonByteLength(message) + 1;
 /** The messages of one page as they fill its byte budget. */
 class Page {
   readonly messages: AgentGetMessage[] = [];
   constructor(private room: number) {}
   /** Adds the message when it fits whole. */
   add(message: AgentGetMessage): boolean {
-    const bytes = jsonByteLength(message) + 1;
+    const bytes = listedBytes(message);
     if (bytes > this.room) return false;
     this.messages.push(message);
     this.room -= bytes;
@@ -349,7 +366,8 @@ async function fillMessages(
   options: { offset: number; named: boolean; room: number },
   message: MessageOf,
 ): Promise<Filled> {
-  const fits =
+  // JSON escapes some characters, so messages that fit by their bytes may still not fit.
+  let fits =
     rows.length <= PAGE_MESSAGES &&
     rows.reduce((bytes, row) => bytes + row.payload_bytes, 0) <= options.room;
   const mayCut = (row: Row) =>
@@ -368,13 +386,21 @@ async function fillMessages(
     near,
     (row) => mayCut(row) && row.payload_bytes > CUT_BYTES,
   );
-  let cut = false;
-  for (const row of near) {
+  const parts = near.map((row) => {
     const read = texts.get(row.message_id);
     if (!read) throw new Error("The published message payload is unavailable.");
-    const { text } = read;
     const offset = row === rows[0] ? options.offset : 0;
-    const rest = remainder(text, offset);
+    return { row, read, offset, rest: remainder(read.text, offset) };
+  });
+  fits &&=
+    parts.reduce(
+      (bytes, { row, read, offset, rest }) =>
+        bytes +
+        listedBytes(message(row, rest, offset > 0 ? read.length() : null)),
+      0,
+    ) <= options.room;
+  let cut = false;
+  for (const { row, read, offset, rest } of parts) {
     const shorten = mayCut(row) && Buffer.byteLength(rest) > CUT_BYTES;
     const content = shorten ? utf8Slice(rest, 0, CUT_BYTES).content : rest;
     const length = shorten || offset > 0 ? read.length() : null;
@@ -384,7 +410,7 @@ async function fillMessages(
     }
     if (page.messages.length) return { next: { seq: row.seq, offset }, cut };
     const total = read.length();
-    const end = page.addStart(text, offset, (part) =>
+    const end = page.addStart(read.text, offset, (part) =>
       message(row, part, total),
     );
     return { next: { seq: row.seq, offset: end }, cut };
@@ -478,6 +504,7 @@ export async function readAgentPage(
   const following: ContentCursor | null =
     next ??
     (selection.resume === null ? null : { seq: selection.resume, offset: 0 });
+  const end = cursor?.to ?? selection.end;
   const hidden = selection.hidden.filter(
     (seq) => following === null || seq < following.seq,
   );
@@ -503,7 +530,9 @@ export async function readAgentPage(
       ...(hidden.length > HIDDEN_LISTED ? { hidden_count: hidden.length } : {}),
       link,
       messages: page.messages,
-      ...(following === null ? {} : { next: following }),
+      ...(following === null
+        ? {}
+        : { next: end === null ? following : { ...following, to: end } }),
     }),
   };
 }

@@ -41,9 +41,17 @@ function normalizeTokenSql(token: string): string {
 
 /** What ClickHouse's `tokens()` splits text into: runs of ASCII letters, digits and non-ASCII. */
 const SEARCH_TOKEN = /[A-Za-z0-9\u0080-\uffff]+/g;
+/**
+ * The rules for JavaScript. Its engine backtracks, so "letters, a vowel, letters" costs the
+ * square of a long word's length, where ClickHouse's RE2 is linear. "Consonants, the first
+ * vowel, letters" matches the same words with the same groups and splits a word one way.
+ */
 const inflectionPatterns = englishInflectionRules.map(
   ([pattern, replacement]) =>
-    [new RegExp(pattern), replacement.replaceAll("\\", "$")] as const,
+    [
+      new RegExp(pattern.replace("[a-z]*[aeiou]", "[b-df-hj-np-tv-z]*[aeiou]")),
+      replacement.replaceAll("\\", "$"),
+    ] as const,
 );
 /**
  * The tokens of a text as the index holds them, each with its place in the text, so an
@@ -94,6 +102,21 @@ export function searchViews(database: string): TraceViewDefinition[] {
   const rank = `multiIf(role='USER',1.0,kind='TEXT',0.4,kind='TOOL_USE',0.2,0.1)
         * arrayCount(token -> has(tokens(${query}),token),tokens(${terms}))
         / (1 + log(1 + length(tokens(${terms}))))`;
+  // The session-level matcher; `asOf` bounds the messages that let a session match.
+  const sessionMatcher = (asOf: string) =>
+    `SELECT session_id,seq,${rank} AS rank,${metadata}
+      FROM ${corpus}
+      WHERE organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted AND notEmpty(tokens(${query}))
+        AND hasAnyTokens(${terms},${query})
+        AND session_id IN (
+          SELECT session_id FROM ${corpus}
+          WHERE organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted
+            AND hasAnyTokens(${terms},${query})${asOf}
+          GROUP BY session_id
+          HAVING length(groupUniqArrayArray(
+            arrayFilter(token -> has(tokens(${query}),token),tokens(${terms}))
+          )) = length(arrayDistinct(tokens(${query})))
+        )`;
   // Every corpus relation returns the message identity and each field a search filter tests,
   // so a search is filtered and ranked on the corpus alone (ADR 0098).
   const metadata = `message_id,role,kind,${Object.keys(messagesCurrentMetadataColumns).join(",")}`;
@@ -131,21 +154,14 @@ export function searchViews(database: string): TraceViewDefinition[] {
     // and a raw count could never be met.
     // The message's tokens are filtered by the query's, never the reverse: a lambda copies what it
     // captures once per element, which for long messages met the reader's memory limit.
+    traceView("search_messages_session", sessionMatcher("")),
+    // The same as it was at `as_of`, for the later pages of a search (ADR 0119): a session
+    // that gained its missing word since the first page must not join the result.
     traceView(
-      "search_messages_session",
-      `SELECT session_id,seq,${rank} AS rank,${metadata}
-      FROM ${corpus}
-      WHERE organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted AND notEmpty(tokens(${query}))
-        AND hasAnyTokens(${terms},${query})
-        AND session_id IN (
-          SELECT session_id FROM ${corpus}
-          WHERE organization_id=${traceScopeSql.organization} AND searchable AND NOT deleted
-            AND hasAnyTokens(${terms},${query})
-          GROUP BY session_id
-          HAVING length(groupUniqArrayArray(
-            arrayFilter(token -> has(tokens(${query}),token),tokens(${terms}))
-          )) = length(arrayDistinct(tokens(${query})))
-        )`,
+      "search_messages_session_as_of",
+      sessionMatcher(
+        " AND (message_time IS NULL OR message_time<={as_of:DateTime64(6,'UTC')})",
+      ),
     ),
     traceView(
       "similar_sessions",

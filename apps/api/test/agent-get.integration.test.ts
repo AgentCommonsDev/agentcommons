@@ -4,7 +4,7 @@ import {
   agentGetOutputSchema,
   type AgentGetInput,
   type AgentGetOutput,
-  type ContentCursor,
+  type AgentGetCursor,
 } from "@agentcommons/core";
 import { startTraceDatabase } from "../../../packages/traces/test/support.js";
 import { TraceFixtures } from "../../../packages/traces/test/fixtures.js";
@@ -97,7 +97,7 @@ const seqs = (page: AgentGetOutput) => page.messages.map((item) => item.seq);
 /** Every page of a read, following `next`. */
 async function pages(input: AgentGetInput): Promise<AgentGetOutput[]> {
   const read: AgentGetOutput[] = [];
-  let cursor: ContentCursor | null = input.cursor ?? null;
+  let cursor: AgentGetCursor | null = input.cursor ?? null;
   do {
     const page: AgentGetOutput = await get({ ...input, cursor });
     read.push(page);
@@ -494,6 +494,42 @@ describe("the get tool", () => {
     });
     expect(inside.flatMap(seqs)).toEqual([1, 2, 3, 4]);
     expect(inside[0]?.messages[0]?.content).toBe("h".repeat(10_000));
+  });
+  // @req R-GET-14
+  it("cuts a message whose JSON, not its text, is too long for the ones after it", async () => {
+    const id = await seed([
+      { content: '"'.repeat(16_500) },
+      { role: "ASSISTANT", content: "Quoted." },
+    ]);
+    const page = await get({ session_id: id });
+    expect(seqs(page)).toEqual([0, 1]);
+    expect(page.messages[0]).toMatchObject({
+      content: '"'.repeat(8192),
+      length: 16_500,
+    });
+    expect(page.next).toBeUndefined();
+  });
+  // @req R-GET-13
+  it("ends a read with last where its first page chose, whatever is written meanwhile", async () => {
+    const id = await seed([
+      { content: "Go." },
+      { role: "ASSISTANT", content: "a".repeat(40_000) },
+    ]);
+    const input = { session_id: id, role: "ASSISTANT" as const, last: 1 };
+    const first = await get(input);
+    expect(first.next).toMatchObject({ seq: 1, to: 1 });
+    await fixtures.insert("messages", id, {
+      message_id: randomUUID(),
+      seq: 2,
+      role: "ASSISTANT",
+      kind: "TEXT",
+      content: "Later.",
+      tool_input: "null",
+      timestamp: new Date("2026-08-01T11:00:00Z"),
+      received_at: new Date("2026-08-15T00:00:00Z"),
+    });
+    const rest = await pages({ ...input, cursor: first.next });
+    expect(rest.flatMap(seqs)).toEqual([1]);
   });
   // @req R-GET-14
   it("covers a long session once, in order, over its pages", async () => {

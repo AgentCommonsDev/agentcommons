@@ -57,6 +57,15 @@ it.each([
     "WITH x AS (SELECT * FROM sessions) SELECT created_at FROM x",
     "WITH x AS ( SELECT * FROM sessions ) SELECT started_at AS created_at FROM x",
   ],
+  // Another source has a column of the real name, so the replacement says whose it is.
+  [
+    "SELECT message_time FROM messages m JOIN session_observed_commits c ON m.session_id = c.session_id WHERE message_time > now()",
+    "SELECT m.timestamp AS message_time FROM messages AS m INNER JOIN session_observed_commits AS c ON m.session_id = c.session_id WHERE m.timestamp > now()",
+  ],
+  [
+    "SELECT seq FROM messages m WHERE EXISTS (SELECT 1 FROM session_observed_commits WHERE timestamp > message_time)",
+    "SELECT seq FROM messages AS m WHERE exists(( SELECT 1 FROM session_observed_commits WHERE timestamp > m.timestamp ))",
+  ],
   // A correlated subquery reads the outer relation by its alias.
   [
     "SELECT title FROM sessions s WHERE EXISTS (SELECT 1 FROM messages WHERE created_at > s.created_at)",

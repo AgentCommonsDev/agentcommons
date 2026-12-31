@@ -1649,7 +1649,8 @@ Input (`packages/core/schemas/search.ts`):
   query, the search retries once with a session-level matcher (ADR 0081): a session matches when its
   messages together carry every query token, so a natural-language query whose words are
   spread across a session still finds it. A search that already returned hits is untouched,
-  a cursor continuation stays on its page's strategy and matcher, and a genuine miss stays
+  a cursor continuation stays on its page's strategy and matcher
+  (`search_messages_session_as_of` judges sessions as they were at the first page), and a genuine miss stays
   empty. The search box is a text query, with structured filters for conditions; SQL
   uses native ClickHouse syntax. PostgreSQL websearch operators are superseded by ADR0047.
   Rank is weighted matching-token frequency divided by `1 + log(1 + token_count)`;
@@ -1861,9 +1862,9 @@ QUERY_MEMORY_LIMIT` and `400 QUERY_RESULT_LIMIT`.
    the time range or filters; for text search run `sql` over `search_messages(q=…)`);
    the memory limit is `READ_MEMORY_LIMIT` and the result limit `READ_RESULT_LIMIT`
    (narrow the range). A first-page `search` that hits the time or memory limit goes on in
-   the same fenced read (ADR 0119): it picks the sessions the dates and filters allow, most
-   recently active first, and searches them in batches of 50 doubling to 1,000 until its time
-   is spent. One 6.5 second budget covers everything: at most 3.5 seconds for the whole
+   the same fenced read (ADR 0119): it picks the sessions the filters and `since` allow, most recently active first but those
+   that started after `until` last, and searches them in batches of 50 doubling to 1,000
+   until its time is spent. One 6.5 second budget covers everything: at most 3.5 seconds for the whole
    search of a first page, and one second kept for reading the rows. When the batches reach
    every session and match nothing, the session-level matcher goes over them in the time left.
    The result carries
@@ -2281,7 +2282,8 @@ key belongs to, as `title` and `session_id`.
   `message_count`, `child_count`, `branch`), `details` (the whole §7.3 header) on the first
   page when asked, `note`, `hidden`, `link` (the address pattern of this session's messages),
   `messages` (`seq`, `at`, `role`, `author`, `kind`, `tool_name`, `tool_use_id`, `content`,
-  `length`) and `next`. Fields without a value are left out, as are `kind` for `TEXT`, `role`
+  `length`) and `next` (`seq`, `offset`, and after `last` the `to` it ends at, so that messages
+  written meanwhile stay out). Fields without a value are left out, as are `kind` for `TEXT`, `role`
   when the call named it, and `author` for a person's message.
 - A page is at most 32 KB of JSON. Messages are whole when all those selected fit. When they
   do not, one over 8 KB is cut to its first 8 KB and carries `length`, its full size in
@@ -4831,6 +4833,12 @@ the byte budgets of §8.2.
                   "minimum": 0,
                   "maximum": 9007199254740991,
                   "description": "Byte offset inside that message's content"
+                },
+                "to": {
+                  "description": "Where a read with last ends",
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295
                 }
               },
               "required": ["seq", "offset"],

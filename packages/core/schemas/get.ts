@@ -336,6 +336,11 @@ export function parseSessionReference(text: string): SessionReference | null {
   return id.success ? { id: id.data } : linkReference(value);
 }
 const messageSeqSchema = z.number().int().min(0).max(MAX_SEQ);
+/** Where the next page of the tool's read starts, and ends when `last` chose the messages. */
+const agentGetCursorSchema = contentCursorSchema.extend({
+  seq: messageSeqSchema,
+  to: messageSeqSchema.optional().describe("Where a read with last ends"),
+});
 /** The longest preview: past a quarter page a reader wants the message, not its start. */
 const PREVIEW_CHARS = 4000;
 /** The most messages one call names by `seq`. */
@@ -405,8 +410,7 @@ export const agentGetInputSchema = z
       .describe(
         "Also send every session field: harness, model, repository, commits, tools_used, counts, parent and children",
       ),
-    cursor: contentCursorSchema
-      .extend({ seq: messageSeqSchema })
+    cursor: agentGetCursorSchema
       .nullable()
       .optional()
       .describe("next of the previous page; repeat the other arguments"),
@@ -503,10 +507,11 @@ export const agentGetOutputSchema = z.strictObject({
     .string()
     .describe("Dashboard address of a message; put its seq in place of {seq}"),
   messages: z.array(agentGetMessageSchema).describe("Messages in seq order"),
-  next: contentCursorSchema
+  next: agentGetCursorSchema
     .optional()
     .describe("Pass as cursor for the following page; absent at the end"),
 });
+export type AgentGetCursor = z.infer<typeof agentGetCursorSchema>;
 export type AgentGetInput = z.infer<typeof agentGetInputSchema>;
 export type AgentGetOutput = z.infer<typeof agentGetOutputSchema>;
 export type AgentGetSession = z.infer<typeof agentGetSessionSchema>;

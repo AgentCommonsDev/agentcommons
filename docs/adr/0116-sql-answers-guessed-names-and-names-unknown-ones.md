@@ -25,7 +25,8 @@ from a few causes:
    column. A selected one keeps the caller's name as its alias. The names are one table of
    data, no view changes, `SELECT *` and `schema_columns` stay as they were, and the query
    that runs is the one the real name would have run. A real column, an alias or a lambda
-   parameter of the same name wins. A name two joined views could both answer is left alone
+   parameter of the same name wins. When another view in reach has a column of the real name, the replacement is
+   qualified. A name two joined views could both answer is left alone
    and reported with both choices.
 
    ClickHouse 26.8 also accepts `ALIAS` columns in a view. That was not used: it needs an
@@ -56,7 +57,8 @@ from a few causes:
 
 5. **Cells share the response budget.** The rows to keep are chosen with cells cut at 2 KB,
    as before, so no result loses a row. What those rows leave of the 256 KB then raises the
-   limit for the cut cells, the same for all, up to the whole budget for a single value.
+   limit for the cut cells, the same for all, up to the whole budget for a single value. Cells that all fit whole are
+   sent whole.
    `truncated_cells` lists the cells still cut.
 
 6. **More text functions.** Each is a pure function of its arguments, runs regular
