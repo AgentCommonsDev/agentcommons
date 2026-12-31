@@ -348,6 +348,15 @@ for (const theme of ["dark", "light"] as const)
     context,
   }, info) => {
     const state = await signInAsOwner(context);
+    // The Management MCP screen shows its keys table only once such a key exists.
+    const key = await context.request.post("/api/v1/me/keys", {
+      headers: { origin: workspaceOrigin },
+      data: {
+        name: `Shell management ${info.project.name} ${theme}`,
+        permissions: { admin: ["*"], tools: ["administration"] },
+      },
+    });
+    expect(key.status(), await key.text()).toBe(200);
     const errors = collectErrors(page);
     await setTheme(page, theme);
     const dashboard = page.getByTestId("dashboard-picker");

@@ -961,6 +961,20 @@ test("the header counts every matching session and message, and every hit when s
     listText({ sessions: 1, messages: read.header.message_count }),
   );
 
+  // Vector matches count as hits, so the total moves until every session is indexed.
+  await expect
+    .poll(
+      async () =>
+        z
+          .looseObject({ sessions_pending: z.number() })
+          .parse(
+            await (
+              await page.request.get("/api/v1/organization/embeddings")
+            ).json(),
+          ).sessions_pending,
+      { timeout: 60_000 },
+    )
+    .toBe(0);
   // Searching heads the results with every hit, not the ten on this page, and paging keeps it.
   await page.goto(paths.sessions);
   await settled(page);

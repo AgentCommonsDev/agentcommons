@@ -125,9 +125,10 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm build
       - run: pnpm exec playwright install chromium
-      # The visual baselines draw chart labels in this font, the system's sans-serif once
-      # `playwright install --with-deps` has added its font packages.
-      - run: sudo apt-get install --yes --no-install-recommends fonts-tlwg-loma-otf
+      # The visual baselines need a CJK font, which the runner image lacks: ECharts takes the
+      # line height of chart labels from the width of one Chinese character. This is one of
+      # the fonts `playwright install --with-deps` adds.
+      - run: sudo apt-get install --yes --no-install-recommends fonts-ipafont-gothic
       - run: pnpm --filter @agentcommons/dashboard test:workspace:built --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: always()
