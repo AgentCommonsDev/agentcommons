@@ -418,6 +418,12 @@ export function baseViews(database: string): TraceViewDefinition[] {
       "session_details_by_id",
       sessionDetailsSql(database, sessionIdsBound("session_ids")),
     ),
+    // What a `get` page says of its session (ADR 0118), without the joins of the details
+    // view for the parent's title, the file count and the machine.
+    traceView(
+      "session_summary_by_id",
+      `SELECT session_id,title,user_email,branch,started_at,last_activity_at,message_count,child_count FROM (${sessionRelationSql(database, { skeleton: true, childCount: true, metadata: ["users"], sessions: sessionIdsBound("session_ids") })})`,
+    ),
     // What search ranks and groups sessions by (ADR 0090, ADR 0119): the member who ran a
     // session, the key that is equal for its copies and how many replies the model wrote.
     // One scan of the sessions projection, fenced by the same row policy as every other

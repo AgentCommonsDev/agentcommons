@@ -321,7 +321,7 @@ export async function sessionSummary(
   sessionId: string,
 ): Promise<Record<string, unknown>> {
   const result = await client.query(
-    "SELECT session_id,title,user_email,branch,started_at,last_activity_at,message_count,child_count FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})",
+    "SELECT * FROM api_ro.session_summary_by_id(session_ids={ids:Array(UUID)})",
     { ids: [sessionId] },
   );
   const row = result.rows[0];

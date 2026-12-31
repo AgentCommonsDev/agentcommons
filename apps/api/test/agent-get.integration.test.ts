@@ -628,15 +628,15 @@ describe("the get tool", () => {
     };
     for (const context of [member, admin]) {
       for (const [input, relations] of [
-        [{}, { session_details_by_id: 1, message_payloads: 1 }],
+        [{}, { session_summary_by_id: 1, message_payloads: 1 }],
         [{ details: true }, { sessions_by_id: 1, message_payloads: 1 }],
         [
           { role: "PERSON", last: 1 },
-          { session_details_by_id: 1, message_payloads: 1 },
+          { session_summary_by_id: 1, message_payloads: 1 },
         ],
         [
           { preview_chars: 10 },
-          { session_details_by_id: 1, message_previews: 1 },
+          { session_summary_by_id: 1, message_previews: 1 },
         ],
         [
           { cursor: { seq: 9, offset: 0 } },

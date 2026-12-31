@@ -2026,7 +2026,8 @@ Reads by id are bounded (ADR 0111, ADR 0112). A read that already knows its sess
 nodes) takes them from the parameterized relations `sessions_by_id(session_ids)`,
 `session_details_by_id(session_ids)` and `session_state_by_id(session_ids)`. Each is the SQL
 of the relation it is named after with the ids applied to every scan inside it, so its cost
-follows the ids and not the size of the organization; row policies and visibility are those
+follows the ids and not the size of the organization; `session_summary_by_id(session_ids)`
+is the eight details columns the `get` tool shows, without the joins of the others; row policies and visibility are those
 of the unbounded relation, and both return the same rows for the same sessions. A filter
 of up to 128 ids reaches the control tables as a keyed PostgreSQL read. A header's row,
 parent and children are one such query: the API names the children from control in the
