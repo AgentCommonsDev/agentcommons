@@ -320,7 +320,7 @@ physical columns and native types are declared in `packages/traces/src/schema.ts
 | `status`, `endReason`                                          | `ACTIVE`, `ENDED`, `INACTIVE` (no receipt for 6 h; displayed as inactivity, not death)                                                                                                                                                                                                                      |
 | `lifecyclePos`, `lifecycleAt`                                  | persisted source ordering markers for lifecycle replay                                                                                                                                                                                                                                                      |
 | `normalizerContext`, `projectedContext`                        | redacted latest source context and last successfully projected context; a pending pi leaf retains the prior projection, and rescan rebuilds that prior branch from redacted raw records; neither context is exposed through `api_ro`                                                                        |
-| `title`, `firstPrompt`                                         | Claude `aiTitle` → Codex thread name → first prompt (120 chars); first prompt ≤ 4 KB, redacted                                                                                                                                                                                                              |
+| `title`, `firstPrompt`                                         | the name the harness saved: Claude `customTitle`, else `aiTitle`; Codex thread name → the first message a person wrote → the first prompt (120 chars); first prompt ≤ 4 KB; all redacted                                                                                                                    |
 | `parentSessionId`, `parentRelation`, `parentNativeRef`         | relation ∈ `SUBAGENT`, `FORK`, `SPAWNED`; `parentNativeRef` keeps the harness's reference when the parent has not been ingested; resolved on parent arrival                                                                                                                                                 |
 | `parentToolUseId`                                              | projected identity of the parent's tool call that spawned this child, equal to that call's `tool_use_id` message field; known only from the parent transcript (§5.5) and resolved in either arrival order through `TraceSpawnControl`; null for pi forks, Gemini, env-spawned sessions and roots (ADR 0052) |
 | `agentType`                                                    | Claude `agent_type`; Codex `agent_role` when configured, otherwise the hook-reported `agent_type`; Codex nicknames are random display names and are never used                                                                                                                                              |
@@ -330,6 +330,10 @@ physical columns and native types are declared in `packages/traces/src/schema.ts
 | `visibility`, `purgedAt`, `purgedByUserId`, `purgeReason`      |                                                                                                                                                                                                                                                                                                             |
 | `messageCount`, `toolCallCount`, `inputTokens`, `outputTokens` | maintained from newly accepted records only                                                                                                                                                                                                                                                                 |
 | `toolsUsed`                                                    | `text[]`                                                                                                                                                                                                                                                                                                    |
+| `pullRequests`                                                 | every pull request the transcript links (Claude `pr-link`), as `org/repo#number`, distinct, first seen first; empty when none (ADR 0114)                                                                                                                                                                    |
+| `copyKey`                                                      | equal for copies of one session, null when the transcript cannot tell; not exposed through `api_ro` (ADR 0114)                                                                                                                                                                                              |
+| `rootSessionId`                                                | derived, never stored: the top of the parent chain the caller can see, the session itself for a root (ADR 0114)                                                                                                                                                                                             |
+| `projectionVersion`                                            | control: the version of the projection rules that wrote the published revision (§5.3)                                                                                                                                                                                                                       |
 
 **SessionFile** (`sessionId`, `path` repo-relative, `ops text[]`): from explicit file
 tools only (Claude `Read/Edit/Write/MultiEdit/NotebookEdit`; Codex `apply_patch`;
@@ -340,8 +344,20 @@ within organization, session, generation and revision; no PostgreSQL text index 
 apply to the corpus.
 
 Relationships are an adjacency list: `parentSessionId` plus `parentRelation`. Root,
-depth, and descendants are computed with recursive SQL. Resume is a lifecycle event on
+depth, and descendants are computed from it when read, so a parent linked, hidden or
+purged after its child was published changes the answer at once. `root_session_id` follows
+parents while they are published, not purged and visible to the caller. The control view
+computes two ends of that walk, an admin's and a member's, and the session views expose
+only the caller's: a hidden session's id is never shown, and the chain below it starts a
+root of its own. It equals the `root_session_id` of `get` and of the tree. Resume is a lifecycle event on
 the same session, not an edge. Forks are recorded only from explicit native metadata.
+
+**Copies (ADR 0114).** A transcript that is resumed, compacted into a new file or moved to
+another machine is stored as another session that opens with the same records. `copyKey` is
+a SHA-256 over the harness, the owner and, for Claude Code, `startedAt` as the transcript
+records it; for the other harnesses, the times of the first three messages. It is null for
+a Claude Code transcript with no timestamp and for any other with fewer than three timed
+messages.
 
 **Automated sessions (ADR 0109).** A session nobody drove (a script's headless run, a
 launcher's probe, a session another session started) is ingested, stored, read through
@@ -379,7 +395,7 @@ revision. Canonical views choose the newest published, non-deleted version. The 
 text index uses the shared English Snowball token expression (§7.1); optional vectors
 have native cosine HNSW indexes (§11). There are no PostgreSQL corpus/GIN indexes.
 
-Search reads a separate published-only corpus, `messages_current`: a `ReplacingMergeTree(revision, deleted)` keyed by `(organization_id, session_id, message_id)`, carrying only the search columns (`seq`, `role`, `kind`, `searchable`, `search_terms`) and the message metadata every non-payload search filter tests (`message_time` = `coalesce(timestamp, received_at)`, `tool_name`, `tool_use_id`, `model`; ADR 0098) plus `revision` and a `deleted` tombstone, with the `message_terms` text index over `search_terms`. The projection writes it at publish and never for a pending revision, so it holds exactly one row per message at its latest published, current-generation content; a single `FINAL` scan resolves that content and drops tombstones, without the cross-revision `latest` GROUP-BY the primary `messages` table needs. Its row policy fences it by live control identically to `messages` (ADR 0092). A row written before the metadata columns existed reads `message_time` null; worker maintenance copies the metadata into such rows from the `messages` row of the same revision, a bounded batch of sessions per statement, so the historical corpus and rows an older release publishes while the migration runs are filled on the next tick. Until then such a row stays out of time-filtered results and browses (stale, never wrong).
+Search reads a separate published-only corpus, `messages_current`: a `ReplacingMergeTree(revision, deleted)` keyed by `(organization_id, session_id, message_id)`, carrying only the search columns (`seq`, `role`, `kind`, `searchable`, `search_terms`) and the message metadata every non-payload search filter tests (`message_time` = `coalesce(timestamp, received_at)`, `tool_name`, `tool_use_id`, `model`; ADR 0098; `author`, ADR 0114) plus `revision` and a `deleted` tombstone, with the `message_terms` text index over `search_terms`. The projection writes it at publish and never for a pending revision, so it holds exactly one row per message at its latest published, current-generation content; a single `FINAL` scan resolves that content and drops tombstones, without the cross-revision `latest` GROUP-BY the primary `messages` table needs. Its row policy fences it by live control identically to `messages` (ADR 0092). A row written before the metadata columns existed reads `message_time` null; worker maintenance copies the metadata into such rows from the `messages` row of the same revision, a bounded batch of sessions per statement, so the historical corpus and rows an older release publishes while the migration runs are filled on the next tick. Until then such a row stays out of time-filtered results and browses (stale, never wrong).
 
 ### 4.3 Records and messages
 
@@ -426,6 +442,20 @@ reads select this scalar with the same revision, generation and publication rule
 other fields, so sizing a page never decompresses full payloads. Migration backfills
 existing parts before switching metadata views, records completion only after the
 backfill finishes, and safely resumes an interrupted upgrade (ADR 0096).
+
+`author` says who wrote a message with role `USER` and kind `TEXT`; it is null on every
+other row and on one a release before ADR 0114 projected (§5.3). `PERSON` typed it.
+`AGENT` is another agent: a delegating prompt, a teammate or peer message. `SUMMARY` is
+the harness's summary of a compacted conversation. `HARNESS` is text the harness injected.
+The first evidence that applies decides:
+
+1. Claude Code's own fields: `isCompactSummary`, `origin.kind`, `promptSource`, `isMeta`.
+2. The session: every prompt of a `SUBAGENT`, and the first prompt of a `SPAWNED` session,
+   was written by the agent that started it. A `FORK` copies prompts a person typed.
+3. The text, by one table (`packages/core/metadata/author.ts`): it is `HARNESS` when
+   nothing but harness tag blocks is in it, and a few fixed openings name an agent, a
+   summary or the harness. A slash command with words is the person's. Anything else is
+   `PERSON`.
 
 **TraceReceipt** (logical ingest batch): primary key `(organizationId, id)`; `id`, `sessionId`, `apiKeyId`, `userId`, `installationId`, `ip`,
 `userAgent`, `behavior`, `startResume` (explicit native resume, default false), `nativeEvent`, `receivedAt`, `recordCount`, `duplicateCount`,
@@ -779,6 +809,23 @@ tombstoned targets. It stores no request headers or credentials in job data.
 `GET /admin/redaction/rescan/:id` exposes organization-scoped progress as specified in
 §7.6. Completed and failed progress is retained for `AUDIT_RETENTION_DAYS`. See ADR 0016.
 
+**Rebuild (ADR 0114).** Stored sessions are rebuilt from their raw records once when the
+projection rules gain something readers need on past sessions. `PROJECTION_VERSION` names
+the current rules and every publication records it in `projectionVersion`. Maintenance (at
+start and every ten minutes) enqueues the job `trace-rebuild` until the ledger entry
+`session_projection_v<version>` exists. The job takes published, unpurged sessions behind
+the current version, the most recently active first and one at a time. For each it queues
+an outbox row of kind `reproject`, which carries no records, and publishes it like an
+upload: same lease, same fence, a new revision in the same generation. It rests as long as
+each session took, ends after nine minutes, and has its own queue, so uploads keep their
+worker. A session with a pending upload is published with it, and an upload brings its own
+session up to date. The version is the checkpoint: after a crash the next job starts from
+what is still behind, and a queued revision is finished by it or by outbox recovery. A
+session that fails is reported and left for the next job. The ledger entry is written when
+none is behind. A rebuild writes only the rows whose content changed, applies no redaction
+policy, creates no redaction run, and keeps the session's vectors when no message text
+changed. It is audited as `trace.publish` with `rebuild: true`.
+
 ### 5.4 Normalization
 
 `Normalizer { harness, toMessages(records), sessionDelta(records), links(records), spawns(records) }`
@@ -788,9 +835,12 @@ are raw-only. Zod `passthrough()` keeps unknown fields.
 
 **Claude Code** (`~/.claude/projects/<slug>/<sessionId>.jsonl`). Types `user`,
 `assistant`, `system`, `attachment`, `summary`, `ai-title`, `last-prompt`,
-`queue-operation`, `atis-latch`. Fields `uuid`, `parentUuid`, `sessionId`, `cwd`,
+`queue-operation`, `atis-latch`, `custom-title`, `pr-link`. Fields `uuid`, `parentUuid`, `sessionId`, `cwd`,
 `gitBranch`, `version`, `timestamp`, `isSidechain`, `agentId`, `entrypoint`,
-`message.{role, model, content[], usage}`, `toolUseResult`, `aiTitle`. Blocks `text`,
+`message.{role, model, content[], usage}`, `toolUseResult`, `aiTitle`, `customTitle`,
+`prNumber`, `prUrl`, `prRepository`, `origin.kind`, `promptSource`, `isMeta`,
+`isCompactSummary`. A name the person saved (`custom-title`) is kept over a generated one
+(`ai-title`), in whichever order they are written. Blocks `text`,
 `thinking`, `tool_use`, `tool_result`, `image`. Tool results arrive as `user`-role
 records and are classified by block. Subagent transcripts:
 `<slug>/<sessionId>/subagents/agent-<agentId>.jsonl` (+ `.meta.json`); the parent
@@ -1701,8 +1751,8 @@ pagination, and stable database IDs are never shortened (ADR 0022).
   `schema_functions` describes parameterized search views.
   Both hide embedding capabilities unless available to the current organization.
 - `search_messages(q='words')` returns an uncapped `(session_id, seq, rank, message_id,
-role, kind, message_time, tool_name, tool_use_id, model)` relation over the search corpus
-  (ADR 0098). It composes with ordinary predicates and aggregates; its own columns filter a
+role, kind, message_time, tool_name, tool_use_id, model, author)` relation over the search
+  corpus (ADR 0098). It composes with ordinary predicates and aggregates; its own columns filter a
   match without reading `messages`, and `session_id IN (SELECT session_id FROM
 search_messages(…))` narrows another view to the matched sessions. The schema reference
   (§10) teaches that semi-join and reading a hit's text by literal `session_id` and `seq`,
@@ -1946,7 +1996,9 @@ touched — files it changed ranked ahead of read-only, then alphabetical — fr
 scan of `api_ro.session_files` over the page's own session ids (empty when none); the field is
 absent for an ordinary list, which keeps its single scan. The at-a-glance value fields —
 `reuse_count`, `by_teammate`, `message_count`, `end_reason` — are the session header's own
-(R-GET-04, R-GET-08); recall only fixes order and adds the files sample.
+(R-GET-04, R-GET-08), and so is `observed_branches`. Each item also carries
+`pull_requests`, the 50 most recently linked, so the hook can match the pull request or
+branch at hand; like `files` it is absent for an ordinary list.
 
 `agentcommons_search_calls` and `reuses_made` are the reading side of the stored reads
 (§10, ADR 0060): per session, the `search` and `sql` calls credited to it while it was
@@ -3878,7 +3930,7 @@ field and message was compared with the native JSONL). Facts the adapter relies 
   `git rev-parse --abbrev-ref HEAD` and reads `HEAD` when detached; the adapter treats
   that as no branch so the uploader's `symbolic-ref` result (null) stands.
 - Record types seen in real transcripts beyond §5.4 (all raw-only): `mode`,
-  `permission-mode`, `pr-link`, `file-history-snapshot`, `file-history-delta`,
+  `permission-mode`, `file-history-snapshot`, `file-history-delta`,
   `agent-name`, `cost-state`. `system.subtype` values: `turn_duration`,
   `away_summary`, `stop_hook_summary`, `compact_boundary`, `local_command`,
   `informational`, `model_refusal_fallback`. Content block type `fallback` (model
