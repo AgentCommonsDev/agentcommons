@@ -108,10 +108,10 @@ export function enforcePreTool(
     const decision = decide(call, readCachedPolicy(directory));
     if (decision.decision === "allow") {
       // The tool runs. When a prior session already worked on the file about to be edited,
-      // one concise recall line rides this harness's informational pre-tool `context` channel
+      // one recall block rides this harness's informational pre-tool `context` channel
       // (Claude `additionalContext`, Gemini `systemMessage`) — purely additive, no decision
       // field, so the allow outcome never changes and it never reads as a caution. Reads the
-      // already-refreshed cache, never the network, and never throws (§6.2).
+      // already-refreshed index, never the network, and never throws (§6.2).
       const recall = mapping.preTool.recall;
       const hint = recall && beforeEditHint(directory, harness, event);
       if (recall && hint) process.stdout.write(recall.context(hint));

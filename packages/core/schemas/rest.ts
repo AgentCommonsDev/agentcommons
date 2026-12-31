@@ -21,10 +21,13 @@ import { reuseEdgeSchema, reuseListInputSchema } from "./reuse.js";
 // The dashboard still reads the reuse contract through this subpath.
 export * from "./reuse.js";
 
+const session = (column: string) => catalogDescription("sessions", column);
 const repo = (column: string) => catalogDescription("repos", column);
 const installation = (column: string) =>
   catalogDescription("installations", column);
 
+/** File paths one item of a recall list carries. */
+export const recallFilesPerSession = 40;
 export const sessionsInputSchema = createListInputSchema([
   "title",
   "harness",
@@ -58,15 +61,14 @@ export const sessionsInputSchema = createListInputSchema([
       "include: every session; exclude: only sessions whose automation is NULL; only: only sessions whose automation is set",
     ),
   /**
-   * Recall ranking for the install hook's cache (§7.6): orders the page by proven value —
-   * `reuse_count` descending, then `started_at` descending — instead of `sort`/`order`, and
-   * attaches a compact `files` preview to each item. One scan; scope the repo with `filters`.
+   * What the install hook's recall index needs beside the header (§7.6): each item also
+   * carries `user_name`, `harness_session_id` and up to `recallFilesPerSession` `files`.
    */
   recall: z
     .boolean()
     .default(false)
     .describe(
-      "Recall ranking: order by reuse_count desc then started_at desc (overriding sort and order) and attach up to 3 representative files per session",
+      "Attach user_name, harness_session_id and the files each session touched, as the install hook's recall index reads them",
     ),
   /** Sessions whose agent searched AgentCommons (`agentcommons_search_calls > 0`), or only those that did not; absent means either. */
   searched: z
@@ -90,17 +92,22 @@ export const sessionReuseOutputSchema = paginatedOutput(reuseEdgeSchema);
 export const sessionListItemSchema = sessionHeaderSchema.extend({
   duration_seconds: z.number().nullable(),
   last_activity_at: utcDateTimeSchema,
-  /**
-   * Recall preview only: up to 3 representative file paths this session touched, present
-   * when the request set `recall=true` (absent otherwise). A cheap glance at what the
-   * session worked on; not an api_ro column.
-   */
+  /** Present only when the request set `recall=true`, like the two fields after it. */
+  user_name: z
+    .string()
+    .optional()
+    .describe(`${session("user_name")}; present only in recall mode`),
+  harness_session_id: z
+    .string()
+    .optional()
+    .describe(`${session("harness_session_id")}; present only in recall mode`),
+  /** Not an api_ro column: the paths of the session's `session_files` rows. */
   files: z
     .array(z.string())
-    .max(3)
+    .max(recallFilesPerSession)
     .optional()
     .describe(
-      "Up to 3 representative file paths this session touched; present only in recall mode",
+      `Up to ${String(recallFilesPerSession)} repository-relative paths this session touched, changed files first; present only in recall mode`,
     ),
 });
 /** Counts over the whole filtered, caller-visible set; the page window never changes them. */

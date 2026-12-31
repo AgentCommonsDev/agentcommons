@@ -1053,38 +1053,63 @@ release) still exits 0 and, when no uploader is live for the session, spawns one
 the uploader's update check runs whatever its drain does (**Self-update**, below), so the
 release that fixes the fault reaches the machine instead of every later hook of the
 session failing the same way in silence.
-On an event flagged `hint` in `HARNESSES` hook mode also reads the repository's cached
-recall data (**Recall hint**, below) and prints the harness's documented context output,
+On an event flagged `hint` in `HARNESSES` hook mode also reads the repository's recall
+index (**Recall index**, below) and may print the harness's documented context output,
 `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"…"}}`, and
-nothing else (ADR 0069, ADR 0070). The repository is the state's git context or, before
+nothing else (ADR 0069, ADR 0117). The repository is the state's git context or, before
 the uploader has recorded one, `remote.origin.url` read from the working tree's `.git`
 (directory, or a worktree's `gitdir:` pointer and its `commondir`), so the first event of
 a session and a fresh clone of an indexed repository are hinted too. Before any hint the
 shim reads the harness's own MCP configuration (`mcpConfigPath`, in the installer's
-`--config-home` or the home directory, at most on the start event and the first prompt,
+`--config-home` or the home directory, once per session on its first hinted event,
 files over 1 MB skipped): when the `agentcommons` entry is missing or still carries an
 unexpanded `${…}` placeholder the harness has dropped the server (Appendix A), so the only
 context that session receives is one repair notice naming the file, the cause and `node
 <data directory>/hook.js install`, and no instruction to search (R-CAP-24). Otherwise:
 
 - `hint: "start"` (Claude Code and Gemini `SessionStart`; Codex documents no such output):
-  once per session state, the **session overview**: "AgentCommons has N indexed sessions
-  on <repo_name>; newest: "<title>" (<age>, get <session_id>); …" for up to three newest
-  root sessions, then the search-first instruction. A resume's `SessionStart` is silent
-  (R-CAP-23).
-- `hint: "prompt"` (Claude Code and Codex `UserPromptSubmit`, Gemini `BeforeAgent`): when
-  cached sessions match the prompt (title or branch shares two words, or one identifier
-  or path, with the prompt; stopwords ignored; prompt bounded to 4 KB), the **matched
-  hint** names them with title, age and `get <session_id>`, each session once per
-  session; otherwise the count-and-repository nudge "<N> prior AgentCommons sessions
-  touch <repo_name>; search them for what your task names (search, get, sql over MCP)." on
-  the first prompt of a session that had no overview and then every 25 prompts
-  (R-CAP-20).
+  once per session state, that earlier sessions exist: "AgentCommons has N indexed sessions
+  on <repo_name>." and the search guidance of §8.3. It names no session. A resume's
+  `SessionStart` is silent (R-CAP-23).
+- `hint: "prompt"` (Claude Code and Codex `UserPromptSubmit`, Gemini `BeforeAgent`): the
+  earlier sessions that worked on exactly what the prompt names, otherwise nothing
+  (R-CAP-20). A session matches on
+  - a pull request of this repository the prompt names (`#123`, `org/repo#123`, `PR 123`,
+    `pull request 123`, or its URL) among its `pull_requests`;
+  - a branch the prompt names whole (`origin/` before it allowed), or the checkout's own
+    branch, among its `branch` and `observed_branches`. The default branch (what
+    `refs/remotes/origin/HEAD` records, else `main` and `master`) never matches, and a
+    branch whose name is one plain word matches only as the checkout's own;
+  - a repository-relative file path the prompt names among its files. An absolute path
+    inside the checkout counts as its relative form; `@` before it and a line number after
+    it are ignored; a file name of one plain word (`Makefile`) does not match.
+
+  The prompt is read to its last whole word within 4 KB. The hint names at most three
+  sessions, newest first, never the current one, and each once per session. One pull
+  request, branch or file offers only its three newest sessions, so later prompts on one
+  branch do not work back through its history. The block is
+
+  ```
+  AgentCommons: earlier work on pull request 516:
+  "<title>"
+  <person> · started Dec 10 · <branch>
+  Open: get(session_id="<session_id>")
+  ```
+
+  with the last three lines once per session, the heading naming what the listed sessions
+  share with the prompt, and the year when the session did not start this year.
+
+- A turn the harness started gets no hint and changes no state (R-CAP-34). The hook's
+  `prompt` field carries such turns like typed ones; what tells them apart is the block they
+  open with. `packages/core/metadata/harness-blocks.ts` is the one table of those tags:
+  a `turn` block (`<task-notification>`, `<scheduled-task>`, a message from another agent)
+  makes the whole prompt the harness's; a `context` block (`<system-reminder>`, `<bash-…>`,
+  `<local-command-…>`) is skipped and only the rest is matched.
 
 The per-session state is `<state>.hint`, written by hook mode (the uploader owns the state
-file): prompts seen, the prompt of the last hint, whether the overview and the repair
-notice were given, the sessions already named and the registration verdict. Reading a few
-small files and writing one keeps the 150 ms budget. This is the only stdout a hook ever
+file): whether the start line and the repair notice were given, the sessions already named
+and the registration verdict. Reading a few small files and writing one keeps the 150 ms
+budget. This is the only stdout a hook ever
 writes: Claude Code adds plain stdout on these events as context too, and Gemini parses
 stdout as JSON (Appendix A). pi has no shell hook and gets no hint.
 The budget is a whole-process figure for an idle developer machine; the perf test times
@@ -1196,44 +1221,45 @@ for its next hook or another session's sweep; after the post-turn settle there i
 timer. Nothing is lost while the disk survives: `ackedCursor` only advances on `202`,
 and the server dedupes.
 
-**Recall hint.** After its drain, the uploader refreshes the recall data of the session's
-repository, so the hook can hint from the cache without a request. The repository is the
+**Recall index.** After its drain, the uploader refreshes the recall index of the session's
+repository, so the hook can match against it without a request. The repository is the
 checkout at the state's root as it is now (`repositoryAt`: the `origin` in its
-`.git/config`, read on every run, the identity the recall cache and hint request share; the state's `remoteUrl` dates from the first drain
-and outlives a renamed remote), and its name is `repositoryIdentity` of that remote, the
-same `repo_name` the server derives, so the cache key and the list filter agree. Hook mode
-resolves the same identity from the state's root, else from `cwd`. One request, `GET /api/v1/sessions?limit=10&roots_only=true&automated=exclude&recall=true&filters={"repo_name":"<repo_name>"}`
-with the installation key (10 s timeout), whose `total.sessions` comes from the page's own
-scan (§7.6) and whose ten newest root sessions become the recent list; automated sessions
-(§4.2) are left out of both, since a script's run or a probe is not prior work to open; at most every 15
-minutes per repository. The cache is `recall/<sha256(repo_name)>.json` in the data
-directory, `{ v: 2, repoName, sessions, fetchedAt, recent: [{ id, title, startedAt, branch, reuseCount, byTeammate, messageCount, endReason, files }] }`
-(titles bounded to 100 characters, `endReason` to 40, `files` to 3 paths of 200; each
-distilled field read tolerantly; a v1 count-only cache stays readable until its refresh).
-The recall page is ordered by proven value (reuse_count desc, then recency) and each item
-carries a files preview (§7.6); the attempt is recorded before the request so a failing server is asked again
-only after the interval. Failures are logged to `hook.log` and ignored; nothing here
-touches `pending` or `ackedCursor`. No request is made for a session outside a repository
-with a remote, and a newly indexed session reaches the cache after at most one refresh.
-The data is the caller's visibility (row policies): the hint carries only what the same
-key already reads through the list endpoint in recall mode: the distilled
-reuse/teammate/size/end signal and up to three representative files per session (still the
-caller's visibility under row policies). The overview and the prompt-match hint distill
-each named session — title, then the markers that say why it is worth opening (reused N×, a
-teammate's work, its top file, an unusual end), then age and `get <id>` — and the overview
-ranks by reuse_count, then teammate, then recency; a session with no signal reads as title,
-age and get.
+`.git/config`, read on every run; the state's `remoteUrl` dates from the first drain and
+outlives a renamed remote), and its name is `repositoryIdentity` of that remote, the same
+`repo_name` the server derives, so the index and the list filter agree. Hook mode resolves
+the same identity from the state's root, else from `cwd`. A refresh reads `GET
+/api/v1/sessions?limit=100&roots_only=true&automated=exclude&recall=true&filters={"repo_name":"<repo_name>"}`
+(§7.6) with the installation key and follows its cursor until it holds the repository's 500
+newest root sessions, in at most eight requests and 30 s, at most every 15 minutes per
+repository. Automated sessions (§4.2) are left out, since a script's run or a probe is not
+prior work to open.
+
+The index is `recall/<sha256(repo_name)>.json` in the data directory, `{ v: 3, repoName,
+sessions, fetchedAt, recent: [{ id, nativeId, title, person, startedAt, branches,
+pullRequests, files }] }`: `sessions` is the list's total, `nativeId` the harness's own id
+(how a hook event names the current session), `person` the author's `user_name` or, when
+empty, `user_email`, `pullRequests` the numbers of this repository's own. A title is cut at
+120 characters and a name at 60. A session keeps at most 8 branches and 40 files; one longer
+than 200 characters is left out, since a cut one would name something else. The file holds
+at most 512 KB of sessions, dropping the oldest. A recall field the server does not send
+reads as empty. A file of another shape is no index and is replaced by the next refresh.
+
+The attempt is recorded before the first request, so a failing server is asked again only
+after the interval. A failure keeps the last index, is logged to `hook.log` and is otherwise
+ignored; nothing here touches `pending` or `ackedCursor`. No request is made for a session
+outside a repository with a remote, and a newly indexed session reaches the index after at
+most one refresh. The data is the caller's visibility (row policies): the index holds only
+what the same key already reads through the list endpoint.
 
 **Before-edit recall.** When a pre-tool event is for one of the harness's edit/write tools
 (`preTool.recall.editTools` in `HARNESSES`) and the policy decision is `allow`, hook mode checks the
-refreshed cache for a session whose files include the file about to be edited (the tool's
-path resolved to a repo-relative cached path and compared by equality). On a match it
-surfaces one line on the harness's informational `context` channel (Claude Code
-`additionalContext`, Gemini `systemMessage`) naming the strongest such session and its
-reuse/teammate/age with `get <id>`, at most once per file per session (`<state>.edits`); it
-carries no decision or permission field, so the allow is unchanged. Only a file match, never
-same-repository membership; it reads the cache, never the network, and never blocks or
-throws.
+recall index for sessions whose files include the file about to be edited (the tool's path
+resolved to its repository-relative form and compared by equality). On a match it surfaces
+the block above for the newest such session other than the current one, on the harness's
+informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`),
+at most once per file per session (`<state>.edits`); it carries no decision or permission
+field, so the allow is unchanged. Only a file match, never same-repository membership; it
+reads the index, never the network, and never blocks or throws.
 
 **Repository guidance.** Capture hooks and the uploader never create or modify repository
 instructions files, stage files, commit changes, or ask an agent to commit guidance
@@ -1392,7 +1418,7 @@ shape, `{"decision":"block","reason":R}` at exit 0, and Antigravity denies with
 (Codex `hookSpecificOutput.additionalContext`, Gemini `systemMessage`, Claude both). Antigravity has no
 warn channel: every decision it documents is a permission, and `allow` would run the call past the user's
 own prompt, so a warn writes nothing there and the call goes through the user's permission flow. `allow`
-writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall line (§6.2) on the harness's informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged; Codex and Antigravity have no such tool or channel. pi's handler returns `{block:true,reason:R}` or notifies the user
+writes nothing except, for an edit/write tool whose target a prior session worked on, one before-edit recall block (§6.2) on the harness's informational `context` channel (Claude Code `additionalContext`, Gemini `systemMessage`) — no decision or permission field, so the allow is unchanged; Codex and Antigravity have no such tool or channel. pi's handler returns `{block:true,reason:R}` or notifies the user
 and returns nothing. The opencode plugin's `tool.execute.before` (1.x) and
 `execute.before` (2.x) hooks throw `R` on a deny, which opencode reports to the model as
 the tool's error without running it; a warn runs silently, since a plugin has no channel
@@ -1401,7 +1427,7 @@ slow or crashing hook, so it never touches the network and never reads more than
 cached policy.
 
 The cache is `tool-policy.json` in the data directory (`{ v, fetchedAt, revision, policy }`,
-`0600`), beside the recall cache. Only the uploader writes it, refreshing at
+`0600`), beside the recall index. Only the uploader writes it, refreshing at
 most every five minutes from `GET /api/v1/tool-policy` (`{ enabled, rules, revision,
 updated_at }`); a failed refresh keeps the last-known policy. A rule may name a harness the
 bundle does not know (a newer server's); the bundle keeps the name, which never matches its own
@@ -1936,17 +1962,13 @@ one bounded query. Verification holds 30,000 sessions of five stored revisions e
 a `get`, a tree and a list page succeed as admin and member under the unchanged reader
 limits.
 
-Recall ranking. `GET /api/v1/sessions?recall=true` orders the page for the install hook's
-cache by proven value — `reuse_count` descending, then `started_at` descending, `session_id`
-breaking ties — overriding `sort`/`order`. It is one ranking scan of `api_ro.sessions` under the
-reader fence, scoped by `filters` (the hook passes `{repo_name}`), `roots_only` and
-`automated` (the hook passes `exclude`) like any list call, with totals from the same window aggregates and a cursor bound to the mode. In
-recall mode each item also carries `files`: up to three representative paths the session
-touched — files it changed ranked ahead of read-only, then alphabetical — from one bounded
-scan of `api_ro.session_files` over the page's own session ids (empty when none); the field is
-absent for an ordinary list, which keeps its single scan. The at-a-glance value fields —
-`reuse_count`, `by_teammate`, `message_count`, `end_reason` — are the session header's own
-(R-GET-04, R-GET-08); recall only fixes order and adds the files sample.
+Recall mode. `GET /api/v1/sessions?recall=true` is the same list, order, totals and cursor,
+whose items also carry what the install hook's recall index (§6.2) needs beside the header:
+`user_name` and `harness_session_id`, columns of the row the page already reads, and
+`files`, up to 40 repository-relative paths the session touched, files it changed ranked
+ahead of read-only ones, then alphabetical (empty when none). The files come from one
+bounded scan of `api_ro.session_files` over the page's own session ids. An ordinary list
+carries none of the three and keeps its single scan.
 
 `agentcommons_search_calls` and `reuses_made` are the reading side of the stored reads
 (§10, ADR 0060): per session, the `search` and `sql` calls credited to it while it was
@@ -2223,11 +2245,10 @@ server, tell the user once that the AgentCommons install is missing and continue
 it.
 ```
 
-The recall hint (§6.2) is the fourth surface, from the capture hook: a distilled session overview
-ranked by reuse and teammate authorship at session start, the sessions
-matching a prompt when there are any, the count nudge every 25 prompts otherwise, and a
-repair notice instead of all of these when the harness has no usable `agentcommons`
-registration. Before an edit to a file a prior session touched, the hook adds one line naming that session (§6.2).
+The recall hint (§6.2) is the fourth surface, from the capture hook: one line at session
+start that earlier sessions exist, then the sessions that worked on exactly the pull request,
+branch or file a prompt names or an edit is about to change, and a repair notice instead of
+all of these when the harness has no usable `agentcommons` registration.
 
 ### 8.4 Client configuration
 
@@ -2938,7 +2959,7 @@ not the Sessions list keep every session: the Install page's arrival check lists
 the machine just sent, Moderation lists every control row (§9.5), search and the Messages
 view are unchanged, and the shipped dashboard tiles still count automated root sessions;
 a tile author filters with `automation IS NULL` on `sessions`. The install hook's recall
-cache asks for `automated=exclude` (§6.2).
+index asks for `automated=exclude` (§6.2).
 Beside the list controls it shows the response's `total.sessions` and `total.messages`
 ("128 sessions · 4,210 messages"), and the Messages view heads its results with
 `total.hits` in `total.sessions` ("12 hits in 4 sessions"); both are server counts over
@@ -4131,7 +4152,7 @@ the documented stdin (`session_id, transcript_path, cwd, hook_event_name, source
 model's only reply was the injected sentinel, the transcript stored a `hook_success`
 attachment with the stdout and a `hook_additional_context` attachment rendered as
 `<system-reminder>SessionStart hook additional context: …</system-reminder>`, and the
-user's configuration was untouched; the shim's session overview rides on this. Gemini CLI
+user's configuration was untouched; the shim's start line rides on this. Gemini CLI
 0.35.3's bundled `docs/hooks/reference.md` documents `hookSpecificOutput.additionalContext`
 on `SessionStart` ("Interactive: injected as the first turn in history. Non-interactive:
 prepended to the user's prompt"); implemented against the documented contract,

@@ -34,7 +34,7 @@ async function main(): Promise<void> {
         harness.data,
         input,
       );
-      // The only stdout a hook ever writes: the cached recall hint, on events the
+      // The only stdout a hook ever writes: the recall hint, on events the
       // harness reads as additional model context (§6.2). Never a network request.
       const hint = path && promptHint(directory, harness.data, input, path);
       if (hint) process.stdout.write(hint);

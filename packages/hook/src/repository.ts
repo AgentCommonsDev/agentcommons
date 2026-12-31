@@ -2,10 +2,15 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { repositoryIdentity } from "../../core/metadata/repository.js";
 
-/** A checkout as the shim knows it: the working tree root and its `origin` remote. */
+/**
+ * A checkout as the shim knows it: the working tree root, its `origin` remote, and where
+ * git keeps its state (a linked worktree has a directory of its own beside the common one);
+ * `git` is null outside a repository.
+ */
 interface Repository {
   root: string;
   remoteUrl: string | null;
+  git: { directory: string; common: string } | null;
 }
 /** Bounds on what hook mode reads while locating a repository (§6.2 budget). */
 const MAX_GIT_FILE_BYTES = 64 * 1024;
@@ -59,13 +64,17 @@ function repositoryFromCwd(cwd: string): Repository | null {
     }
     if (gitDirectory) {
       const common = readBounded(join(gitDirectory, "commondir"))?.trim();
-      const configDirectory = common
+      const commonDirectory = common
         ? isAbsolute(common)
           ? common
           : resolve(gitDirectory, common)
         : gitDirectory;
-      const config = readBounded(join(configDirectory, "config"));
-      return { root: directory, remoteUrl: config ? originUrl(config) : null };
+      const config = readBounded(join(commonDirectory, "config"));
+      return {
+        root: directory,
+        remoteUrl: config ? originUrl(config) : null,
+        git: { directory: gitDirectory, common: commonDirectory },
+      };
     }
     const parent = dirname(directory);
     if (parent === directory) return null;
@@ -76,13 +85,47 @@ function repositoryFromCwd(cwd: string): Repository | null {
 /**
  * This checkout's repository as it is now: the enclosing repository with the `origin`
  * its `.git/config` names today, else `path` itself with no remote. The one notion of
- * "the repository of this checkout" in the shim: the recall cache
+ * "the repository of this checkout" in the shim: the recall index
  * and the hint request all resolve through it from a root or `cwd`, never from a remote
  * recorded earlier, which outlives a rename (the session state keeps the URL of its
  * first drain).
  */
 export function repositoryAt(path: string): Repository {
-  return repositoryFromCwd(path) ?? { root: resolve(path), remoteUrl: null };
+  return (
+    repositoryFromCwd(path) ?? {
+      root: resolve(path),
+      remoteUrl: null,
+      git: null,
+    }
+  );
+}
+/** The branch name a symbolic ref file points at under `prefix`; null when detached or absent. */
+function symbolicBranch(path: string, prefix: string): string | null {
+  const target = /^ref:\s*(\S+)/.exec(readBounded(path) ?? "")?.[1];
+  return target?.startsWith(prefix) ? target.slice(prefix.length) : null;
+}
+/** Default branch names when the clone does not record which branch `origin` serves. */
+const USUAL_DEFAULT_BRANCHES: readonly string[] = ["main", "master"];
+/**
+ * The branch checked out now, and the names that mean the repository's default branch:
+ * the one `origin/HEAD` records, else the usual two. Two small file reads, no subprocess.
+ */
+export function checkoutBranches(repository: Repository): {
+  current: string | null;
+  defaults: readonly string[];
+} {
+  if (!repository.git) return { current: null, defaults: [] };
+  const recorded = symbolicBranch(
+    join(repository.git.common, "refs", "remotes", "origin", "HEAD"),
+    "refs/remotes/origin/",
+  );
+  return {
+    current: symbolicBranch(
+      join(repository.git.directory, "HEAD"),
+      "refs/heads/",
+    ),
+    defaults: recorded === null ? USUAL_DEFAULT_BRANCHES : [recorded],
+  };
 }
 /** The server's `repo_name` for a checkout's remote, so caches and list filters agree. */
 export function repositoryName(
