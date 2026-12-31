@@ -4,6 +4,8 @@ import {
   protocolObject,
   protocolTimestamp,
 } from "../redaction/structure.js";
+import { authorOfText } from "../metadata/author.js";
+import { repositoryIdentity } from "../metadata/repository.js";
 import {
   advanceCumulativeUsage,
   array,
@@ -24,6 +26,7 @@ import {
   type NativeRoles,
 } from "./shared.js";
 import type {
+  MessageAuthor,
   NativeLink,
   NativeSpawn,
   NormalizedMessage,
@@ -41,6 +44,8 @@ const knownRecordTypes = new Set([
   "queue-operation",
   "atis-latch",
   "derived-from",
+  "custom-title",
+  "pr-link",
 ]);
 /** Record types that carry conversation turns; every other known type is metadata. */
 const recordRoles: NativeRoles = { user: "USER", assistant: "ASSISTANT" };
@@ -87,6 +92,33 @@ function spawnedBy(data: Record<string, unknown>): string | null {
   }
   return null;
 }
+/**
+ * Who wrote a `user` record's text, as the record says: `origin.kind` names a person, a
+ * peer session or a notification; a compaction summary and injected context carry flags. A
+ * record with no such field (older releases, a subagent's prompt) says nothing.
+ */
+function recordedAuthor(
+  data: Record<string, unknown>,
+  text: string,
+): MessageAuthor | null {
+  const origin = string(object(data.origin).kind);
+  if (origin === "peer") return "AGENT";
+  if (data.isCompactSummary === true) return "SUMMARY";
+  if (origin === "task-notification" || data.isMeta === true) return "HARNESS";
+  // A person's turn also carries what the harness added to it, in blocks of its own.
+  if (origin === "human")
+    return authorOfText(text) === "HARNESS" ? "HARNESS" : "PERSON";
+  return null;
+}
+/** The pull request a `pr-link` record names, as `org/repo#number`. */
+function pullRequest(data: Record<string, unknown>): string | null {
+  const { repoName } = repositoryIdentity(string(data.prUrl));
+  const url = /^[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(repoName ?? "");
+  if (url) return `${url[1] ?? ""}#${url[2] ?? ""}`;
+  const repository = /^[\w.-]+\/[\w.-]+$/.exec(string(data.prRepository) ?? "");
+  const number = tokens(data.prNumber);
+  return repository && number ? `${repository[0]}#${String(number)}` : null;
+}
 /** `gitBranch` is `git rev-parse --abbrev-ref HEAD`, which prints `HEAD` when detached. */
 function branchName(value: unknown): string | null {
   const branch = string(value);
@@ -114,6 +146,13 @@ export const claudeCode = createNormalizer({
       "cwd",
       "gitBranch",
       "aiTitle",
+      "customTitle",
+      "prNumber",
+      "prUrl",
+      "prRepository",
+      "promptSource",
+      "isMeta",
+      "isCompactSummary",
       "agentType",
       "summary",
       "content",
@@ -124,6 +163,9 @@ export const claudeCode = createNormalizer({
     {
       timestamp: protocolTimestamp,
       type: protocolLiterals(...knownRecordTypes),
+      origin: protocolObject([], {
+        kind: protocolLiterals("human", "peer", "task-notification"),
+      }),
       sessions: protocolArray(
         protocolObject(["id", "started"], {
           type: protocolLiterals("claude_code_session", "unknown"),
@@ -261,9 +303,12 @@ export const claudeCode = createNormalizer({
           parentId: string(data.parentUuid),
         },
       );
-      for (const item of result)
+      for (const item of result) {
         if (item.kind === "TOOL_USE")
           item.files = toolFiles(item.toolName, item.toolInput, fileRules);
+        if (item.role === "USER" && item.kind === "TEXT")
+          item.author = recordedAuthor(data, item.content);
+      }
       const usage = object(native.usage);
       let input = tokens(usage.input_tokens);
       if (input !== null)
@@ -290,10 +335,17 @@ export const claudeCode = createNormalizer({
   sessionDelta(records) {
     const delta: SessionDelta = {};
     const branches = new Set<string>();
+    const pullRequests = new Set<string>();
+    let savedTitle: string | null = null;
     for (const { payload: data } of records) {
       if (!knownRecordTypes.has(string(data.type) ?? "")) continue;
       const branch = branchName(data.gitBranch);
       if (branch) branches.add(branch);
+      savedTitle = string(data.customTitle) ?? savedTitle;
+      if (data.type === "pr-link") {
+        const reference = pullRequest(data);
+        if (reference) pullRequests.add(reference);
+      }
       assignPresent(delta, {
         harnessSessionId: string(data.sessionId),
         harnessVersion: string(data.version),
@@ -314,7 +366,13 @@ export const claudeCode = createNormalizer({
       if (start && (!delta.startedAt || start < delta.startedAt))
         delta.startedAt = start;
     }
+    // Every record of a copy keeps its time, so the start alone tells copies from others.
+    if (delta.startedAt) delta.openingTimes = [delta.startedAt];
     if (branches.size) delta.branchesObserved = [...branches];
+    if (pullRequests.size) delta.pullRequests = [...pullRequests];
+    // The name a person or the desktop app saved outranks the generated one, whichever
+    // record came last.
+    if (savedTitle) delta.title = savedTitle;
     return delta;
   },
   links(records) {

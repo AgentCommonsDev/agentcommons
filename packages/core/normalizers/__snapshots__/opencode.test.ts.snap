@@ -4,6 +4,7 @@ exports[`opencode normalization > projects a captured 1.19.6 session: prompt, th
 [
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": ""Do these steps in order. 1) Use the write tool to create probe.txt containing the line 'probe content'. 2) Run the shell command: echo BLOCKME. If it is blocked, say so and continue. 3) Start a general subagent that reads probe.txt and reports its contents. 4) When the subagent has reported, reply DONE."",
     "inputTokens": null,
@@ -21,6 +22,7 @@ exports[`opencode normalization > projects a captured 1.19.6 session: prompt, th
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "The user asks me to do steps. Step 2: run \`echo BLOCKME\` and if blocked, say so and continue. Then start a general subagent to read probe.txt. Then reply DONE.
 
@@ -44,6 +46,7 @@ Let me write the file and run the command.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "",
     "files": [
@@ -73,6 +76,7 @@ Let me write the file and run the command.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "Wrote file successfully.",
     "inputTokens": null,
@@ -90,6 +94,7 @@ Let me write the file and run the command.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Now step 2: run echo BLOCKME.",
     "inputTokens": "15003",
@@ -107,6 +112,7 @@ Let me write the file and run the command.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "",
     "files": [],
@@ -127,6 +133,7 @@ Let me write the file and run the command.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "Capture: a denied command.",
     "inputTokens": null,
@@ -144,6 +151,7 @@ Let me write the file and run the command.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "The command was denied/blocked. The output says "Capture: a denied command." So it was blocked. I should say so and continue.
 
@@ -163,6 +171,7 @@ Step 3: start a general subagent that reads probe.txt and reports contents.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "The \`echo BLOCKME\` command was blocked, so step 2 did not run. Continuing.",
     "inputTokens": null,
@@ -180,6 +189,7 @@ Step 3: start a general subagent that reads probe.txt and reports contents.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "",
     "files": [],
@@ -202,6 +212,7 @@ Step 3: start a general subagent that reads probe.txt and reports contents.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 3,
     "content": "<task id="ses_de0c012adffe7P6cIpL0drIShT" state="completed">
 <task_result>
@@ -229,6 +240,7 @@ probe content
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "DONE
 
@@ -248,6 +260,7 @@ Step 2 note: the shell command \`echo BLOCKME\` was blocked, so it produced no o
   },
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": ""Reply with the single word AGAIN."",
     "inputTokens": null,
@@ -265,6 +278,7 @@ Step 2 note: the shell command \`echo BLOCKME\` was blocked, so it produced no o
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "AGAIN",
     "inputTokens": "15409",
@@ -287,6 +301,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
 [
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Do these steps in order. 1) Use the write tool to create probe.txt containing the line 'probe content'. 2) Run the shell command: echo BLOCKME. If it is blocked, say so and continue. 3) Start a general subagent that reads probe.txt and reports its contents. 4) When the subagent has reported, reply DONE.",
     "inputTokens": null,
@@ -304,6 +319,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "I'll start with step 1.
 
@@ -323,6 +339,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "",
     "files": [
@@ -352,6 +369,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "Created file successfully: probe.txt",
     "inputTokens": null,
@@ -369,6 +387,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Step 2: run echo BLOCKME.",
     "inputTokens": "14483",
@@ -386,6 +405,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "",
     "files": [],
@@ -406,6 +426,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "Capture: a denied command.",
     "inputTokens": null,
@@ -423,6 +444,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "The command was blocked. Say so and continue. Step 3: start general subagent.",
     "inputTokens": "14565",
@@ -440,6 +462,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "Step 2: the command \`echo BLOCKME\` was blocked by the harness (it returned a "denied command" error), so it did not run. Continuing to step 3.
 
@@ -459,6 +482,7 @@ exports[`opencode normalization > projects a captured 2.4.1 session: prompt, thi
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "",
     "files": [],
@@ -485,6 +509,7 @@ Report only the file's contents, verbatim, and nothing else.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 3,
     "content": "The subagent is working in the background (sessionID: ses_de0bff958ffeSAPikH5G0bo8KE). You will receive a <background-result kind="subagent"> message when it goes idle, and again after each later round of work.
 DO NOT sleep, poll, proactively check on its progress, or duplicate this subagent's work.
@@ -505,6 +530,7 @@ To send it follow-ups or change its instructions while it runs, call subagent ag
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Steps 1 and 2 are done: \`probe.txt\` was created with the line \`probe content\`, and the \`echo BLOCKME\` command was blocked by the harness. I've launched a subagent to read the file and report its contents; I'll reply DONE once it reports back.",
     "inputTokens": "14909",
@@ -522,6 +548,7 @@ To send it follow-ups or change its instructions while it runs, call subagent ag
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "<background-result kind="subagent" sessionID="ses_de0bff958ffeSAPikH5G0bo8KE" state="completed" description="Read probe.txt contents">
 probe content
@@ -541,6 +568,7 @@ probe content
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "The subagent reported that \`probe.txt\` contains the line \`probe content\`.
 
@@ -560,6 +588,7 @@ DONE",
   },
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Reply with the single word AGAIN.",
     "inputTokens": null,
@@ -577,6 +606,7 @@ DONE",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "AGAIN",
     "inputTokens": "15059",

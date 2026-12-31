@@ -4,14 +4,18 @@ import type { redactionContextSchema } from "../redaction/tool-results.js";
 import type {
   Harness,
   JsonValue,
+  MessageAuthor,
   MessageKind,
   MessageRole,
   NormalizerContext,
+  ParentRelation,
 } from "../schemas/common.js";
 export type {
   Harness,
   JsonValue,
+  MessageAuthor,
   NormalizerContext,
+  ParentRelation,
 } from "../schemas/common.js";
 export interface SourceRecord {
   id: string;
@@ -27,6 +31,11 @@ export interface NormalizedMessage {
   blockIndex: number;
   role: MessageRole;
   kind: MessageKind;
+  /**
+   * Who wrote a USER TEXT message; null for every other message. An adapter sets it where
+   * the record itself says so, and the shared pass labels the rest (ADR 0114).
+   */
+  author: MessageAuthor | null;
   content: string;
   toolName: string | null;
   toolUseId: string | null;
@@ -53,8 +62,15 @@ export interface SessionDelta {
   model?: string;
   modelsUsed?: string[];
   title?: string;
+  /** Every distinct pull request the transcript names, as `org/repo#number`, first seen first. */
+  pullRequests?: string[];
   firstPrompt?: string;
   startedAt?: Date;
+  /**
+   * The times that open the transcript, which a copy of the session keeps and another
+   * session does not share; absent when the transcript states too few to tell (ADR 0114).
+   */
+  openingTimes?: Date[];
   agentType?: string;
 }
 /**
@@ -62,7 +78,7 @@ export interface SessionDelta {
  * its own process, as the child's transcript records it.
  */
 export interface NativeLink {
-  relation: "SUBAGENT" | "FORK" | "SPAWNED";
+  relation: ParentRelation;
   parentNativeRef: string;
 }
 /** A parent transcript's record of the tool call that started one child session. */
@@ -82,10 +98,14 @@ export interface Normalizer {
   nativeIdentities(
     record: SourceRecord,
   ): { id: string; path: (string | number)[] }[];
-  /** Messages and the session delta from one ordering and projection pass over the records. */
+  /**
+   * Messages and the session delta from one ordering and projection pass over the records.
+   * `parentRelation` is how the session relates to a parent the transcript does not name.
+   */
   normalize(
     records: readonly SourceRecord[],
     context?: NormalizerContext,
+    parentRelation?: ParentRelation | null,
   ): { messages: NormalizedMessage[]; delta: SessionDelta };
   toMessages(
     records: readonly SourceRecord[],

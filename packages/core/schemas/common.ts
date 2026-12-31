@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { MESSAGE_AUTHORS } from "../metadata/author.js";
 import { traceViewCatalog, type TraceViewName } from "../schema-catalog.js";
 
 export const harnessSchema = /* @__PURE__ */ z.enum([
@@ -27,6 +28,8 @@ export const sessionStatusSchema = /* @__PURE__ */ z.enum([
   "ENDED",
   "INACTIVE",
 ]);
+/** Who wrote a USER TEXT message (ADR 0114). */
+export const messageAuthorSchema = /* @__PURE__ */ z.enum(MESSAGE_AUTHORS);
 export const parentRelationSchema = /* @__PURE__ */ z.enum([
   "SUBAGENT",
   "FORK",
@@ -242,6 +245,8 @@ export type JsonValue = z.infer<typeof jsonValueSchema>;
 export type CallerContext = z.infer<typeof callerContextSchema>;
 export type KeyPermissions = z.infer<typeof keyPermissionsSchema>;
 export type KeyToolGroup = z.infer<typeof keyToolGroupSchema>;
+export type { MessageAuthor } from "../metadata/author.js";
+export type ParentRelation = z.infer<typeof parentRelationSchema>;
 export type MessageRole = z.infer<typeof messageRoleSchema>;
 export type MessageKind = z.infer<typeof messageKindSchema>;
 

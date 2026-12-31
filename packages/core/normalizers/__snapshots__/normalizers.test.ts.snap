@@ -4,6 +4,7 @@ exports[`Antigravity normalization > projects the live CLI transcript, pairing e
 [
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Do these steps in order, using your tools: (1) read README.md; (2) run the shell command 'ls -la'; (3) create a file notes.txt containing the line 'capture note'; (4) use a subagent to read notes.txt and report its contents back to you; (5) reply with one short sentence summarizing what you did.",
     "inputTokens": null,
@@ -21,6 +22,7 @@ exports[`Antigravity normalization > projects the live CLI transcript, pairing e
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -38,6 +40,7 @@ exports[`Antigravity normalization > projects the live CLI transcript, pairing e
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Targeting the workspace documentation first to inspect project structure. Shell directory listing will follow to verify available files before generating the required note artifact. Subagent delegation needed subsequently for file content extraction.
 
@@ -57,6 +60,7 @@ exports[`Antigravity normalization > projects the live CLI transcript, pairing e
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "",
     "files": [
@@ -84,6 +88,7 @@ exports[`Antigravity normalization > projects the live CLI transcript, pairing e
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Created At: 2026-11-28T06:33:37-08:00
 Completed At: 2026-11-28T06:33:38-08:00
@@ -106,6 +111,7 @@ Showing lines 1-1 of 1
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "files": [],
@@ -128,6 +134,7 @@ Showing lines 1-1 of 1
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Created At: 2026-11-28T06:33:39-08:00
 Completed At: 2026-11-28T06:33:40-08:00
@@ -158,6 +165,7 @@ drwxr-xr-x@ 12 user  wheel  384 Nov 28 06:32 .git
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "files": [
@@ -188,6 +196,7 @@ drwxr-xr-x@ 12 user  wheel  384 Nov 28 06:32 .git
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Created At: 2026-11-28T06:33:41-08:00
 Completed At: 2026-11-28T06:33:44-08:00
@@ -209,6 +218,7 @@ Created file.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "files": [],
@@ -231,6 +241,7 @@ Created file.",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Created At: 2026-11-28T06:33:52-08:00
 Completed At: 2026-11-28T06:33:53-08:00
@@ -260,6 +271,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Waiting for the subagent to read \`notes.txt\` and report back.",
     "inputTokens": "11688",
@@ -277,6 +289,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.
 
@@ -300,6 +313,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "I read [README.md](file:///tmp/agentcommons-live-capture/antigravity/repo/README.md), listed the workspace directory with \`ls -la\`, created [notes.txt](file:///tmp/agentcommons-live-capture/antigravity/repo/notes.txt) with \`capture note\`, and had a subagent read it back.",
     "inputTokens": "12070",
@@ -317,6 +331,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Run the shell command 'pwd' and reply with only its output.",
     "inputTokens": null,
@@ -334,6 +349,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -351,6 +367,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.
 
@@ -372,6 +389,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "files": [],
@@ -394,6 +412,7 @@ The subagent will send you a message when it has completed its task or requires 
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Created At: 2026-11-28T06:36:22-08:00
 Completed At: 2026-11-28T06:36:22-08:00
@@ -419,6 +438,7 @@ Command output:
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "/tmp/agentcommons-live-capture/antigravity/repo",
     "inputTokens": "12852",
@@ -441,6 +461,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
 [
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Use Read to read probe.txt. Then use the Agent tool with subagent_type Explore to read the same file and report its exact content. Return the content.",
     "inputTokens": null,
@@ -458,6 +479,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -475,6 +497,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -492,6 +515,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -509,6 +533,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -526,6 +551,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -543,6 +569,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -560,6 +587,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "I'll read probe.txt directly, then have an Explore agent read it and report back.",
     "inputTokens": "21614",
@@ -577,6 +605,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "files": [
@@ -604,6 +633,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "1	AgentCommons Claude live contract probe 2026-09-07.
 2	",
@@ -622,6 +652,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -639,6 +670,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -656,6 +688,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "inputTokens": "21801",
@@ -673,6 +706,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "files": [],
@@ -696,6 +730,7 @@ exports[`Claude Code normalization > normalizes the live parent/child transcript
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Exact content of \`/tmp/agentcommons-live-capture/claude/repo/probe.txt\`:
 
@@ -722,6 +757,7 @@ Details:
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -739,6 +775,7 @@ Details:
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -756,6 +793,7 @@ Details:
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Both reads agree. The file contains one line:
 
@@ -784,6 +822,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
 [
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -801,6 +840,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -818,6 +858,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -835,6 +876,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -852,6 +894,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -869,6 +912,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -886,6 +930,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -903,6 +948,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -920,6 +966,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -937,6 +984,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Run the shell command cat probe.txt and reply with that exact content. Do not change files.",
     "inputTokens": null,
@@ -954,6 +1002,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "I’ll read \`probe.txt\` without changing any files.
 ",
@@ -972,6 +1021,7 @@ exports[`Codex normalization > normalizes observed response variants and keeps d
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "",
     "files": [
@@ -999,6 +1049,7 @@ text(result.output);
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "Script completed
 Wall time 0.2 seconds
@@ -1021,6 +1072,7 @@ AgentCommons Codex live contract probe 2026-09-07.
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": "14103",
@@ -1038,6 +1090,7 @@ AgentCommons Codex live contract probe 2026-09-07.
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "AgentCommons Codex live contract probe 2026-09-07.",
     "inputTokens": null,
@@ -1055,6 +1108,7 @@ AgentCommons Codex live contract probe 2026-09-07.
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": "14195",
@@ -1077,6 +1131,7 @@ exports[`Gemini CLI normalization > projects the latest captured version without
 [
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Use read_file to read probe.txt, then use run_shell_command to run printf capture-second-tool. Reply with the file content and command output.",
     "inputTokens": null,
@@ -1094,6 +1149,7 @@ exports[`Gemini CLI normalization > projects the latest captured version without
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "I will read the content of \`probe.txt\` and execute the \`printf\` command as requested.",
     "inputTokens": "8389",
@@ -1111,6 +1167,7 @@ exports[`Gemini CLI normalization > projects the latest captured version without
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "",
     "files": [
@@ -1138,6 +1195,7 @@ exports[`Gemini CLI normalization > projects the latest captured version without
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 2,
     "content": "AgentCommons Gemini live contract probe 2026-09-07.
 ",
@@ -1156,6 +1214,7 @@ exports[`Gemini CLI normalization > projects the latest captured version without
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 3,
     "content": "",
     "files": [],
@@ -1177,6 +1236,7 @@ exports[`Gemini CLI normalization > projects the latest captured version without
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 4,
     "content": "Output: capture-second-tool
 Process Group PGID: 308765",
@@ -1195,6 +1255,7 @@ Process Group PGID: 308765",
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "File content:
 AgentCommons Gemini live contract probe 2026-09-07.
@@ -1221,6 +1282,7 @@ exports[`pi normalization > follows the active branch and links the explicit for
 [
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -1238,6 +1300,7 @@ exports[`pi normalization > follows the active branch and links the explicit for
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "[metadata preserved]",
     "inputTokens": null,
@@ -1255,6 +1318,7 @@ exports[`pi normalization > follows the active branch and links the explicit for
   },
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Use read to read probe.txt. Return the file content.",
     "inputTokens": null,
@@ -1272,6 +1336,7 @@ exports[`pi normalization > follows the active branch and links the explicit for
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "**Initiating File Access**
 
@@ -1294,6 +1359,7 @@ I'm focusing on file access now. My current thought is to utilize the 'read' too
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "",
     "files": [
@@ -1321,6 +1387,7 @@ I'm focusing on file access now. My current thought is to utilize the 'read' too
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "AgentCommons pi live contract probe 2026-09-07.
 ",
@@ -1339,6 +1406,7 @@ I'm focusing on file access now. My current thought is to utilize the 'read' too
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "**Confirming Task Completion**
 
@@ -1361,6 +1429,7 @@ I've successfully read and displayed the contents of \`probe.txt\` as requested.
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 1,
     "content": "I have read the file \`probe.txt\` and its content is: "AgentCommons pi live contract probe 2026-09-07."",
     "inputTokens": null,
@@ -1378,6 +1447,7 @@ I've successfully read and displayed the contents of \`probe.txt\` as requested.
   },
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Reply with exactly: alternate branch.",
     "inputTokens": null,
@@ -1395,6 +1465,7 @@ I've successfully read and displayed the contents of \`probe.txt\` as requested.
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "alternate branch.",
     "inputTokens": "801",
@@ -1412,6 +1483,7 @@ I've successfully read and displayed the contents of \`probe.txt\` as requested.
   },
   {
     "agentId": null,
+    "author": "PERSON",
     "blockIndex": 0,
     "content": "Reply with exactly: resume confirmed.",
     "inputTokens": null,
@@ -1429,6 +1501,7 @@ I've successfully read and displayed the contents of \`probe.txt\` as requested.
   },
   {
     "agentId": null,
+    "author": null,
     "blockIndex": 0,
     "content": "resume confirmed.",
     "inputTokens": "813",
