@@ -118,14 +118,35 @@ export function authorOfText(text: string): MessageAuthor {
     "PERSON"
   );
 }
-const closedBlock = new RegExp(
-  `<(${HARNESS_TAGS.join("|")})(?:\\s[^<>]*)?>[\\s\\S]*?</\\1>`,
+const HARNESS_OPENING = new RegExp(
+  `<(${HARNESS_TAGS.join("|")})(?:\\s[^<>]*)?>`,
   "g",
 );
+/**
+ * The text with each closed harness block replaced by a space. One pass: a tag that is not
+ * closed after one opening is not closed after a later one, so it is searched for once.
+ */
+function withoutHarnessBlocks(text: string): string {
+  const unclosed = new Set<string>();
+  let kept = "";
+  let position = 0;
+  for (const opening of text.matchAll(HARNESS_OPENING)) {
+    const close = `</${String(opening[1])}>`;
+    if (opening.index < position || unclosed.has(close)) continue;
+    const end = text.indexOf(close, opening.index + opening[0].length);
+    if (end < 0) {
+      unclosed.add(close);
+      continue;
+    }
+    kept += `${text.slice(position, opening.index)} `;
+    position = end + close.length;
+  }
+  return kept + text.slice(position);
+}
 /** What a person typed in a prompt, without any harness block; empty when nobody typed it. */
 export function typedText(prompt: string): string {
   return authorOfText(prompt) === "PERSON"
-    ? personText(prompt).replace(closedBlock, " ").trim()
+    ? withoutHarnessBlocks(personText(prompt)).trim()
     : "";
 }
 /**

@@ -255,6 +255,17 @@ describe("message authors (ADR 0114)", () => {
     expect(typedText("Why is <task-notification> shown twice?")).toBe(
       "Why is <task-notification> shown twice?",
     );
+    // An unclosed tag stays as typed, beside one that is closed.
+    expect(
+      typedText(
+        "a <bash-input>b <system-reminder>c <bash-input></system-reminder>d <bash-input>e",
+      ),
+    ).toBe("a <bash-input>b  d <bash-input>e");
+    // Linear in the text: a pasted transcript of 2 MB with tags that never close.
+    const started = performance.now();
+    typedText(`look: ${"<system-reminder>some log text ".repeat(64_000)}`);
+    typedText(`look: ${"<bash-stdout>x</bash-stdout> ".repeat(64_000)}`);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it("reads a slash command as the person entered it @req R-ING-22", () => {
