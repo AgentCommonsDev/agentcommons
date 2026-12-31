@@ -7,7 +7,6 @@ export type { SpawnedRun } from "./session-navigation.js";
 export {
   agentListOutput,
   agentSearchOutput,
-  formatAgentSearch,
   hitKey,
   messageLink,
 } from "./agent-search.js";
@@ -17,12 +16,7 @@ export type {
   AgentSearchDetails,
   SearchCoverage,
 } from "./agent-search.js";
-export {
-  agentGetMessage,
-  agentGetNote,
-  agentGetSession,
-  formatAgentGet,
-} from "./agent-get.js";
+export { agentGetMessage, agentGetNote, agentGetSession } from "./agent-get.js";
 export { searchNextStep } from "./search-next.js";
 export type { SearchNextInput } from "./search-next.js";
 import type { SearchOutput } from "../schemas/search.js";
@@ -222,6 +216,10 @@ export {
 /** Pretty JSON of one validated result; schema outputs with optional keys are not `JsonValue`-typed, so any value serializes. */
 export function formatJson<T>(value: T): Formatted<T> {
   return { text: JSON.stringify(value, null, 2), structuredContent: value };
+}
+/** The text is the same JSON as `structuredContent`, so every client's model reads one shape. */
+export function formatCompactJson<T>(value: T): Formatted<T> {
+  return { text: JSON.stringify(value), structuredContent: value };
 }
 export {
   ageInWords,

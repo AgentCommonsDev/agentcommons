@@ -385,10 +385,11 @@ export async function sessionLinks(
 }
 /** The `sessions` columns in catalog order; the relatives query pads the read aggregates per branch. */
 const AGGREGATE_COLUMNS: readonly string[] = sessionReadAggregateColumns;
+/** Without the root, which costs a walk per row: a header takes it from `sessionLinks`. */
 const RELATIVE_COLUMNS = Object.keys(traceViewCatalog.sessions.columns).filter(
-  (name) => !AGGREGATE_COLUMNS.includes(name),
+  (name) => !AGGREGATE_COLUMNS.includes(name) && name !== "root_session_id",
 );
-/** Every `sessions` column from alias `s`; branches over `session_details` pad the aggregates with zero. */
+/** Every `sessions` column but the root from alias `s`; branches over `session_details` pad the aggregates with zero. */
 function relativeSelect(aggregated: boolean): string {
   return [
     ...RELATIVE_COLUMNS.map(
@@ -712,6 +713,23 @@ export async function sessionTreePage(
   });
 }
 
+/**
+ * A recursive `descendants(id,path,visible)` over control: the sessions `roots` picks from
+ * alias `s` and every session below them that `children` admits, hidden ones included so
+ * that they do not hide what is below them.
+ */
+export function descendantsSql(
+  caller: CallerContext,
+  { roots, children }: { roots: Prisma.Sql; children: Prisma.Sql },
+): Prisma.Sql {
+  const visible = visibleControlSql(caller);
+  return Prisma.sql`descendants AS (
+        SELECT s.id,ARRAY[s.id] path,${visible} visible FROM public.trace_session_control s
+        WHERE s.organization_id=${caller.organizationId} AND ${roots}
+        UNION ALL SELECT s.id,d.path||s.id,${visible} visible FROM public.trace_session_control s JOIN descendants d ON s.parent_session_id=d.id
+        WHERE s.organization_id=${caller.organizationId} AND NOT s.id=ANY(d.path) AND ${children}
+      )`;
+}
 /** One control page of a subtree walk; larger than a subtree is deep, small enough to bound one query. */
 const DESCENDANT_PAGE = 500;
 /**
@@ -725,7 +743,6 @@ export async function sessionDescendants(
   caller: CallerContext,
   rootIds: readonly string[],
 ): Promise<string[]> {
-  const visible = visibleControlSql(caller);
   const ids: string[] = [];
   let after: { time: string; id: string } | null = null;
   for (;;) {
@@ -735,12 +752,10 @@ export async function sessionDescendants(
     const afterId: string | null = after ? after.id : null;
     const rows: { session_id: string; started_at: string }[] = await client
       .control.$queryRaw`
-      WITH RECURSIVE descendants AS (
-        SELECT s.id,ARRAY[s.id] path,${visible} visible FROM public.trace_session_control s
-        WHERE s.organization_id=${caller.organizationId} AND s.id=ANY(${[...rootIds]}::uuid[])
-        UNION ALL SELECT s.id,d.path||s.id,${visible} visible FROM public.trace_session_control s JOIN descendants d ON s.parent_session_id=d.id
-        WHERE s.organization_id=${caller.organizationId} AND NOT s.id=ANY(d.path)
-      ) SELECT s.id session_id,s.started_at::text started_at FROM public.trace_session_control s
+      WITH RECURSIVE ${descendantsSql(caller, {
+        roots: Prisma.sql`s.id=ANY(${[...rootIds]}::uuid[])`,
+        children: Prisma.sql`true`,
+      })} SELECT s.id session_id,s.started_at::text started_at FROM public.trace_session_control s
       WHERE s.organization_id=${caller.organizationId}
       AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND cardinality(d.path)>1) AND (${afterTime}::timestamptz IS NULL OR (s.started_at,s.id)>(${afterTime}::timestamptz,${afterId}::uuid))
       ORDER BY s.started_at,s.id LIMIT ${DESCENDANT_PAGE + 1}`;

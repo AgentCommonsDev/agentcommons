@@ -1,10 +1,10 @@
 import type { CallerContext, SearchFilters } from "@agentcommons/core";
 import type { SearchCoverage } from "@agentcommons/core/format";
 import { READ_BUDGET_MS, type TraceReadClient } from "@agentcommons/traces";
-import { traceReadFailure } from "../repositories/read-failure.js";
+import { readLimit } from "../repositories/read-failure.js";
+import { guessedAuthorsAcross } from "../repositories/authors.js";
 import {
   compareFound,
-  guessedAuthors,
   pickSessions,
   readPage,
   unjudgedTurns,
@@ -15,7 +15,7 @@ import {
   type TextScan,
 } from "../repositories/search.js";
 
-/** How long a search may try to cover every session at once before it goes in batches. */
+/** How long a first page may try to cover every session at once before it goes in batches. */
 const WHOLE_SEARCH_MS = 3500;
 /** What a search keeps back to read the messages and headers of the rows it found. */
 const ROWS_READ_MS = 1000;
@@ -28,7 +28,7 @@ const FIRST_BATCH = 50;
 const LARGEST_BATCH = 1000;
 
 /** A scan and the statement that reads one page of it, over all sessions or those named. */
-interface SearchTask<Scan extends TextScan | ListScan> {
+export interface SearchTask<Scan extends TextScan | ListScan> {
   scan: Scan;
   statement(scan: Scan, sessions: readonly string[] | null): Statement;
   /** The wider scan to try when this one matches nothing at all. */
@@ -36,16 +36,13 @@ interface SearchTask<Scan extends TextScan | ListScan> {
   /** The dates asked for, which decide where a search in batches starts. */
   dates: Pick<SearchFilters, "since" | "until">;
 }
-export interface SearchRun<Scan> {
+interface SearchRun<Scan> {
   /** The scan the rows came from: the task's, its relaxed form, or either without vectors. */
   scan: Scan;
   found: Found;
   /** What a search that did not finish covered; null when it covered everything. */
   coverage: SearchCoverage | null;
 }
-const readLimits = new Set(["READ_TIME_LIMIT", "READ_MEMORY_LIMIT"]);
-const isReadLimit = (error: unknown) =>
-  readLimits.has(traceReadFailure(error)?.code ?? "");
 
 /** One page over all sessions, with the authors nobody recorded guessed when a person was asked for. */
 async function wholePage<Scan extends TextScan | ListScan>(
@@ -54,12 +51,13 @@ async function wholePage<Scan extends TextScan | ListScan>(
   task: SearchTask<Scan>,
   scan: Scan,
 ): Promise<{ scan: Scan; found: Found }> {
+  // Batches cannot answer a later page that they do not finish, so it keeps no time for them.
   const timeLeft = () =>
-    client.remainingMs() - (READ_BUDGET_MS - WHOLE_SEARCH_MS);
+    client.remainingMs() - (scan.after ? 0 : READ_BUDGET_MS - WHOLE_SEARCH_MS);
   const found = await readPage(client, task.statement(scan, null), timeLeft());
   if (!scan.person || found.totals.unjudged === 0) return { scan, found };
   const turns = await unjudgedTurns(client, scan, timeLeft());
-  const authors = await guessedAuthors(client, caller, turns);
+  const authors = await guessedAuthorsAcross(client, caller, turns);
   const guessed = {
     ...scan,
     person: {
@@ -114,40 +112,51 @@ function mergePages(pages: readonly Found[], limit: number): Found {
       .slice(0, limit + 1),
   };
 }
+/** What a search still has for its batches, keeping back what the rows it found need. */
+const batchTimeLeft = (client: TraceReadClient) =>
+  client.remainingMs() - ROWS_READ_MS;
+/** What `read` returns, or null when a read limit ended it. */
+async function insideLimits<T>(read: () => Promise<T>): Promise<T | null> {
+  try {
+    return await read();
+  } catch (error) {
+    if (readLimit(error)) return null;
+    throw error;
+  }
+}
 /**
- * The newest sessions first, a batch at a time, until the read's budget is nearly spent
- * (§7.5); null when not even the first batch finished.
+ * One scan of the picked sessions, newest first and a batch at a time, until the read's
+ * budget is nearly spent (§7.5); null when not even the first batch finished.
  */
 async function inBatches<Scan extends TextScan | ListScan>(
   client: TraceReadClient,
   task: SearchTask<Scan>,
   scan: Scan,
-): Promise<Omit<SearchRun<Scan>, "scan"> | null> {
-  const timeLeft = () => client.remainingMs() - ROWS_READ_MS;
+  sessions: readonly PickedSession[],
+): Promise<SearchRun<Scan> | null> {
   const pages: Found[] = [];
-  let sessions: PickedSession[] = [];
   let covered = 0;
-  try {
-    sessions = await pickSessions(client, scan, task.dates, timeLeft());
-    for (
-      let size = FIRST_BATCH;
-      covered < sessions.length && timeLeft() > 0;
-      size = Math.min(size * 2, LARGEST_BATCH)
-    ) {
-      const end = batchEnd(sessions, covered, size);
-      const ids = sessions
-        .slice(covered, end)
-        .map((session) => session.session_id);
-      pages.push(await readPage(client, task.statement(scan, ids), timeLeft()));
-      covered = end;
-    }
-  } catch (error) {
-    if (!isReadLimit(error)) throw error;
+  for (
+    let size = FIRST_BATCH;
+    covered < sessions.length && batchTimeLeft(client) > 0;
+    size = Math.min(size * 2, LARGEST_BATCH)
+  ) {
+    const end = batchEnd(sessions, covered, size);
+    const ids = sessions
+      .slice(covered, end)
+      .map((session) => session.session_id);
+    const page = await insideLimits(() =>
+      readPage(client, task.statement(scan, ids), batchTimeLeft(client)),
+    );
+    if (!page) break;
+    pages.push(page);
+    covered = end;
   }
   const newest = sessions[0];
   const oldest = sessions[covered - 1];
   if (!newest || !oldest) return null;
   return {
+    scan,
     found: mergePages(pages, scan.limit),
     coverage:
       covered === newest.sessions
@@ -158,6 +167,46 @@ async function inBatches<Scan extends TextScan | ListScan>(
             newest: newest.last_activity_at,
             oldest: oldest.last_activity_at,
           },
+  };
+}
+/** Whether a finished scan matched nothing at all, so that the wider one is worth a try. */
+const foundNothing = ({ found, coverage }: SearchRun<unknown>) =>
+  coverage === null && found.totals.hits + found.totals.others === 0;
+/** Vector ranks compare the messages of one statement, so batches rank by words alone. */
+const byWords = <Scan extends TextScan | ListScan>(scan: Scan): Scan =>
+  "vector" in scan ? { ...scan, vector: null } : scan;
+/** The search in batches: `scan`, then the task's relaxed one when that matched nothing. */
+async function batched<Scan extends TextScan | ListScan>(
+  client: TraceReadClient,
+  task: SearchTask<Scan>,
+  scan: Scan,
+): Promise<SearchRun<Scan> | null> {
+  const sessions = await insideLimits(() =>
+    pickSessions(client, scan, task.dates, batchTimeLeft(client)),
+  );
+  if (!sessions) return null;
+  const run = await inBatches(client, task, byWords(scan), sessions);
+  if (!run || !task.relaxed || scan === task.relaxed || !foundNothing(run))
+    return run;
+  const relaxed = await inBatches(
+    client,
+    task,
+    byWords(task.relaxed),
+    sessions,
+  );
+  if (relaxed) return relaxed;
+  const [newest] = sessions;
+  const oldest = sessions.at(-1);
+  if (!newest || !oldest) return null;
+  // Every session was searched for the words themselves, but not for the looser match.
+  return {
+    ...run,
+    coverage: {
+      searched: newest.sessions,
+      sessions: newest.sessions,
+      newest: newest.last_activity_at,
+      oldest: oldest.last_activity_at,
+    },
   };
 }
 /**
@@ -171,22 +220,19 @@ export async function runSearch<Scan extends TextScan | ListScan>(
   task: SearchTask<Scan>,
 ): Promise<SearchRun<Scan>> {
   let scan = task.scan;
+  const whole = async (): Promise<SearchRun<Scan>> => ({
+    ...(await wholePage(client, caller, task, scan)),
+    coverage: null,
+  });
   try {
-    const strict = await wholePage(client, caller, task, scan);
-    const { hits, others } = strict.found.totals;
-    if (!task.relaxed || hits + others > 0)
-      return { ...strict, coverage: null };
+    const strict = await whole();
+    if (!task.relaxed || !foundNothing(strict)) return strict;
     scan = task.relaxed;
-    return {
-      ...(await wholePage(client, caller, task, scan)),
-      coverage: null,
-    };
+    return await whole();
   } catch (error) {
-    if (!isReadLimit(error) || scan.after?.strategy === "rrf") throw error;
-    // Vector ranks compare the messages of one statement, so batches rank by words alone.
-    const lexical = "vector" in scan ? { ...scan, vector: null } : scan;
-    const batches = await inBatches(client, task, lexical);
-    if (!batches || (scan.after && batches.coverage)) throw error;
-    return { scan: lexical, ...batches };
+    if (!readLimit(error) || scan.after?.strategy === "rrf") throw error;
+    const run = await batched(client, task, scan);
+    if (!run || (scan.after && run.coverage)) throw error;
+    return run;
   }
 }

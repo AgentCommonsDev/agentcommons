@@ -334,6 +334,32 @@ describe("rows of work", () => {
     ).toEqual(["SUMMARY", "PERSON", "AGENT"]);
   });
 
+  // @req R-SRCH-17
+  it("names filters in a miss only when the call had some, and never blames the words for what role PERSON left out", async () => {
+    const missed = await ask({ query: "absentword" });
+    expect(missed).toMatchObject({ complete: true, total_sessions: 0 });
+    expect(missed.note).toContain("No indexed message contains");
+    expect(missed.note).not.toContain("filters");
+    const filtered = await ask({
+      query: "absentword",
+      filters: { role: "USER" },
+    });
+    expect(filtered.note).toContain("without the filters");
+    await seed({
+      title: "Only by an agent",
+      turns: [
+        { content: "bergamot", at: "2026-03-06T00:00:00Z", author: "AGENT" },
+      ],
+    });
+    const left = await ask({ query: "bergamot", filters: { role: "PERSON" } });
+    expect(left).toMatchObject({
+      total_sessions: 0,
+      hidden: { messages_not_by_person: 1 },
+    });
+    expect(left.note).not.toContain("No indexed message");
+    expect(left.note).toContain("role USER shows them");
+  });
+
   // @req R-SRCH-06
   it("reads each relation once for a page", async () => {
     counted.drain();
@@ -660,6 +686,49 @@ describe("an empty query", () => {
     });
     expect(ids(named)).toEqual([seeded.run, seeded.empty]);
     expect(named).not.toHaveProperty("hidden");
+  });
+
+  // @req R-SRCH-30 @req R-SEC-03
+  it("lists what agents started below a session, and nothing about one the caller cannot see", async () => {
+    const at = "2026-05-20T00:00:00Z";
+    const turns = [{ content: "familiar", at }];
+    const shown = await seed({ title: "Shown", turns });
+    const child = async (
+      parent: string,
+      relation: "SUBAGENT" | "FORK" | "SPAWNED",
+    ) => seed({ title: relation, turns, parent: { id: parent, relation } });
+    const run = await child(shown, "SUBAGENT");
+    const deeper = await child(run, "SPAWNED");
+    const fork = await child(shown, "FORK");
+    await child(fork, "SUBAGENT");
+    const secret = await seed({
+      title: "Secret",
+      visibility: "PRIVATE",
+      turns,
+    });
+    const below = await child(secret, "SUBAGENT");
+    const runs = async (id: string, as?: ServiceContext) =>
+      ids(
+        await ask(
+          {
+            query: "",
+            filters: { session_id: id },
+            include_subagents: true,
+          },
+          as,
+        ),
+      );
+    expect(new Set(await runs(shown))).toEqual(new Set([run, deeper]));
+    const admin = context({ admin: true });
+    expect(await runs(secret, admin)).toEqual([below]);
+    // The run is public, yet a member who names its parent is not told it has one.
+    expect(await runs(secret)).toEqual([]);
+    // For that member the run is work of its own, not one of the counted subagent runs.
+    const day = { since: "2026-05-20", until: "2026-05-20" };
+    const listed = async (as?: ServiceContext) =>
+      ask({ query: "", filters: day }, as);
+    expect(ids(await listed())).toContain(below);
+    expect(ids(await listed(admin))).not.toContain(below);
   });
 
   // @req R-SRCH-30

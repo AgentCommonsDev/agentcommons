@@ -6,7 +6,6 @@ import type {
   SearchBlock,
   SearchOutput,
 } from "../schemas/search.js";
-import type { Formatted } from "./index.js";
 
 /** Past this many rows a page suggests narrowing the search. */
 const BROAD_SEARCH_SESSIONS = 500;
@@ -23,10 +22,17 @@ export function activeDays(startedAt: string, lastActivityAt: string): string {
   // began just before midnight can seem to end the day before.
   return last > first ? `${first} to ${last}` : first;
 }
-/** The dashboard address of a message, with the parts a reader fills in left in braces. */
-export const messageLink = (publicUrl: string, sessionId = "{session_id}") =>
-  `${publicUrl}/app/sessions/${sessionId}#{seq}`;
-/** What a search that ran out of time covered: the newest `searched` of `sessions`. */
+/** The dashboard address of a session, with the parts a reader fills in left in braces. */
+const sessionLink = (publicUrl: string, sessionId = "{session_id}") =>
+  `${publicUrl}/app/sessions/${sessionId}`;
+/** The address of one of its messages. */
+export const messageLink = (publicUrl: string, sessionId?: string) =>
+  `${sessionLink(publicUrl, sessionId)}#{seq}`;
+/**
+ * What a search that ran out of time covered: the newest `searched` of `sessions`. All of
+ * them when the words themselves were looked for everywhere and only the looser match for
+ * words spread over a session was not (ADR 0081).
+ */
 export interface SearchCoverage {
   searched: number;
   sessions: number;
@@ -68,14 +74,14 @@ export interface AgentListing extends AgentPageDetails {
   sessions: readonly ListedSession[];
   total: number;
   hidden: { subagent_runs: number; empty_sessions: number };
-  /** Whether the list leaves subagent runs out. */
-  runsHidden: boolean;
+  /** Set when the named sessions have more runs than the newest this many, which it covers. */
+  newestRuns: number | null;
   /** What to try when nothing matches; null otherwise. */
   next: string | null;
   cursor: string | null;
 }
 
-const titled = (title: string | null) => title ?? "Untitled session";
+export const titled = (title: string | null) => title ?? "Untitled session";
 
 /** An excerpt with its cut ends marked, so a mid-JSON fragment reads as one. */
 export function excerptText({ content, content_range: range }: Hit): string {
@@ -153,6 +159,8 @@ function listedRow(session: ListedSession): AgentSearchRow {
 }
 /** What a search that did not finish says before anything else. */
 function unfinishedNote(coverage: SearchCoverage, found: boolean): string {
+  if (coverage.searched === coverage.sessions)
+    return "This search did not finish: no message holds every word, and there was no time to look for sessions that hold them across several messages. Narrow since and until, add user_email or repo_name, or use fewer words.";
   const days = `${day(coverage.oldest)} to ${day(coverage.newest)}`;
   return `This search did not finish: it covered the ${String(coverage.searched)} most recently active of ${String(coverage.sessions)} sessions the filters match, last active ${days}. ${found ? "More matches may exist" : "It found nothing there, which does not mean nothing exists"} in the rest. Narrow since and until to other dates, add user_email or repo_name, or use a rarer word.`;
 }
@@ -180,7 +188,7 @@ function searchNote(result: SearchOutput, details: AgentPageDetails): string {
             ...(result.total.sessions > BROAD_SEARCH_SESSIONS
               ? ["Many sessions match; add user_email or since to narrow."]
               : []),
-            "Times are UTC.",
+            ...(result.blocks.length ? ["Times are UTC."] : []),
           ]),
     ...personNote(details.notByPerson),
   ].join(" ");
@@ -200,7 +208,10 @@ function listNote(listing: AgentListing): string {
           listing.hidden.subagent_runs + listing.hidden.empty_sessions > 0
         ? ["Every session the filters match is hidden."]
         : []),
-    ...(listing.runsHidden && listing.hidden.subagent_runs > 0
+    ...(listing.newestRuns === null
+      ? []
+      : [`Only the newest ${String(listing.newestRuns)} runs are covered.`]),
+    ...(listing.hidden.subagent_runs > 0
       ? ["include_subagents: true lists subagent runs."]
       : []),
     ...personNote(listing.notByPerson),
@@ -218,12 +229,8 @@ function page(
   total: number,
   parts: Omit<AgentSearchOutput, "complete" | "active_on_this_machine">,
 ): AgentSearchOutput {
-  const { note, hidden, link, results, cursor } = parts;
-  const ordered = {
-    note,
-    ...(hidden ? { hidden } : {}),
-    ...(link && results.length ? { link } : {}),
-    results,
+  const shown = {
+    ...parts,
     ...(details.activeHere.length
       ? {
           active_on_this_machine: details.activeHere.map((session) => ({
@@ -232,11 +239,10 @@ function page(
           })),
         }
       : {}),
-    ...(cursor === undefined ? {} : { cursor }),
   };
   return details.coverage
-    ? { complete: false, ...ordered }
-    : { complete: true, total_sessions: total, ...ordered };
+    ? { complete: false, ...shown }
+    : { complete: true, total_sessions: total, ...shown };
 }
 /**
  * A query's result as an agent reads it (ADR 0113): one row per piece of work, best match
@@ -258,7 +264,7 @@ export function agentSearchOutput(
   return page(details, result.total.sessions, {
     note: searchNote(result, details),
     ...hiddenCounts({ messages_not_by_person: details.notByPerson.left_out }),
-    link: messageLink(options.publicUrl),
+    ...(sessions.size ? { link: messageLink(options.publicUrl) } : {}),
     results: [...sessions.values()].flatMap(({ block, hits }) =>
       row(block, hits, details, options.namedSessions),
     ),
@@ -276,14 +282,10 @@ export function agentListOutput(
       ...listing.hidden,
       messages_not_by_person: listing.notByPerson.left_out,
     }),
-    link: `${options.publicUrl}/app/sessions/{session_id}`,
+    ...(listing.sessions.length
+      ? { link: sessionLink(options.publicUrl) }
+      : {}),
     results: listing.sessions.map(listedRow),
     ...(listing.cursor === null ? {} : { cursor: listing.cursor }),
   });
-}
-/** The text is the same JSON as `structuredContent`, so every client's model reads one shape. */
-export function formatAgentSearch(
-  output: AgentSearchOutput,
-): Formatted<AgentSearchOutput> {
-  return { text: JSON.stringify(output), structuredContent: output };
 }

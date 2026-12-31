@@ -1,9 +1,7 @@
 import {
   agentGetInputSchema,
   agentGetOutputSchema,
-  authorOfText,
   defaultMessageKinds,
-  guessAuthor,
   jsonByteLength,
   messageAuthorSchema,
   messageKindSchema,
@@ -27,6 +25,7 @@ import {
 } from "@agentcommons/core/format";
 import type { TraceReadClient } from "@agentcommons/traces";
 import { z } from "zod";
+import { guessedAuthors } from "../repositories/authors.js";
 import {
   characterCount,
   messagePayloadBatches,
@@ -52,12 +51,8 @@ const PAGE_MESSAGES = 300;
  * ids fit the form field ClickHouse takes a query parameter in (128 KB, some 3,400 ids).
  */
 const USER_MESSAGES = 2_000;
-/** How much of a message a guess at its author reads. */
-const AUTHOR_CHARACTERS = 8192;
 /** What a long message keeps when the messages of a page do not all fit whole. */
 const CUT_BYTES = responseBytes.read / 4;
-/** How many opening user messages are searched for a spawned session's first prompt. */
-const OPENING_MESSAGES = 20;
 /** How many left-out messages a PERSON page lists by seq. */
 const HIDDEN_LISTED = 50;
 /** Room kept for the note, the hidden list, `next` and the field names around them. */
@@ -126,49 +121,6 @@ async function selectRows(
   );
   return result.rows.map((row) => rowSchema.parse(wireRow(row)));
 }
-/** The start of each message's text, by message id, read in bounded batches. */
-async function openingTexts(
-  client: TraceReadClient,
-  sessionId: string,
-  rows: readonly Row[],
-): Promise<Map<string, string>> {
-  const texts = new Map<string, string>();
-  for (const batch of messagePayloadBatches(rows, Infinity)) {
-    const ids = batch.map((row) => row.message_id);
-    for (const [id, preview] of await readMessagePreviews(
-      client,
-      sessionId,
-      ids,
-      AUTHOR_CHARACTERS,
-    ))
-      texts.set(id, preview.content);
-  }
-  return texts;
-}
-/**
- * The first message of a session that reads as a person's. In a session another one spawned
- * it is the agent's prompt, and nothing in its text says so.
- */
-async function firstPrompt(
-  client: TraceReadClient,
-  sessionId: string,
-): Promise<string | null> {
-  const rows = await selectRows(client, sessionId, {
-    from: 0,
-    to: null,
-    seqs: null,
-    role: "USER",
-    kinds: ["TEXT"],
-    last: null,
-    limit: OPENING_MESSAGES,
-  });
-  const texts = await openingTexts(client, sessionId, rows);
-  return (
-    rows.find(
-      (row) => authorOfText(texts.get(row.message_id) ?? "") === "PERSON",
-    )?.message_id ?? null
-  );
-}
 /**
  * The rows with an author on every USER text message. A session the projection has not
  * rebuilt stores none (ADR 0114), so its messages are judged by how their text starts.
@@ -182,25 +134,17 @@ async function withAuthors(
     (row) => row.author === null && row.role === "USER" && row.kind === "TEXT",
   );
   if (!unlabelled.length) return { rows: [...rows], guessed: false };
-  const texts = await openingTexts(client, session.id, unlabelled);
-  const first =
-    session.parentRelation === "SPAWNED"
-      ? await firstPrompt(client, session.id)
-      : null;
+  const authors = await guessedAuthors(
+    client,
+    unlabelled,
+    new Map([[session.id, session.parentRelation]]),
+  );
   return {
     guessed: true,
-    rows: rows.map((row) => {
-      const text = texts.get(row.message_id);
-      return text === undefined
-        ? row
-        : {
-            ...row,
-            author: guessAuthor(text, {
-              parentRelation: session.parentRelation,
-              first: row.message_id === first,
-            }),
-          };
-    }),
+    rows: rows.map((row) => ({
+      ...row,
+      author: row.author ?? authors.get(row.message_id) ?? null,
+    })),
   };
 }
 
@@ -334,7 +278,6 @@ interface Filled {
 /** The first characters of each message, as many messages as fit. */
 async function fillPreviews(
   client: TraceReadClient,
-  sessionId: string,
   page: Page,
   rows: readonly Row[],
   characters: number,
@@ -347,12 +290,7 @@ async function fillPreviews(
     bytes += Math.min(row.payload_bytes, characters);
     return reached;
   });
-  const previews = await readMessagePreviews(
-    client,
-    sessionId,
-    near.map((row) => row.message_id),
-    characters,
-  );
+  const previews = await readMessagePreviews(client, near, characters);
   for (const row of near) {
     const preview = previews.get(row.message_id);
     if (!preview) throw new Error("The message preview is unavailable.");
@@ -368,6 +306,36 @@ type MessageOf = (
 ) => AgentGetMessage;
 const startOf = (row: Row | undefined): ContentCursor | null =>
   row ? { seq: row.seq, offset: 0 } : null;
+/**
+ * The text of each message and how many characters it has: the start of those in `cut`,
+ * which the store cuts, and the whole of the others.
+ */
+async function readTexts(
+  client: TraceReadClient,
+  rows: readonly Row[],
+  cut: (row: Row) => boolean,
+): Promise<Map<string, { text: string; length: () => number }>> {
+  const [previews, payloads] = await Promise.all([
+    // One character more than is shown tells a message that long from a longer one.
+    readMessagePreviews(client, rows.filter(cut), CUT_BYTES + 1),
+    readMessagePayloads(
+      client,
+      rows.filter((row) => !cut(row)),
+    ),
+  ]);
+  const kinds = new Map(rows.map((row) => [row.message_id, row.kind]));
+  return new Map([
+    ...[...previews].map(
+      ([id, preview]) =>
+        [id, { text: preview.content, length: () => preview.length }] as const,
+    ),
+    ...payloads.map((payload) => {
+      const id = String(payload.message_id);
+      const text = messageText({ ...payload, kind: kinds.get(id) });
+      return [id, { text, length: () => characterCount(text) }] as const;
+    }),
+  ]);
+}
 /**
  * Whole messages (ADR 0118). When the messages do not all fit, one over `CUT_BYTES` is cut
  * to that so the ones after it are seen, unless the call named its messages, is reading on
@@ -395,29 +363,27 @@ async function fillMessages(
     (row) => Math.min(row.payload_bytes, mayCut(row) ? CUT_BYTES : Infinity),
   ).next();
   const near = batch.value ?? [];
-  const payloads = new Map(
-    (await readMessagePayloads(client, near)).map((payload) => [
-      payload.message_id,
-      payload,
-    ]),
+  const texts = await readTexts(
+    client,
+    near,
+    (row) => mayCut(row) && row.payload_bytes > CUT_BYTES,
   );
   let cut = false;
   for (const row of near) {
-    const text = messageText({
-      ...payloads.get(row.message_id),
-      kind: row.kind,
-    });
+    const read = texts.get(row.message_id);
+    if (!read) throw new Error("The published message payload is unavailable.");
+    const { text } = read;
     const offset = row === rows[0] ? options.offset : 0;
     const rest = remainder(text, offset);
     const shorten = mayCut(row) && Buffer.byteLength(rest) > CUT_BYTES;
     const content = shorten ? utf8Slice(rest, 0, CUT_BYTES).content : rest;
-    const length = shorten || offset > 0 ? characterCount(text) : null;
+    const length = shorten || offset > 0 ? read.length() : null;
     if (page.add(message(row, content, length))) {
       cut ||= shorten;
       continue;
     }
     if (page.messages.length) return { next: { seq: row.seq, offset }, cut };
-    const total = characterCount(text);
+    const total = read.length();
     const end = page.addStart(text, offset, (part) =>
       message(row, part, total),
     );
@@ -508,14 +474,7 @@ export async function readAgentPage(
           { offset, named: request.seqs !== undefined, room },
           message,
         )
-      : await fillPreviews(
-          client,
-          session.id,
-          page,
-          rows,
-          request.preview_chars,
-          message,
-        );
+      : await fillPreviews(client, page, rows, request.preview_chars, message);
   const following: ContentCursor | null =
     next ??
     (selection.resume === null ? null : { seq: selection.resume, offset: 0 });

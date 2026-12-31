@@ -61,30 +61,38 @@ interface MessagePreview {
   content: string;
   length: number;
 }
+/** The characters of the JSON `null` a message without a tool input stores. */
+const NULL_INPUT = "null";
 /**
- * The start of each message's text, by message id. The store cuts the payloads, so
- * `characters` bounds what is transferred whatever the messages hold.
+ * The start of each message's text, by message id; a message the caller cannot read has no
+ * entry. The store cuts the payloads, so `characters` bounds what is transferred whatever
+ * the messages hold.
  */
 export async function readMessagePreviews(
   client: TraceReadClient,
-  sessionId: string,
-  messageIds: readonly string[],
+  messages: readonly { session_id: string; message_id: string }[],
   characters: number,
 ): Promise<Map<string, MessagePreview>> {
-  if (!messageIds.length) return new Map();
+  if (!messages.length) return new Map();
   const result = await client.query(
     "SELECT * FROM api_ro.message_previews(session_ids={sessions:Array(UUID)},message_ids={ids:Array(UUID)},characters={characters:UInt32})",
-    { sessions: [sessionId], ids: [...messageIds], characters },
+    {
+      sessions: [...new Set(messages.map((message) => message.session_id))],
+      ids: messages.map((message) => message.message_id),
+      characters,
+    },
   );
-  if (result.rows.length !== messageIds.length)
-    throw new Error("The published message payload is unavailable.");
   return new Map(
     result.rows.map((row) => {
       // The input of a TOOL_USE follows its content, as in `messageText`.
-      const input =
-        row.kind === "TOOL_USE" && row.tool_input !== "null"
-          ? `\n${String(row.tool_input)}`
-          : "";
+      const toolInput = String(row.tool_input);
+      const hasInput =
+        row.kind === "TOOL_USE" &&
+        !(
+          Number(row.tool_input_length) === NULL_INPUT.length &&
+          NULL_INPUT.startsWith(toolInput)
+        );
+      const input = hasInput ? `\n${toolInput}` : "";
       return [
         String(row.message_id),
         {
@@ -94,7 +102,7 @@ export async function readMessagePreviews(
           ),
           length:
             Number(row.content_length) +
-            (input ? 1 + Number(row.tool_input_length) : 0),
+            (hasInput ? 1 + Number(row.tool_input_length) : 0),
         },
       ];
     }),

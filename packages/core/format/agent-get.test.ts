@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  agentGetMessage,
-  agentGetNote,
-  agentGetSession,
-  formatAgentGet,
-} from "./agent-get.js";
+import { agentGetMessage, agentGetNote, agentGetSession } from "./agent-get.js";
+import { formatCompactJson } from "./index.js";
 
 const session = {
   session_id: "0192a3f0-7c1e-7d1a-9b0e-3f2a1c9d4e55",
@@ -132,7 +128,7 @@ describe("what the get tool shows", () => {
       link: "https://app.example.com/app/sessions/x#{seq}",
       messages: [{ seq: 1, content: "a" }],
     };
-    const formatted = formatAgentGet(output);
+    const formatted = formatCompactJson(output);
     expect(JSON.parse(formatted.text)).toEqual(output);
     expect(formatted.structuredContent).toEqual(output);
   });

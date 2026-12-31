@@ -336,6 +336,22 @@ describe("the get tool", () => {
       Array.from({ length: 30 }, (_unused, seq) => seq),
     );
   });
+  // @req R-GET-13
+  it("previews a tool call without input as its content alone, however short the preview", async () => {
+    const id = await seed([
+      {
+        role: "ASSISTANT",
+        kind: "TOOL_USE",
+        content: "a",
+        tool_name: "Bash",
+        tool_input: null,
+      },
+    ]);
+    for (const preview_chars of [1, 2, 3, 4, 5])
+      expect(
+        (await get({ session_id: id, preview_chars })).messages,
+      ).toMatchObject([{ content: "a", length: 1 }]);
+  });
   // @req R-GET-12
   it("resolves the start of an id, a link, and a link's message", async () => {
     const link = `${publicUrl}/app/sessions/${talk}`;
@@ -439,7 +455,13 @@ describe("the get tool", () => {
       { kind: "TOOL_RESULT", content: "t".repeat(9_000) },
       { role: "ASSISTANT", content: "Fixed." },
     ]);
+    counter.drain();
     const page = await get({ session_id: id });
+    // The store cuts the two long ones; only the others are read whole.
+    expect(scansPerRelation(counter.drain())).toMatchObject({
+      message_previews: 1,
+      message_payloads: 1,
+    });
     expect(seqs(page)).toEqual([0, 1, 2, 3, 4]);
     expect(page.next).toBeUndefined();
     expect(page.messages[1]).toMatchObject({

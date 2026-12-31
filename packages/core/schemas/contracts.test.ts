@@ -181,10 +181,10 @@ describe("shared search contract", () => {
       agentSearchInputSchema.parse({ query: "", filters }).filters;
     expect(parse({ since: "2026-12-31", until: "2026-12-31" })).toEqual({
       since: "2026-12-31T00:00:00Z",
-      until: "2027-01-01T00:00:00.000Z",
+      until: "2027-01-01T00:00:00Z",
     });
     expect(parse({ until: [timestamp, "2028-02-28"] })).toEqual({
-      until: [timestamp, "2028-02-29T00:00:00.000Z"],
+      until: [timestamp, "2028-02-29T00:00:00Z"],
     });
     const words = { user_email: "Ada", role: ["PERSON", "ASSISTANT"] };
     expect(parse(words)).toEqual(words);

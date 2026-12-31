@@ -186,11 +186,13 @@ const filtersDescription =
   "Narrow by session or message fields. Each key takes one value or a list (any of); every key given must hold";
 /** The role an agent asks for to read what people typed: messages whose author is PERSON. */
 export const PERSON_ROLE = "PERSON";
-const dayStart = (day: string) => `${day}T00:00:00Z`;
-const dayAfter = (day: string) => {
+/** The first moment of a UTC day given as `YYYY-MM-DD`. */
+export const dayStart = (day: string) => `${day}T00:00:00Z`;
+/** The first moment of the UTC day after it. */
+export const dayAfter = (day: string) => {
   const next = new Date(dayStart(day));
   next.setUTCDate(next.getUTCDate() + 1);
-  return next.toISOString();
+  return dayStart(next.toISOString().slice(0, 10));
 };
 /** A time, or a plain date that `at` turns into one end of that UTC day. */
 const dayOrTime = (at: (day: string) => string) =>

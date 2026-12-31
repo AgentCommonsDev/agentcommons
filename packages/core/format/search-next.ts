@@ -11,7 +11,7 @@ export interface SearchNextInput {
 const words = (query: string): number =>
   query.trim().split(/\s+/).filter(Boolean).length;
 const hasFilters = (filters: SearchNextInput["filters"]): boolean =>
-  filters !== undefined && Object.keys(filters).length > 0;
+  Object.values(filters ?? {}).some((value) => value !== undefined);
 /**
  * The next step for a page with no hit, from the shape of the call that produced it: a
  * long query loses its common words (every word must match), filters are named as the

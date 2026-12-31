@@ -139,6 +139,8 @@ let splitSessionId: string;
 let switchSessionId: string;
 /** What the next statements that find a page's rows fail with, in order; null lets one run. */
 let failNext: (Error | null)[] = [];
+/** The time each of those statements was given, in milliseconds. */
+let givenMs: number[] = [];
 let failingSearch: SearchService;
 const timeLimit = () =>
   new ClickHouseError({
@@ -382,7 +384,9 @@ beforeAll(async () => {
               ...rest: [TraceParameters?, { timeoutMs: number }?]
             ) => {
               // Only the statement that finds a page's rows reports totals.
-              const error = sql.includes("total_rows") && failNext.shift();
+              const finds = sql.includes("total_rows");
+              if (finds) givenMs.push(rest[1]?.timeoutMs ?? Infinity);
+              const error = finds && failNext.shift();
               return error
                 ? Promise.reject(error)
                 : client.query<Row>(sql, ...rest);
@@ -543,6 +547,35 @@ it("relaxes to session-level matching when the strict token match finds nothing,
     limit: 6,
   });
   expect(singleMiss.result.total.hits).toBe(0);
+});
+
+// @req R-SRCH-18 @req R-SRCH-28
+it("relaxes a search in batches that found nothing, and stays unfinished when it cannot", async () => {
+  const input = { query: `${SPLIT_A} ${SPLIT_B}`, limit: 6 };
+  failNext = [timeLimit()];
+  const relaxed = await failingSearch.execute(admin, input);
+  expect(relaxed.result.blocks.map((block) => block.session_id)).toEqual([
+    splitSessionId,
+  ]);
+  expect(relaxed.result.partial).toBeNull();
+  // Four batches cover the corpus; the first one of the looser match then fails.
+  failNext = [timeLimit(), null, null, null, null, timeLimit()];
+  const { result } = await failingSearch.forAgent(admin, input, {
+    publicUrl: "https://commons.example",
+  });
+  expect(failNext).toEqual([]);
+  expect(result).toMatchObject({ complete: false, results: [] });
+  expect(result.note).toContain("no message holds every word");
+});
+
+// @req R-SRCH-28
+it("keeps time for batches on a first page only", async () => {
+  const input = { query: QUERY, limit: 2 };
+  givenMs = [];
+  const first = await failingSearch.execute(admin, input);
+  await failingSearch.execute(admin, { ...input, cursor: first.result.cursor });
+  expect(givenMs[0]).toBeLessThanOrEqual(3500);
+  expect(givenMs[1]).toBeGreaterThan(5000);
 });
 
 // @req R-SRCH-25

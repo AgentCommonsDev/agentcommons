@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentListOutput,
   agentSearchOutput,
-  formatAgentSearch,
+  formatCompactJson,
   formatMessage,
   formatSearch,
   formatSessionHeader,
@@ -160,7 +160,7 @@ describe("the search result an agent reads", () => {
     copies: new Map(),
   };
   const read = (output: AgentSearchOutput) => {
-    const { text, structuredContent } = formatAgentSearch(output);
+    const { text, structuredContent } = formatCompactJson(output);
     // Every client reads the same JSON, whichever form it shows its model.
     expect(JSON.parse(text)).toEqual(structuredContent);
     return agentSearchOutputSchema.parse(structuredContent);
@@ -350,7 +350,7 @@ describe("the search result an agent reads", () => {
       ],
       total: 3,
       hidden: { subagent_runs: 5, empty_sessions: 0 },
-      runsHidden: true,
+      newestRuns: null,
       next: null,
       cursor: "next",
     };
@@ -381,7 +381,10 @@ describe("the search result an agent reads", () => {
     expect(output.hidden).not.toHaveProperty("empty_sessions");
     expect(output.note).toContain("include_subagents: true");
     expect(
-      agentListOutput({ ...listing, runsHidden: false }, options).note,
+      agentListOutput(
+        { ...listing, hidden: { subagent_runs: 0, empty_sessions: 0 } },
+        options,
+      ).note,
     ).not.toContain("include_subagents");
     expect(
       agentListOutput({ ...listing, sessions: [], total: 0 }, options).note,
@@ -677,7 +680,10 @@ describe("search next step", () => {
     );
     expect(both).toContain("2 rarest words");
     expect(both).toContain("Then check them");
-    const bare = searchNextStep({ query: "blog" }, 0);
+    const bare = searchNextStep(
+      { query: "blog", filters: { role: undefined } },
+      0,
+    );
     expect(bare).toContain("synonym");
     expect(bare).toContain("FROM sessions ORDER BY started_at DESC LIMIT 20");
     expect(

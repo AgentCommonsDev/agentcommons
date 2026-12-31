@@ -1,15 +1,10 @@
-import type {
-  AgentGetMessage,
-  AgentGetOutput,
-  AgentGetSession,
-} from "../schemas/get.js";
+import type { AgentGetMessage, AgentGetSession } from "../schemas/get.js";
 import type {
   MessageAuthor,
   MessageKind,
   MessageRole,
 } from "../schemas/common.js";
-import { activeDays, minute } from "./agent-search.js";
-import type { Formatted } from "./index.js";
+import { activeDays, minute, titled } from "./agent-search.js";
 
 export function agentGetSession(session: {
   session_id: string;
@@ -23,7 +18,7 @@ export function agentGetSession(session: {
 }): AgentGetSession {
   return {
     session_id: session.session_id,
-    title: session.title ?? "Untitled session",
+    title: titled(session.title),
     user_email: session.user_email,
     active: activeDays(session.started_at, session.last_activity_at),
     message_count: session.message_count,
@@ -114,10 +109,4 @@ export function agentGetNote(facts: AgentGetFacts): string | null {
     ...(facts.firstPage && facts.listed ? ["Times are UTC."] : []),
   ];
   return sentences.length ? sentences.join(" ") : null;
-}
-/** The text is the same JSON as `structuredContent`, so every client's model reads one shape. */
-export function formatAgentGet(
-  output: AgentGetOutput,
-): Formatted<AgentGetOutput> {
-  return { text: JSON.stringify(output), structuredContent: output };
 }

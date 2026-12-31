@@ -1649,9 +1649,9 @@ Input (`packages/core/schemas/search.ts`):
   (`AGENT_RANK_WEIGHT = 0.2`); a SUMMARY, and a message without a recorded author, count in
   full (ADR 0119).
   Embeddings, when enabled, fuse native cosine neighbors with lexical rank. Ordering is
-  `(rank desc, session_id, seq)`. The cursor carries the time of the first page, and later
-  pages leave out messages received after it, so no row repeats or is skipped while sessions
-  go on writing (ADR 0119). Candidates are read and filtered on the corpus alone
+  `(rank desc, session_id, seq)`. The cursor carries the time of the newest message the first
+  page matched, and later pages leave out messages with a later time, so no row repeats or is
+  skipped while sessions go on writing (ADR 0119). Candidates are read and filtered on the corpus alone
   (ADR 0098): `search_messages` returns each match's `message_id`, `role`, `kind`,
   `message_time`, `tool_name`, `tool_use_id` and `model`, the internal `search_corpus`
   relation gives every live corpus message for a search without a query and for
@@ -1855,7 +1855,9 @@ QUERY_MEMORY_LIMIT` and `400 QUERY_RESULT_LIMIT`.
    the same fenced read (ADR 0119): it picks the sessions the dates and filters allow, most
    recently active first, and searches them in batches of 50 doubling to 1,000 until its time
    is spent. One 6.5 second budget covers everything: at most 3.5 seconds for the whole
-   search, and one second kept for reading the rows. The result carries
+   search of a first page, and one second kept for reading the rows. When the batches reach
+   every session and match nothing, the session-level matcher goes over them in the time left.
+   The result carries
    `partial: { sessions_searched }`, or is complete when the batches reached every session, and
    the text says what was covered and how to narrow. When not even one batch finishes, and on a
    continuation page, the search fails with the limit it hit (ADR 0074);
@@ -2245,7 +2247,7 @@ An empty `query` lists the work with messages in the dates asked for, latest fir
 There `active` and `message_count` cover only the messages the filters match, and `started`
 is given when the session began on an earlier day. Subagent runs and sessions without a model
 reply are left out and counted in `hidden` (`subagent_runs`, `empty_sessions`).
-`include_subagents: true` lists the runs, and with `filters.session_id` only the runs of those sessions. On a first page,
+`include_subagents: true` lists the runs, and with `filters.session_id` only the runs of those sessions (not their forks; the newest 3,000). On a first page,
 `active_on_this_machine` gives up to five other root sessions active now on the installation the
 key belongs to, as `title` and `session_id`.
 

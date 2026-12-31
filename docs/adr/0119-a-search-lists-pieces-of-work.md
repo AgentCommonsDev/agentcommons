@@ -31,9 +31,11 @@ session, which left these gaps:
    A fork counts as a copy of the session it left. A query that names sessions in
    `filters.session_id` keeps a row for each of them. The place of a session comes from
    `session_places`, a narrow internal view over the live control scope.
-2. **Paging is a snapshot.** The cursor carries the time of the first page, and later pages
-   ignore messages received after it, so a session that goes on writing cannot move a row
-   across a page edge. The cursor also carries whether the first page used the session-level
+2. **Paging is a snapshot.** The cursor carries the time of the newest message the first page
+   matched, and later pages ignore messages with a later time, so a session that goes on
+   writing cannot move a row across a page edge. That time is the message's own, which the
+   harness recorded, because the search corpus holds no receipt time. A message uploaded late
+   with an earlier time can therefore still move a row. The cursor also carries whether the first page used the session-level
    matcher of ADR 0081; before this a continuation of such a page used the strict matcher.
    Cursors issued by an earlier release are refused as invalid.
 3. **Text by an agent counts one fifth.** A match whose `author` is AGENT has its rank
@@ -47,8 +49,11 @@ session, which left these gaps:
    limit, the search picks the sessions the dates and filters allow, most recently active
    first, and reads them 50 at a time, doubling to 1,000, until its time is spent. It is the
    same read as the first attempt, under one 6.5 second budget: at most 3.5 seconds go to the
-   whole search and one second is kept for the rows. `note` says how many sessions were
-   covered and between which days. If the batches reach every session the page is complete.
+   whole search and one second is kept for the rows. A later page has to cover everything, so
+   its whole search keeps the reader's full time. `note` says how many sessions were covered
+   and between which days. If the batches reach every session the page is complete. When they
+   do and find nothing, the session-level matcher of ADR 0081 gets the rest of the time over
+   the same sessions; if it finishes no batch the search stays unfinished, and `note` says so.
    Batches of a search that uses embeddings rank by words only.
 6. **Dates, names and people are said plainly.** `since` and `until` accept a plain date,
    meaning that UTC day; `until` includes all of it. `user_email` accepts a first or full
@@ -61,8 +66,10 @@ session, which left these gaps:
    latest first, 20 a page. `active` and `message_count` cover those messages only, and
    `started` is given when the session began on an earlier day. Subagent runs and sessions
    the model never answered are left out and counted in `hidden`. `include_subagents: true`
-   lists the runs, and with `filters.session_id` only the runs of those sessions. A session
-   the caller names is always shown.
+   lists the runs, and with `filters.session_id` only the runs of those sessions: what an
+   agent started, not forks, and the newest 3,000 when there are more. A session the caller
+   names is always shown. Naming a session the caller cannot see gives nothing, and a run
+   whose parent the caller cannot see is listed as work of its own.
 8. **The first page names what else is active here.** When the key belongs to an
    installation, `active_on_this_machine` holds up to five root sessions active on it that
    the page does not list.
@@ -73,7 +80,11 @@ per session and their three matches a session are unchanged.
 ## Consequences
 
 - An agent that wants the runs of a session asks for them by its id.
-- The per-page work grew by a join of places and authors. The table shows what that costs.
+- Placing the sessions adds a read of the organization's control rows, about 55 ms of 30,000
+  sessions, and a second join of the authors. The messages of a page are read beside its
+  headers instead of after them, which saves more than that.
+- A tool call that finds nothing still reads the titles of the active sessions it names,
+  which is most of what the miss in the table costs.
 - The names and dates are for the tool only. REST still takes full addresses and timestamps.
 - The tool's definition is 5.5 KB, about the size it had; the default catalog stays under
   12 KB.

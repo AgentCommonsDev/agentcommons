@@ -2,7 +2,6 @@ import type { EmbeddingService } from "../embeddings/service.js";
 import {
   agentListOutput,
   agentSearchOutput,
-  formatAgentSearch,
   searchNextStep,
   type AgentListing,
   type AgentPageDetails,
@@ -22,6 +21,7 @@ import {
   protocolLiterals,
   protocolObject,
 } from "@agentcommons/core/redaction";
+import { jsonByteLength, responseBytes } from "@agentcommons/core";
 import {
   agentSearchInputSchema,
   createSearchInputSchema,
@@ -33,17 +33,13 @@ import {
   searchInputSchema,
 } from "@agentcommons/core/schemas";
 import type { TraceReadClient } from "@agentcommons/traces";
-import {
-  array,
-  filterSql,
-  Parameters,
-  sessionDescendants,
-} from "../repositories/read-model.js";
+import { array, filterSql, Parameters } from "../repositories/read-model.js";
 import {
   activeSessions,
   browsePageSql,
   listPageSql,
   searchPositionSchema,
+  sessionRuns,
   textPageSql,
   visibleMembers,
   type FoundRow,
@@ -58,11 +54,16 @@ import {
   type ServiceContext,
   type ServiceResult,
 } from "./context.js";
-import { fitsToolBudget, wireValue } from "./read-budget.js";
+import { wireValue } from "./read-budget.js";
 import { readOperation, type ReadDependencies } from "./read-operation.js";
 import { queryTerms } from "./search-excerpt.js";
-import { hitAuthors, readBlocks, readHeaders } from "./search-page.js";
-import { runSearch, type SearchRun } from "./search-run.js";
+import {
+  hitAuthors,
+  readBlocks,
+  readHeaders,
+  readMessages,
+} from "./search-page.js";
+import { runSearch, type SearchTask } from "./search-run.js";
 
 /** Search protocol syntax (filter keys, condition fields and operators) is not free text. */
 const conditionStructure = protocolObject(
@@ -106,6 +107,11 @@ const HITS_PER_SESSION = 3;
 const EVERY_HIT = 1_000_000;
 /** Other active sessions a result names. */
 const ACTIVE_SESSIONS = 5;
+/**
+ * Most runs of named sessions one list covers. Their ids travel in one query parameter,
+ * which ClickHouse takes up to 128 KB of, some 3,400 ids.
+ */
+const LISTED_RUNS = 3_000;
 /** Members an ambiguous or unknown name lists. */
 const NAMED_CANDIDATES = 20;
 
@@ -128,6 +134,27 @@ interface QueryResult {
   output: SearchOutput;
   details: AgentSearchDetails;
 }
+/** What the audit records of one search beside its input. */
+interface SearchSummary extends Pick<
+  SearchOutput,
+  "truncated_response" | "total" | "partial"
+> {
+  sessionIds: readonly string[];
+  hits: number;
+}
+const outputSummary = ({
+  blocks,
+  truncated_response,
+  total,
+  partial,
+}: SearchOutput): SearchSummary => ({
+  sessionIds: [...new Set(blocks.map((block) => block.session_id))],
+  hits: blocks.flatMap((block) => block.messages.filter(({ hit }) => hit))
+    .length,
+  truncated_response,
+  total,
+  partial,
+});
 /** The words of a query as its writer counts them: letters, digits, `_`. */
 const words = (query: string): number =>
   query.match(/[\p{L}\p{N}_]+/gu)?.length ?? 0;
@@ -220,7 +247,7 @@ export class SearchService {
         });
         return output;
       },
-      (output) => output,
+      outputSummary,
     );
   }
   /**
@@ -251,15 +278,7 @@ export class SearchService {
     context: ServiceContext,
     input: unknown,
     execute: (caller: CallerContext) => Promise<T>,
-    summary: (result: T) => Pick<
-      SearchOutput,
-      "truncated_response" | "total" | "partial"
-    > & {
-      blocks: readonly {
-        session_id: string;
-        messages: readonly { hit: boolean }[];
-      }[];
-    },
+    summary: (result: T) => SearchSummary,
   ): Promise<ServiceResult<T>> {
     return readOperation(
       this.dependencies.audit,
@@ -273,20 +292,10 @@ export class SearchService {
       execute,
       {
         describeResult: (result) => {
-          const { blocks, truncated_response, total, partial } =
-            summary(result);
-          return {
-            hits: blocks
-              .flatMap((block) => block.messages)
-              .filter((message) => message.hit).length,
-            truncated_response,
-            total,
-            partial,
-          };
+          const { hits, truncated_response, total, partial } = summary(result);
+          return { hits, truncated_response, total, partial };
         },
-        describeResources: (result) => [
-          ...new Set(summary(result).blocks.map((block) => block.session_id)),
-        ],
+        describeResources: (result) => [...summary(result).sessionIds],
       },
     );
   }
@@ -353,7 +362,7 @@ export class SearchService {
       agent: true,
     });
     return {
-      summary: output,
+      summary: outputSummary(output),
       output: agentSearchOutput(output, details, {
         publicUrl: options.publicUrl,
         namedSessions,
@@ -406,7 +415,6 @@ export class SearchService {
     const { request, paging } = call;
     const { after } = paging;
     const vector = await this.vector(context, request.query, after);
-    const terms = queryTerms(request.query);
     return this.dependencies.readers.read(caller, async (client) => {
       const shared = await this.scan(client, caller, request, after);
       const text: TextScan = {
@@ -417,53 +425,61 @@ export class SearchService {
         rows: request.rows,
       };
       const lexical = request.query.trim().length > 0;
-      const run = await runSearch(client, caller, {
-        scan: text,
-        statement: lexical ? textPageSql : browsePageSql,
-        dates: request.filters,
-        // The session-level matcher recovers words spread over a session (ADR 0081). A
-        // cursor stays on the matcher that opened its page, and one word matches the same
-        // sessions either way.
-        ...(!after && words(request.query) >= 2
-          ? { relaxed: { ...text, relaxed: true } }
-          : {}),
-      });
-      const { totals, rows } = run.found;
-      const total = { sessions: totals.rows, hits: totals.hits };
-      const shown = rows.slice(0, request.limit).map((row) => row.session_id);
-      const active = call.agent
-        ? await this.activeHere(client, caller, after, shown)
-        : [];
-      const headers = await readHeaders(client, caller, [
-        ...new Set([...shown, ...active]),
-      ]);
-      const page = await readBlocks(
+      const { run, headers, beside, details } = await pageSessions(
         client,
+        caller,
+        {
+          scan: text,
+          statement: lexical ? textPageSql : browsePageSql,
+          dates: request.filters,
+          // The session-level matcher recovers words spread over a session (ADR 0081). A
+          // cursor stays on the matcher that opened its page, and one word matches the same
+          // sessions either way.
+          ...(!after && words(request.query) >= 2
+            ? { relaxed: { ...text, relaxed: true } }
+            : {}),
+        },
+        {
+          active: call.agent,
+          beside: (hits) =>
+            readMessages(
+              client,
+              hits,
+              request.context,
+              queryTerms(request.query),
+            ),
+        },
+      );
+      const { totals, rows } = run.found;
+      const page = await readBlocks(
         {
           hits: rows,
           limit: request.limit,
           context: request.context,
-          terms,
           headers,
+          messages: beside,
           cursorAfter: (row) =>
             this.dependencies.cursors.encode(
               paging.binding,
               positionOf(row, run.scan, totals.as_of),
             ),
-          continues: run.coverage === null,
         },
         {
-          total,
+          total: { sessions: totals.rows, hits: totals.hits },
           partial: run.coverage
             ? { sessions_searched: run.coverage.searched }
             : null,
-          next: run.coverage ? null : searchNextStep(request, totals.hits),
+          // Matches role PERSON left out are the reason for an empty page, not the words.
+          next:
+            run.coverage || totals.others > 0
+              ? null
+              : searchNextStep(request, totals.hits),
         },
       );
       return {
         output: page.output,
         details: {
-          ...pageDetails(run, active, shown, headers),
+          ...details,
           authors: call.agent
             ? await hitAuthors(client, caller, page.rows)
             : new Map(),
@@ -490,12 +506,16 @@ export class SearchService {
           : "work";
     return this.dependencies.readers.read(caller, async (client) => {
       const filters: SearchFilters = { ...input.filters, role };
-      if (named !== undefined && input.include_subagents)
-        filters.session_id = await sessionDescendants(
-          client,
-          caller,
-          array(named),
-        );
+      const runs =
+        named !== undefined && input.include_subagents
+          ? await sessionRuns(
+              client.control,
+              caller,
+              array(named),
+              LISTED_RUNS + 1,
+            )
+          : null;
+      if (runs) filters.session_id = runs.slice(0, LISTED_RUNS);
       const scan: ListScan = {
         ...(await this.scan(
           client,
@@ -505,22 +525,17 @@ export class SearchService {
         )),
         scope,
       };
-      const run = await runSearch(client, caller, {
-        scan,
-        statement: listPageSql,
-        dates: filters,
-      });
+      const { run, page, headers, details } = await pageSessions(
+        client,
+        caller,
+        { scan, statement: listPageSql, dates: filters },
+        { active: true, beside: () => null },
+      );
       const { totals, rows } = run.found;
-      const page = rows.slice(0, limit);
-      const shown = page.map((row) => row.session_id);
-      const active = await this.activeHere(client, caller, paging.after, shown);
-      const headers = await readHeaders(client, caller, [
-        ...new Set([...shown, ...active]),
-      ]);
       const listing = (count: number): AgentListing => {
         const last = page[count - 1];
         return {
-          ...pageDetails(run, active, shown, headers),
+          ...details,
           sessions: page.slice(0, count).flatMap((row) => {
             const header = headers.get(row.session_id);
             return header && row.first !== null && row.time !== null
@@ -540,9 +555,9 @@ export class SearchService {
             subagent_runs: totals.runs,
             empty_sessions: totals.empty,
           },
-          runsHidden: scope === "work",
+          newestRuns: runs && runs.length > LISTED_RUNS ? LISTED_RUNS : null,
           next:
-            run.coverage || totals.runs + totals.empty > 0
+            run.coverage || totals.runs + totals.empty + totals.others > 0
               ? null
               : searchNextStep(input, totals.rows),
           cursor:
@@ -560,10 +575,8 @@ export class SearchService {
       return {
         output,
         summary: {
-          blocks: page.slice(0, count).map(({ session_id }) => ({
-            session_id,
-            messages: [{ hit: true }],
-          })),
+          sessionIds: page.slice(0, count).map((row) => row.session_id),
+          hits: count,
           truncated_response: count < page.length,
           total: { sessions: totals.rows, hits: totals.hits },
           partial: run.coverage
@@ -573,35 +586,44 @@ export class SearchService {
       };
     });
   }
-  /** Sessions active now on the machine the caller's key belongs to, for a first page. */
-  private async activeHere(
-    client: TraceReadClient,
-    caller: CallerContext,
-    after: SearchPosition | null,
-    shown: readonly string[],
-  ): Promise<string[]> {
-    if (after || !caller.installationId) return [];
-    return activeSessions(
-      client.control,
-      caller,
-      caller.installationId,
-      ACTIVE_SESSIONS + shown.length,
-    );
-  }
 }
-function pageDetails(
-  run: SearchRun<unknown>,
-  active: readonly string[],
-  shown: readonly string[],
-  headers: ReadonlyMap<
-    string,
-    { title: string | null; root_session_id: string }
-  >,
-): AgentPageDetails {
+/**
+ * Runs a search and reads what every page says about its sessions, `beside` the statement
+ * the page needs for its own rows. The caller's other active sessions are asked for while
+ * the search runs: enough of them that those on the page can be left out afterwards.
+ */
+async function pageSessions<Scan extends TextScan | ListScan, Beside>(
+  client: TraceReadClient,
+  caller: CallerContext,
+  task: SearchTask<Scan>,
+  options: {
+    /** Whether to name the sessions active on the machine of the caller's key. */
+    active: boolean;
+    beside: (page: readonly FoundRow[]) => Promise<Beside> | Beside;
+  },
+) {
+  const { after, limit } = task.scan;
+  const [run, active] = await Promise.all([
+    runSearch(client, caller, task),
+    options.active && !after && caller.installationId
+      ? activeSessions(
+          client.control,
+          caller,
+          caller.installationId,
+          ACTIVE_SESSIONS + limit,
+        )
+      : [],
+  ]);
+  const page = run.found.rows.slice(0, limit);
+  const shown = page.map((row) => row.session_id);
+  const [headers, beside] = await Promise.all([
+    readHeaders(client, caller, [...new Set([...shown, ...active])]),
+    options.beside(page),
+  ]);
   const listed = new Set(
     shown.flatMap((id) => [id, headers.get(id)?.root_session_id ?? id]),
   );
-  return {
+  const details: AgentPageDetails = {
     coverage: run.coverage,
     notByPerson: {
       left_out: run.found.totals.others,
@@ -615,6 +637,7 @@ function pageDetails(
         session_id: id,
       })),
   };
+  return { run, page, headers, beside, details };
 }
 /** The result with the most rows, of at most `rows`, that one response may carry. */
 function fullest(
@@ -623,7 +646,7 @@ function fullest(
 ): { count: number; output: AgentSearchOutput } {
   for (let count = rows; ; count -= 1) {
     const candidate = output(count);
-    if (count === 0 || fitsToolBudget(candidate, formatAgentSearch))
+    if (count === 0 || jsonByteLength(candidate) <= responseBytes.read)
       return { count, output: candidate };
   }
 }

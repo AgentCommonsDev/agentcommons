@@ -5,6 +5,7 @@ import {
   type DashboardVariable,
   type DashboardVariableValue,
 } from "@agentcommons/core/schemas/dashboards";
+import { dayAfter, dayStart } from "@agentcommons/core/schemas/search";
 import { copy } from "../../copy";
 import { harnessLabel, number } from "../../lib/display";
 import { cn } from "../../lib/utils";
@@ -29,12 +30,6 @@ import {
 } from "./model";
 
 const dateOnly = (iso: string) => iso.slice(0, 10);
-const startOfDay = (date: string) => `${date}T00:00:00Z`;
-function nextDay(date: string): string {
-  const value = new Date(startOfDay(date));
-  value.setUTCDate(value.getUTCDate() + 1);
-  return value.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
 const today = () => new Date().toISOString().slice(0, 10);
 
 function TimeRangeControl({
@@ -59,7 +54,7 @@ function TimeRangeControl({
     if (!nextFrom || !nextTo) return;
     const [start, end] =
       nextFrom <= nextTo ? [nextFrom, nextTo] : [nextTo, nextFrom];
-    onChange({ from: startOfDay(start), to: nextDay(end) });
+    onChange({ from: dayStart(start), to: dayAfter(end) });
   };
   return (
     <div className="flex flex-col gap-2">

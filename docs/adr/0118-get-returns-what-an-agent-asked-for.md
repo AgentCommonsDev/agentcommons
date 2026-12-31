@@ -45,6 +45,7 @@ The `get` tool took a full session id, a range and kinds, and answered with the 
 5. **Filters and `last` run in SQL over message metadata.** Text is then read for the
    messages of the page alone. `preview_chars` reads `message_previews`, a view that cuts the
    text inside ClickHouse and returns its full length, so a preview never transfers a payload.
+   The start of a long message that a page cuts comes from the same view.
    The view is bounded by session and message ids, has the row policies of
    `message_payloads`, and is not part of the `sql` surface.
 6. **`PERSON` is decided in the service, over metadata rows.** The page must name the user

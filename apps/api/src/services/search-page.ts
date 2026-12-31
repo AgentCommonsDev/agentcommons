@@ -15,8 +15,8 @@ import {
   messageText,
   readMessagePayloads,
 } from "../repositories/message-payload.js";
-import { sessionLinks } from "../repositories/read-model.js";
-import { guessedAuthors, type FoundRow } from "../repositories/search.js";
+import { guessedAuthorsAcross } from "../repositories/authors.js";
+import type { FoundRow } from "../repositories/search.js";
 import { ServiceError } from "./context.js";
 import {
   compactMetadata,
@@ -94,35 +94,30 @@ function blockFor(
       ),
   };
 }
-/** The headers of a page's sessions, with their tree roots, in one query of each database. */
+/** The headers of a page's sessions, with the roots of their visible trees. */
 export async function readHeaders(
   client: TraceReadClient,
   caller: CallerContext,
   ids: readonly string[],
 ): Promise<Map<string, SearchHeader>> {
   if (!ids.length) return new Map();
-  const [values, links] = await Promise.all([
-    client.query(
-      "SELECT session_id,parent_relation,agent_type,parent_tool_use_id,title,harness,model,repo_name,branch,user_email,user_id,started_at,last_activity_at,message_count FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})",
-      { ids },
-    ),
-    sessionLinks(client.control, caller, ids),
-  ]);
+  const { rows } = await client.query(
+    "SELECT session_id,root_session_id,parent_relation,agent_type,parent_tool_use_id,title,harness,model,repo_name,branch,user_email,user_id,started_at,last_activity_at,message_count FROM api_ro.session_details_by_id(session_ids={ids:Array(UUID)})",
+    { ids },
+  );
   return new Map(
-    values.rows.map((row) => {
+    rows.map((row) => {
       // `user_id` is selected only to derive `by_teammate`; it is not a header field, so it
       // is dropped before the strict header parse. A session another member of the
       // organization ran is a teammate's; one without a member is nobody's.
       const { user_id, ...header } = wireRow(row);
-      const id = String(row.session_id);
       return [
-        id,
+        String(row.session_id),
         searchHeaderSchema.parse(
           compactMetadata(
             {
               ...header,
               message_count: Number(header.message_count),
-              root_session_id: links.get(id)?.root_session_id ?? id,
               by_teammate:
                 typeof user_id === "string" &&
                 user_id !== "" &&
@@ -181,59 +176,74 @@ function excerptReader(
 ) {
   const batches = messagePayloadBatches(rows, 2 * 1024 * 1024);
   const excerpts = new Map<unknown, Excerpt>();
+  /** Reads the next batch; false when every one has been read. */
+  const readBatch = async (): Promise<boolean> => {
+    const batch = batches.next();
+    if (batch.done) return false;
+    const kinds = new Map(batch.value.map((row) => [row.message_id, row.kind]));
+    for (const payload of await readMessagePayloads(client, batch.value))
+      excerpts.set(
+        payload.message_id,
+        excerpt(
+          messageText({ ...payload, kind: kinds.get(payload.message_id) }),
+          terms,
+        ),
+      );
+    return true;
+  };
   return {
     excerpts,
+    readBatch,
     async ensure(needed: readonly Record<string, unknown>[]): Promise<void> {
-      while (needed.some((row) => !excerpts.has(row.message_id))) {
-        const batch = batches.next();
-        if (batch.done)
+      while (needed.some((row) => !excerpts.has(row.message_id)))
+        if (!(await readBatch()))
           throw new Error("The published search context is unavailable.");
-        const kinds = new Map(
-          batch.value.map((row) => [row.message_id, row.kind]),
-        );
-        for (const payload of await readMessagePayloads(client, batch.value))
-          excerpts.set(
-            payload.message_id,
-            excerpt(
-              messageText({ ...payload, kind: kinds.get(payload.message_id) }),
-              terms,
-            ),
-          );
-      }
     },
   };
+}
+/** The messages a page shows: those around each hit, by `hitKey`, and their excerpts. */
+interface PageMessages {
+  around: ReadonlyMap<string, Record<string, unknown>[]>;
+  reader: ReturnType<typeof excerptReader>;
+}
+/**
+ * The hits of a page with `context` messages either side, and the first batch of their
+ * texts: all of them, unless they are long. It runs beside the headers, which take as long.
+ */
+export async function readMessages(
+  client: TraceReadClient,
+  hits: readonly FoundRow[],
+  context: number,
+  terms: ReadonlySet<string>,
+): Promise<PageMessages> {
+  const around = await readContext(client, hits, context);
+  const reader = excerptReader(client, [...around.values()].flat(), terms);
+  await reader.readBatch();
+  return { around, reader };
 }
 interface SearchPage {
   /** The page's rows as they were found, best first, and one more when others follow. */
   hits: readonly FoundRow[];
   limit: number;
   context: number;
-  terms: ReadonlySet<string>;
   headers: ReadonlyMap<string, SearchHeader>;
+  messages: PageMessages;
   /** The cursor that continues after a row. */
   cursorAfter(hit: FoundRow): string;
-  /** Whether the page may be continued: an unfinished search has no place to go on from. */
-  continues: boolean;
 }
 /** The messages around a page's hits, cut to what one result may carry. */
 export async function readBlocks(
-  client: TraceReadClient,
   page: SearchPage,
   output: Pick<SearchOutput, "total" | "partial" | "next">,
 ): Promise<{ output: SearchOutput; rows: Record<string, unknown>[] }> {
   const hits = page.hits.slice(0, page.limit);
-  const contextByAnchor = await readContext(client, hits, page.context);
-  const reader = excerptReader(
-    client,
-    [...contextByAnchor.values()].flat(),
-    page.terms,
-  );
+  const { around, reader } = page.messages;
   const windows: Window[] = [];
   let blocks: SearchBlock[] = [];
   let consumed: FoundRow | null = null;
   let truncated = false;
   for (const hit of hits) {
-    const rows = contextByAnchor.get(hitKey(hit.session_id, hit.seq)) ?? [];
+    const rows = around.get(hitKey(hit.session_id, hit.seq)) ?? [];
     if (!rows.length || !page.headers.has(hit.session_id)) continue;
     await reader.ensure(rows);
     const ordinal = Number(rows[0]?.anchor_ordinal);
@@ -278,8 +288,11 @@ export async function readBlocks(
   return {
     output: searchOutputSchema.parse({
       blocks,
+      // An unfinished search has no place to go on from.
       cursor:
-        more && consumed && page.continues ? page.cursorAfter(consumed) : null,
+        more && consumed && output.partial === null
+          ? page.cursorAfter(consumed)
+          : null,
       truncated_response: truncated,
       ...output,
     }),
@@ -303,7 +316,7 @@ export async function hitAuthors(
       seq: Number(row.seq),
       author: authorSchema.parse(row.author),
     }));
-  const guessed = await guessedAuthors(
+  const guessed = await guessedAuthorsAcross(
     client,
     caller,
     turns.filter((turn) => turn.author === null),

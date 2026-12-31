@@ -7,8 +7,7 @@ import {
 import type { CallerContext, KeyToolGroup } from "@agentcommons/core";
 import * as schema from "@agentcommons/core/schemas";
 import {
-  formatAgentSearch,
-  formatAgentGet,
+  formatCompactJson,
   formatSql,
   formatJson,
   formatDashboard,
@@ -276,7 +275,7 @@ export class McpService {
           services.search.forAgent(ctx, input, {
             publicUrl: options.publicUrl,
           }),
-        format: formatAgentSearch,
+        format: formatCompactJson,
       }),
       define({
         name: "get",
@@ -288,7 +287,7 @@ export class McpService {
         output: schema.agentGetOutputSchema,
         execute: (ctx, input) =>
           services.sessions.getForAgent(ctx, input, options.publicUrl),
-        format: formatAgentGet,
+        format: formatCompactJson,
       }),
       define({
         name: "sql",

@@ -1,17 +1,14 @@
 import { Prisma } from "@agentcommons/db";
 import type { TraceParameters, TraceReadClient } from "@agentcommons/traces";
 import type { CallerContext, SearchFilters } from "@agentcommons/core";
-import {
-  guessAuthor,
-  authorOfText,
-  type MessageAuthor,
-} from "@agentcommons/core";
 import { z } from "zod";
 import { wireValue } from "../services/read-budget.js";
+import { unjudgedTurnSchema, type UnjudgedTurn } from "./authors.js";
 import type { Parameters } from "./read-model.js";
 import {
   andSql,
   array,
+  descendantsSql,
   payloadSql,
   visibleControlSql,
   type FilterPlan,
@@ -174,6 +171,9 @@ const snapshotSql = (after: SearchPosition | null, params: Parameters) =>
     ? [`m.message_time IS NULL OR m.message_time<=${time(after.as_of, params)}`]
     : [];
 
+/** The text matcher over a query parameter; the relaxed one matches by session (ADR 0081). */
+const matcherSql = (scan: TextScan, query: string) =>
+  `api_ro.${scan.relaxed ? "search_messages_session" : "search_messages"}(q=${query})`;
 function textCandidatesSql(
   scan: TextScan,
   query: string,
@@ -182,8 +182,7 @@ function textCandidatesSql(
 ): string {
   const person = personSql(scan.person, params);
   const extra = [...person.read, ...snapshotSql(scan.after, params)];
-  // The relaxation fallback swaps in the session-level matcher (ADR 0081).
-  const matcher = `api_ro.${scan.relaxed ? "search_messages_session" : "search_messages"}(q=${query})`;
+  const matcher = matcherSql(scan, query);
   const fields = `m.message_id AS message_id,m.session_id AS session_id,m.seq AS seq,m.message_time AS time,if(ifNull(m.author='AGENT',false),${String(AGENT_RANK_WEIGHT)},1.0) AS weight,${person.kept} AS kept,${person.unjudged} AS unjudged`;
   const matches = `SELECT ${fields},m.rank AS lexical_rank FROM ${corpusSql(scan, matcher, extra, sessions, `(SELECT session_id FROM ${matcher})`)}`;
   if (!scan.vector)
@@ -208,15 +207,18 @@ function textCandidatesSql(
 }
 /**
  * What places the sessions of `per_session` in their work: the root of each one's tree, and
- * the projection fields of the sessions and those roots. One bounded scan of each relation.
+ * the projection fields of the sessions and those roots. One read of each relation. The
+ * places come from PostgreSQL, which reads the organization's control rows whatever set of
+ * sessions the statement names, so a filter would only add its own cost.
  */
 const PLACES = `places AS MATERIALIZED (
-    SELECT session_id,root_session_id,ifNull(parent_relation IN ${RUN_RELATIONS},false) AS is_run FROM api_ro.session_places WHERE session_id IN (SELECT session_id FROM per_session)
+    SELECT session_id,root_session_id,ifNull(parent_relation IN ${RUN_RELATIONS},false) AS is_run FROM api_ro.session_places
   ), authors AS MATERIALIZED (
     SELECT session_id,user_id,copy_key,assistant_message_count FROM api_ro.session_authors WHERE session_id IN (SELECT session_id FROM per_session UNION ALL SELECT root_session_id FROM places)
   )`;
-/** The work a session belongs to: copies of one conversation share their root's copy key. */
-const WORK = "coalesce(r.copy_key,toString(l.root_session_id))";
+/** The work a session belongs to: copies share the copy key of their root, which `r` names. */
+const workSql = (root: string) => `coalesce(r.copy_key,toString(${root}))`;
+const WORK = workSql("l.root_session_id");
 /** The copy of the work a session belongs to: a run belongs to the session that started it. */
 const COPY = "if(l.is_run,l.root_session_id,p.session_id)";
 const PLACED_JOINS =
@@ -440,9 +442,13 @@ export async function pickSessions(
 ): Promise<PickedSession[]> {
   const params = scan.params.fork();
   const bound = "parseDateTime64BestEffort(bound,6,'UTC')";
+  // Without a session filter, control alone says which sessions there are and when.
+  const relation = scan.filter.session.length
+    ? "session_details"
+    : "session_places";
   const { rows } = await client.query(
     `WITH picked AS MATERIALIZED (
-      SELECT s.session_id AS session_id,s.root_session_id AS root_session_id,s.last_activity_at AS last_activity_at FROM api_ro.session_details s WHERE ${andSql(
+      SELECT s.session_id AS session_id,s.root_session_id AS root_session_id,s.last_activity_at AS last_activity_at FROM api_ro.${relation} s WHERE ${andSql(
         [
           ...scan.filter.session,
           ...inBounds(
@@ -457,7 +463,7 @@ export async function pickSessions(
           ),
         ],
       )}
-    ) SELECT p.session_id AS session_id,coalesce(r.copy_key,toString(p.root_session_id)) AS work,p.last_activity_at AS last_activity_at,count() OVER () AS sessions
+    ) SELECT p.session_id AS session_id,${workSql("p.root_session_id")} AS work,p.last_activity_at AS last_activity_at,count() OVER () AS sessions
     FROM picked p LEFT JOIN (SELECT session_id,copy_key FROM api_ro.session_authors WHERE session_id IN (SELECT root_session_id FROM picked)) r ON r.session_id=p.root_session_id
     ORDER BY max(p.last_activity_at) OVER (PARTITION BY work) DESC,work,p.last_activity_at DESC,p.session_id LIMIT ${String(PICKED_SESSIONS)}`,
     params.values,
@@ -466,13 +472,6 @@ export async function pickSessions(
   return rows.map((row) => pickedSchema.parse(wireValue(row)));
 }
 
-/** A user turn whose author the projection has not recorded. */
-const unjudgedTurnSchema = z.object({
-  message_id: z.uuid(),
-  session_id: z.uuid(),
-  seq: count,
-});
-type UnjudgedTurn = z.infer<typeof unjudgedTurnSchema>;
 /** Most turns one search reads to say who wrote them. */
 const JUDGED_TURNS = 1000;
 /** The user turns a scan matches whose author is not recorded, best or latest first. */
@@ -484,7 +483,7 @@ export async function unjudgedTurns(
   const params = scan.params.fork();
   const text = "query" in scan;
   const matcher = text
-    ? `api_ro.${scan.relaxed ? "search_messages_session" : "search_messages"}(q=${params.add(scan.query)})`
+    ? matcherSql(scan, params.add(scan.query))
     : "api_ro.search_corpus";
   const { rows } = await client.query(
     `SELECT m.message_id AS message_id,m.session_id AS session_id,m.seq AS seq FROM ${corpusSql(
@@ -498,91 +497,6 @@ export async function unjudgedTurns(
   );
   return rows.map((row) => unjudgedTurnSchema.parse(wireValue(row)));
 }
-/** How much of a turn says who wrote it: harness blocks open a turn, so they come first. */
-const OPENING_CHARACTERS = 8000;
-async function openings(
-  client: TraceReadClient,
-  turns: readonly UnjudgedTurn[],
-): Promise<Map<string, string>> {
-  if (!turns.length) return new Map();
-  const { rows } = await client.query(
-    `SELECT message_id,leftUTF8(content,${String(OPENING_CHARACTERS)}) AS opening FROM api_ro.message_payloads(session_ids={sessions:Array(UUID)},message_ids={ids:Array(UUID)})`,
-    {
-      sessions: [...new Set(turns.map((turn) => turn.session_id))],
-      ids: turns.map((turn) => turn.message_id),
-    },
-  );
-  return new Map(
-    rows.map((row) => [String(row.message_id), String(row.opening)]),
-  );
-}
-const relationSchema = z.object({
-  id: z.uuid(),
-  parent_relation: z.enum(["SUBAGENT", "FORK", "SPAWNED"]).nullable(),
-});
-/** User turns at the start of a spawned session among which its first prompt is looked for. */
-const FIRST_TURNS = 5;
-/**
- * Who wrote user turns no author is recorded for, by the shared best guess (ADR 0114). The
- * first prompt of a spawned session is its parent's, so those sessions' opening turns are
- * read too.
- */
-export async function guessedAuthors(
-  client: TraceReadClient,
-  caller: CallerContext,
-  turns: readonly UnjudgedTurn[],
-): Promise<Map<string, MessageAuthor>> {
-  if (!turns.length) return new Map();
-  const ids = [...new Set(turns.map((turn) => turn.session_id))];
-  const relations = new Map(
-    z
-      .array(relationSchema)
-      .parse(
-        await client.control.$queryRaw`
-        SELECT s.id,s.parent_relation::text AS parent_relation FROM public.trace_session_control s
-        WHERE s.organization_id=${caller.organizationId} AND s.id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})`,
-      )
-      .map((row) => [row.id, row.parent_relation]),
-  );
-  const spawned = ids.filter((id) => relations.get(id) === "SPAWNED");
-  const opening = spawned.length
-    ? (
-        await client.query(
-          `SELECT message_id,session_id,seq FROM api_ro.message_metadata WHERE session_id IN {ids:Array(UUID)} AND role='USER' AND kind='TEXT' ORDER BY session_id,seq LIMIT ${String(FIRST_TURNS)} BY session_id`,
-          { ids: spawned },
-        )
-      ).rows.map((row) => unjudgedTurnSchema.parse(wireValue(row)))
-    : [];
-  const texts = await openings(client, [
-    ...new Map(
-      [...turns, ...opening].map((turn) => [turn.message_id, turn]),
-    ).values(),
-  ]);
-  const firstPrompts = new Map<string, string>();
-  for (const turn of opening)
-    if (
-      !firstPrompts.has(turn.session_id) &&
-      authorOfText(texts.get(turn.message_id) ?? "") === "PERSON"
-    )
-      firstPrompts.set(turn.session_id, turn.message_id);
-  return new Map(
-    turns.flatMap((turn) => {
-      const text = texts.get(turn.message_id);
-      return text === undefined
-        ? []
-        : [
-            [
-              turn.message_id,
-              guessAuthor(text, {
-                parentRelation: relations.get(turn.session_id) ?? null,
-                first: firstPrompts.get(turn.session_id) === turn.message_id,
-              }),
-            ] as const,
-          ];
-    }),
-  );
-}
-
 const memberSchema = z.object({ name: z.string(), email: z.string() });
 type Member = z.infer<typeof memberSchema>;
 /** The members who ran a session the caller can see, as `api_ro.users` lists them. */
@@ -596,6 +510,28 @@ export async function visibleMembers(
       WHERE EXISTS (SELECT 1 FROM public.trace_session_control s WHERE s.organization_id=${caller.organizationId} AND s.user_id=u.id AND ${visibleControlSql(caller)})
       ORDER BY u.name,u.email`,
   );
+}
+/**
+ * The runs below sessions the caller can see, newest first and at most `limit` of them: what
+ * an agent started, not the forks a person went on from. A hidden id adds none, so a list
+ * cannot tell whether a hidden session had any.
+ */
+export async function sessionRuns(
+  control: Prisma.TransactionClient,
+  caller: CallerContext,
+  ids: readonly string[],
+  limit: number,
+): Promise<string[]> {
+  const visible = visibleControlSql(caller);
+  const rows = await control.$queryRaw<{ id: string }[]>`
+    WITH RECURSIVE ${descendantsSql(caller, {
+      roots: Prisma.sql`s.id=ANY(${[...ids]}::uuid[]) AND ${visible}`,
+      children: Prisma.sql`s.parent_relation IN ${Prisma.raw(RUN_RELATIONS)}`,
+    })}
+    SELECT s.id FROM public.trace_session_control s
+    WHERE s.organization_id=${caller.organizationId} AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND cardinality(d.path)>1)
+    ORDER BY s.started_at DESC,s.id LIMIT ${limit}`;
+  return rows.map((row) => row.id);
 }
 /** The latest active work of one installation, newest first; a run belongs to its parent's. */
 export async function activeSessions(
