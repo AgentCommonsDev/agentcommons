@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IngestEnvelope, IngestRecord } from "@agentcommons/core";
 import {
   createTraceClient,
@@ -14,10 +14,7 @@ import { requireCaller, type ServiceContext } from "../src/services/context.js";
 import { CursorCodec } from "../src/services/cursor.js";
 import { QueryService } from "../src/services/query.js";
 import { SessionService } from "../src/services/session.js";
-import {
-  PROJECTION_BACKFILL,
-  TraceRebuildService,
-} from "../src/services/trace-rebuild.js";
+import { TraceRebuildService } from "../src/services/trace-rebuild.js";
 import { sourceRecord, testEnvelope } from "./envelopes.js";
 import {
   provisionOrganization,
@@ -221,12 +218,25 @@ describe("labels of a new upload", () => {
   });
 });
 
-describe("the one-time rebuild of stored sessions", () => {
-  /**
-   * Puts the stores back to what the release before the labels left behind: no label
-   * columns, the title rule of that release and message digests that name no author.
-   */
-  async function beforeLabels(ids: readonly string[]) {
+describe("the rebuild of stored sessions", () => {
+  /** Runs statements only the migration principal may, each to completion. */
+  async function administer(statements: readonly string[]) {
+    const admin = createTraceClient({
+      url: db.traceMigration.url,
+      username: db.traceMigration.username,
+      password: db.traceMigration.password,
+    });
+    try {
+      for (const statement of statements)
+        await admin.command({
+          query: `${statement} SETTINGS mutations_sync=1`,
+        });
+    } finally {
+      await admin.close();
+    }
+  }
+  /** Gives these sessions' messages the digests a release without the author wrote. */
+  async function unlabelledDigests(ids: readonly string[]): Promise<string> {
     const { organizationId } = requireCaller(owner);
     const digests: [string, string][] = [];
     for (const id of ids)
@@ -241,30 +251,33 @@ describe("the one-time rebuild of stored sessions", () => {
         ]);
     const column = (index: number) =>
       digests.map((digest) => `'${String(digest[index])}'`).join(",");
-    const admin = createTraceClient({
-      url: db.traceMigration.url,
-      username: db.traceMigration.username,
-      password: db.traceMigration.password,
-    });
-    try {
-      for (const query of [
-        "ALTER TABLE ac_trace.sessions DROP COLUMN pull_requests, DROP COLUMN copy_key",
-        "ALTER TABLE ac_trace.sessions UPDATE title='Generated name' WHERE title='Retry test'",
-        `ALTER TABLE ac_trace.messages UPDATE fingerprint=transform(toString(message_id),[${column(0)}],[${column(1)}],toString(fingerprint)) WHERE 1`,
-        "ALTER TABLE ac_trace.messages DROP COLUMN author",
-        "ALTER TABLE ac_trace.messages_current DROP COLUMN author",
-        `ALTER TABLE ac_trace.backfills DELETE WHERE name='${PROJECTION_BACKFILL}'`,
-      ])
-        await admin.command({ query: `${query} SETTINGS mutations_sync=1` });
-    } finally {
-      await admin.close();
-    }
-    await db.prisma.traceSessionControl.updateMany({
-      data: { projectionVersion: 1 },
-    });
+    return `ALTER TABLE ac_trace.messages UPDATE fingerprint=transform(toString(message_id),[${column(0)}],[${column(1)}],toString(fingerprint)) WHERE 1`;
+  }
+  /** Authors of the corpus rows a search in this session finds. */
+  const searched = async (id: string, q: string) =>
+    (
+      await rowsOf(
+        owner,
+        `SELECT author FROM search_messages(q='${q}') WHERE session_id='${id}'`,
+      )
+    ).map((row) => row[0]);
+  /**
+   * Puts the stores back to what the release before the labels left behind: no label
+   * columns, the title rule of that release and message digests that name no author.
+   */
+  async function beforeLabels(ids: readonly string[]) {
+    await administer([
+      "ALTER TABLE ac_trace.sessions DROP COLUMN pull_requests, DROP COLUMN copy_key",
+      "ALTER TABLE ac_trace.sessions UPDATE title='Generated name' WHERE title='Retry test'",
+      await unlabelledDigests(ids),
+      "ALTER TABLE ac_trace.messages DROP COLUMN author",
+      "ALTER TABLE ac_trace.messages_current DROP COLUMN author",
+    ]);
+    await db.prisma
+      .$executeRaw`UPDATE trace_session_control SET projection_version=1,projected_revision=published_revision`;
     await db.prisma.traceSessionControl.updateMany({
       where: { id: { in: [...ids] } },
-      data: { projectionVersion: 0 },
+      data: { projectionVersion: 0, projectedRevision: 0n },
     });
     await migrateTraces(db.traceMigration);
   }
@@ -275,7 +288,6 @@ describe("the one-time rebuild of stored sessions", () => {
       rebuild: new TraceRebuildService({
         prisma: db.prisma,
         traces: { process },
-        ledger: db.traces,
         onError: (error) => errors.push(error),
       }),
     };
@@ -296,7 +308,7 @@ describe("the one-time rebuild of stored sessions", () => {
         `SELECT title,pull_requests FROM sessions WHERE session_id='${crashed}'`,
       ),
     ).toEqual([["Generated name", []]]);
-    expect(await native.rebuild.completed()).toBe(false);
+    expect(await native.rebuild.pending()).toBe(true);
     const runs = await db.prisma.redactionRun.count();
     // The session's own activity orders the rebuild; the newest goes first.
     await db.prisma.traceSessionControl.update({
@@ -328,7 +340,7 @@ describe("the one-time rebuild of stored sessions", () => {
     expect(
       await db.prisma.traceOutbox.count({ where: { sessionId: crashed } }),
     ).toBe(1);
-    expect(await native.rebuild.completed()).toBe(false);
+    expect(await native.rebuild.pending()).toBe(true);
 
     // An upload is published while the rebuild is unfinished, and labels its session itself.
     await native.publish(
@@ -381,9 +393,9 @@ describe("the one-time rebuild of stored sessions", () => {
     const [copyA, copyB] = await copyKeys([crashed, waiting]);
     expect(copyA).toMatch(/^[0-9a-f]{64}$/);
     expect(copyB).toBe(copyA);
-    // Nobody sees a redaction run, and the finished ledger entry stops later ones.
+    // Nobody sees a redaction run, and nothing is left for a later one.
     expect(await db.prisma.redactionRun.count()).toBe(runs);
-    expect(await second.rebuild.completed()).toBe(true);
+    expect(await second.rebuild.pending()).toBe(false);
     const revision = (await control(waiting)).publishedRevision;
     await second.rebuild.run(running());
     expect(processed).toHaveLength(2);
@@ -428,7 +440,7 @@ describe("the one-time rebuild of stored sessions", () => {
   });
 
   // @req R-ING-24
-  it("moves past a session that fails and leaves the ledger open for it", async () => {
+  it("moves past a session that fails and keeps it for the next run", async () => {
     const bad = await upload(labelled());
     const good = await upload(labelled());
     await beforeLabels([bad, good]);
@@ -440,10 +452,64 @@ describe("the one-time rebuild of stored sessions", () => {
     await partial.rebuild.run(running());
     expect(partial.errors).toHaveLength(1);
     expect(await labels(good)).toContain("PERSON");
-    expect(await partial.rebuild.completed()).toBe(false);
+    expect(await partial.rebuild.pending()).toBe(true);
     await native.rebuild.run(running());
     expect(await labels(bad)).toContain("PERSON");
-    expect(await native.rebuild.completed()).toBe(true);
+    expect(await native.rebuild.pending()).toBe(false);
+  });
+
+  // @req R-ING-24
+  it("finds a session an older server published after its rebuild", async () => {
+    const id = await upload(labelled());
+    expect(await native.rebuild.pending()).toBe(false);
+    const { harnessSessionId, publishedRevision } = await control(id);
+    await native.publish(
+      owner,
+      testEnvelope({
+        installationId,
+        harnessSessionId,
+        records: transcript([user("And the zebra docs", human)], 7),
+      }),
+    );
+    // The older server knows neither the labels nor the control columns, so it leaves the
+    // columns where they were and its rows, on the corpus too, without an author.
+    const digests = await unlabelledDigests([id]);
+    const written = `session_id='${id}' AND revision=${String(publishedRevision + 1n)}`;
+    await administer([
+      digests,
+      `ALTER TABLE ac_trace.messages UPDATE author=NULL WHERE ${written}`,
+      `ALTER TABLE ac_trace.messages_current UPDATE author=NULL WHERE ${written}`,
+    ]);
+    await db.prisma.traceSessionControl.updateMany({
+      where: { id },
+      data: { projectedRevision: publishedRevision },
+    });
+    expect((await labels(id)).at(-1)).toBeNull();
+    expect(await native.rebuild.pending()).toBe(true);
+    await native.rebuild.run(running());
+    expect((await labels(id)).at(-1)).toBe("PERSON");
+    expect(await searched(id, "zebra")).toEqual(["PERSON"]);
+    expect(await native.rebuild.pending()).toBe(false);
+  });
+
+  // @req R-ING-24
+  it("repairs a rebuilt session whose search corpus copy failed", async () => {
+    const id = await upload(labelled());
+    await beforeLabels([id]);
+    const copy = vi
+      .spyOn(db.traces, "syncCurrentMessages")
+      .mockRejectedValueOnce(new Error("store went away"));
+    try {
+      await native.rebuild.run(running());
+      expect(await labels(id)).toContain("PERSON");
+      expect(await searched(id, "flaky retry")).toEqual([null]);
+      expect(await native.rebuild.pending()).toBe(true);
+      await native.rebuild.run(running());
+    } finally {
+      copy.mockRestore();
+    }
+    expect(await searched(id, "flaky retry")).toEqual(["PERSON"]);
+    expect(await native.rebuild.pending()).toBe(false);
   });
 
   // @req R-ING-24
@@ -454,8 +520,8 @@ describe("the one-time rebuild of stored sessions", () => {
     try {
       await worker.jobs.start();
       await expect
-        .poll(() => worker.rebuild.completed(), { timeout: 30_000 })
-        .toBe(true);
+        .poll(() => worker.rebuild.pending(), { timeout: 30_000 })
+        .toBe(false);
       expect(await labels(id)).toContain("PERSON");
       expect(worker.errors).toEqual([]);
     } finally {

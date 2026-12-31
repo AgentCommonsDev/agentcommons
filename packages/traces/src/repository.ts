@@ -373,15 +373,15 @@ export class TraceRepository {
    * reaches the corpus (a higher-revision pending row would win the ReplacingMergeTree merge and
    * the row policy would then hide the published survivor — the failure that rules out changing
    * `messages` in place). Copies this publication's projected rows (live deltas and normal-ingest
-   * tombstones) from `messages`, reusing their materialized search terms. For a rescan, which
-   * rewrites a whole session as a new generation, it also tombstones messages present in the
-   * previous published generation but absent from the new one, which the generation clause
-   * `messages` relies on cannot express here. A failure leaves the corpus stale, never wrong or
-   * corrupt; the backfill (`currentBackfillSql`) is the idempotent repair.
+   * tombstones) from `messages`, reusing their materialized search terms. `whole` copies every
+   * row of the generation up to the revision instead, for a rescan, which rewrites the session
+   * as a new generation, and for a session an earlier copy left incomplete; it also tombstones
+   * messages the generation does not have, which the generation clause `messages` relies on
+   * cannot express here. A failure leaves the corpus stale, never wrong or corrupt.
    */
   async syncCurrentMessages(
     scope: TraceScope,
-    options: { rescan: boolean },
+    options: { whole: boolean },
   ): Promise<void> {
     traceScopeSchema.parse(scope);
     const db = sqlIdentifier(this.config.database);
@@ -392,14 +392,13 @@ export class TraceRepository {
       generation: scope.generation.toString(),
       revision: scope.revision.toString(),
     };
-    const scoped =
-      "organization_id={organization:String} AND session_id={session:UUID} AND generation={generation:Int64} AND revision={revision:Int64}";
+    const scoped = `organization_id={organization:String} AND session_id={session:UUID} AND generation={generation:Int64} AND revision${options.whole ? "<=" : "="}{revision:Int64}`;
     await this.client.command({
-      query: `INSERT INTO ${table} (${currentColumns}) SELECT ${Object.values(currentSource("m")).join(",")},{revision:Int64},m.deleted FROM ${db}.messages m WHERE ${scoped}`,
+      query: `INSERT INTO ${table} (${currentColumns}) SELECT ${Object.values(currentSource("m")).join(",")},m.revision,m.deleted FROM ${db}.messages m WHERE ${scoped}`,
       query_params,
       abort_signal: AbortSignal.timeout(30000),
     });
-    if (options.rescan)
+    if (options.whole)
       await this.client.command({
         query: `INSERT INTO ${table} (${currentColumns}) SELECT ${Object.values(currentTombstone).join(",")},{revision:Int64},1 FROM ${table} FINAL WHERE organization_id={organization:String} AND session_id={session:UUID} AND deleted=0 AND message_id NOT IN (SELECT message_id FROM ${db}.messages WHERE ${scoped} AND deleted=0)`,
         query_params,

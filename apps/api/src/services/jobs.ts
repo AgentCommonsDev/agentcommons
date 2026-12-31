@@ -7,6 +7,7 @@ import {
 } from "./trace-rescan.js";
 import type { TraceAuditProjectionService } from "./trace-audit-projection.js";
 import type { TraceProjectionService } from "./trace-projection.js";
+import { queueRevision } from "./trace-outbox.js";
 import type { TraceRebuildService } from "./trace-rebuild.js";
 import type { BillingMeterService } from "./billing-meter.js";
 import { organizationEmbeddingSetting } from "../embeddings/settings.js";
@@ -658,35 +659,16 @@ export class JobService implements AdminJobs {
             },
           });
           if (!pending) {
-            const id = uuidv7();
-            const revision = control.acceptedRevision + 1n;
-            await tx.traceOutbox.create({
-              data: {
-                id,
-                organizationId: data.organizationId,
-                sessionId: target.sessionId,
-                revision,
-                kind: "rescan",
-                payload: traceRescanPayloadSchema.parse(data),
-              },
-            });
             // The rescan job publishes the target itself; its own pg-boss retries re-claim
             // a target whose outbox is still pending, and maintenance recovers an outbox a
             // failed run left behind (recoverTraceOutboxes). A projection job per target
             // would only race this job for the same outbox.
-            await tx.traceSessionControl.update({
-              where: {
-                organizationId_id: {
-                  organizationId: data.organizationId,
-                  id: target.sessionId,
-                },
-              },
-              data: {
-                acceptedRevision: revision,
-                projectionState: "queued",
-                projectionError: null,
-              },
-            });
+            await queueRevision(
+              tx,
+              control,
+              "rescan",
+              traceRescanPayloadSchema.parse(data),
+            );
           }
         }
         await this.dependencies.audit.write(
@@ -1004,7 +986,7 @@ export class JobService implements AdminJobs {
     await this.recoverTraceOutboxes();
     await this.dependencies.traces.reconcileSearchCorpus();
     await this.dependencies.traceAudit.backfill();
-    if (!(await this.dependencies.rebuild.completed()))
+    if (await this.dependencies.rebuild.pending())
       await this.boss.send(
         JOB_QUEUES.traceRebuild,
         {},
