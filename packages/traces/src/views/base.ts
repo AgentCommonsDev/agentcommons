@@ -77,6 +77,8 @@ export function latestRowsSql(
   expressions: Record<string, string> = {},
   identityParameters?: { sessions: string; rows: string },
   sessions?: SessionSet,
+  /** A condition on columns of `r` that no revision of a row changes. */
+  unchanging?: string,
 ): string {
   const { identity, identityType } = traceTables[table];
   const names = Object.keys(columns);
@@ -98,7 +100,7 @@ export function latestRowsSql(
     : sessions
       ? `r.session_id IN ${sessions}`
       : "";
-  return `SELECT ${selected} FROM ${sqlIdentifier(database)}.${sqlIdentifier(table)} r FINAL${identityPrewhere ? ` PREWHERE ${identityPrewhere}` : ""} WHERE r.organization_id=${traceScopeSql.organization} GROUP BY r.organization_id,r.session_id,r.${sqlIdentifier(identity)} HAVING argMax(r.deleted,r.revision)=0`;
+  return `SELECT ${selected} FROM ${sqlIdentifier(database)}.${sqlIdentifier(table)} r FINAL${identityPrewhere ? ` PREWHERE ${identityPrewhere}` : ""} WHERE r.organization_id=${traceScopeSql.organization}${unchanging ? ` AND (${unchanging})` : ""} GROUP BY r.organization_id,r.session_id,r.${sqlIdentifier(identity)} HAVING argMax(r.deleted,r.revision)=0`;
 }
 
 /** The canonical message relation, optionally bounded to requested identity keys. */

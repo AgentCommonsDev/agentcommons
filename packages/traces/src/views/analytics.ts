@@ -9,7 +9,11 @@ import {
   SESSION_READS_TABLE,
 } from "../reads.js";
 import { sessionReadAggregateColumns } from "@agentcommons/core/sql";
-import { sessionColumns, sessionReadColumns } from "../schema.js";
+import {
+  receiptColumns,
+  sessionColumns,
+  sessionReadColumns,
+} from "../schema.js";
 import {
   latestRowsSql,
   liveProjectionSql,
@@ -82,23 +86,56 @@ export function analyticsViews(database: string): TraceViewDefinition[] {
     "internal",
   );
   add("audit_base", `SELECT * FROM ${db}.audit_events FINAL`, "internal");
-  // Each session's active windows on its installation, from its start and its hook receipts.
-  // `sessions`, a session-id set, bounds every receipt and session read to the sessions it
-  // names (they reach the receipts' primary key); without it the relation covers the
-  // organization.
-  const activeWindowsSql = (sessions?: string) => {
-    const bound = (alias: string) =>
-      sessions ? ` AND ${alias}session_id IN ${sessions}` : "";
-    return `WITH lifecycle AS MATERIALIZED (SELECT * FROM api_ro.receipt_base WHERE behavior IN ('start','end') AND lifecycle_applied${bound("")}), states AS MATERIALIZED (
- SELECT b.session_id AS session_id,s.installation_id AS installation_id,b.receipt_id AS receipt_id,b.sent_at AS sent_at,b.behavior AS behavior,b.source_pos AS source_pos,s.started_at AS started_at,argMaxIf(tuple(l.behavior,l.source_pos,l.sent_at),tuple(l.source_pos,l.sent_at,l.receipt_id),l.receipt_id IS NOT NULL) AS lifecycle_state
- FROM api_ro.receipt_base b JOIN ${projection} s ON s.session_id=b.session_id LEFT JOIN lifecycle l ON l.session_id=b.session_id AND l.sent_at<=b.sent_at WHERE s.purged_at IS NULL AND (b.behavior NOT IN ('start','end') OR b.lifecycle_applied)${bound("b.")} GROUP BY b.session_id,s.installation_id,b.receipt_id,b.sent_at,b.behavior,b.source_pos,s.started_at
- ), observations AS (
- SELECT session_id,installation_id,started_at AS observed_at,'start' AS behavior,toInt64(-1) AS lifecycle_pos,started_at AS lifecycle_at FROM ${projection} WHERE purged_at IS NULL${bound("")}
- UNION ALL
- SELECT session_id,installation_id,sent_at AS observed_at,if(behavior IN ('start','end'),behavior,coalesce(tupleElement(lifecycle_state,1),'start')) AS behavior,if(behavior IN ('start','end'),source_pos,coalesce(tupleElement(lifecycle_state,2),toInt64(-1))) AS lifecycle_pos,if(behavior IN ('start','end'),sent_at,coalesce(tupleElement(lifecycle_state,3),started_at)) AS lifecycle_at FROM states
- ) SELECT o.session_id AS session_id,o.installation_id AS installation_id,o.observed_at AS active_from,least(o.observed_at+INTERVAL ${String(attributedReadRule.windowHours)} HOUR,coalesce(tupleElement(argMinIf(tuple(l.sent_at),tuple(l.source_pos,l.sent_at,l.receipt_id),l.receipt_id IS NOT NULL),1),o.observed_at+INTERVAL ${String(attributedReadRule.windowHours)} HOUR)) AS active_to FROM observations o LEFT JOIN lifecycle l ON l.session_id=o.session_id AND tuple(l.source_pos,l.sent_at)>tuple(o.lifecycle_pos,o.lifecycle_at) WHERE o.behavior='start' GROUP BY o.session_id,o.installation_id,o.observed_at,o.lifecycle_pos,o.lifecycle_at`;
+  // The active windows of the sessions of a relation `sessions` (session_id,
+  // installation_id, harness, started_at) on their installations. A window opens at a
+  // session's start, or at a hook receipt sent while the latest transition was a start. It
+  // closes at the first transition after it in source order, or after the rule's window
+  // length. `bound` narrows the receipts to a session-id set and to those a condition on
+  // `r` keeps; the transitions of the named sessions are always read, since the one in
+  // force at a receipt and the one that closes its window can lie any distance from it.
+  // The receipts are read once and each finds both transitions through a running aggregate
+  // over its session, so the cost is a sort, never receipts times transitions (ADR 0115).
+  const activeWindowsSql = (
+    sessions: string,
+    bound?: { sessions: string; receipts: string },
+  ) => {
+    const lifecycle = "behavior IN ('start','end')";
+    const receipts = latestRowsSql(
+      database,
+      "ingest_receipts",
+      {
+        session_id: receiptColumns.session_id,
+        receipt_id: receiptColumns.receipt_id,
+        source_pos: receiptColumns.source_pos,
+        sent_at: receiptColumns.sent_at,
+        behavior: receiptColumns.behavior,
+        lifecycle_applied: receiptColumns.lifecycle_applied,
+      },
+      {},
+      undefined,
+      bound?.sessions,
+      bound ? `r.${lifecycle} OR ${bound.receipts}` : undefined,
+    );
+    const longest = `INTERVAL ${String(attributedReadRule.windowHours)} HOUR`;
+    // An aggregate over no transition yields the zero time, which stands for none.
+    const sentAt = (transition: string) =>
+      `nullIf(tupleElement(${transition},2),toDateTime64(0,6,'UTC'))`;
+    return `SELECT session_id,installation_id,harness,active_from,least(active_from+${longest},coalesce(closed_at,active_from+${longest})) AS active_to FROM (
+ SELECT s.session_id AS session_id,s.installation_id AS installation_id,s.harness AS harness,tupleElement(opening,1) AS active_from,tupleElement(opening,2) AS closed_at
+ FROM (${sessions}) s LEFT ANY JOIN (
+  SELECT session_id,groupArrayIf(tuple(sent_at,${sentAt("next")}),opens) AS receipt_openings,${sentAt("minIf(tuple(source_pos,sent_at),transition)")} AS first_transition FROM (
+   SELECT session_id,source_pos,sent_at,transition,opens,minIf(tuple(source_pos,sent_at),transition) OVER (PARTITION BY session_id ORDER BY source_pos DESC,sent_at DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS next FROM (
+    SELECT session_id,source_pos,sent_at,max(is_transition) AS transition,max(if(is_transition,behavior,in_force)!='end') AS opens FROM (
+     SELECT session_id,source_pos,sent_at,behavior,is_transition,tupleElement(maxIf(tuple(source_pos,sent_at,receipt_id,behavior),is_transition) OVER (PARTITION BY session_id ORDER BY sent_at),4) AS in_force FROM (
+      SELECT session_id,receipt_id,source_pos,sent_at,behavior,${lifecycle} AS is_transition FROM (${receipts}) WHERE NOT is_transition OR lifecycle_applied))
+    GROUP BY session_id,source_pos,sent_at))
+  GROUP BY session_id) t ON t.session_id=s.session_id
+ ARRAY JOIN arrayPushFront(t.receipt_openings,tuple(s.started_at,t.first_transition)) AS opening)`;
   };
-  add("metrics_active_windows", activeWindowsSql());
+  add(
+    "metrics_active_windows",
+    `SELECT session_id,installation_id,active_from,active_to FROM (${activeWindowsSql(`SELECT session_id,installation_id,harness,started_at FROM ${projection} WHERE purged_at IS NULL`)})`,
+  );
   // The audit row's actor and request columns as every audit-derived view projects them.
   const auditColumns = `a.audit_id AS id,a.ts AS ts,a.user_id AS user_id,a.user_email AS user_email,a.installation_id AS installation_id,a.transport AS transport,a.auth_method AS auth_method,a.action AS action`;
   // The session an audit row is about: its first resource id, else the named result field.
@@ -127,29 +164,64 @@ export function analyticsViews(database: string): TraceViewDefinition[] {
   // parameterized by their ids (`audit_ids`), and copies them into `session_reads`; every
   // caller-facing reuse relation aggregates that table instead of re-deriving the graph.
   //
-  // The windows are derived for those reads alone (ADR 0099): only sessions on a read's
-  // installation can be credited, and a window that admits a read began within the rule's
-  // window length before it or its observation allowance after it. Such a session was
-  // active (its control `last_activity_at` advanced with the receipt that opened the
-  // window) after the earliest read's horizon and started before the latest read's, so
-  // that set bounds every receipt read; a day either side absorbs client clock skew.
+  // Everything is derived for those reads alone (ADR 0099, ADR 0115). Only sessions on a
+  // read's installation can be credited, and a window that admits a read opened within the
+  // rule's window length before it or its observation allowance after it. Such a session was
+  // active (its control `last_activity_at` advanced with the receipt that opened the window)
+  // after the earliest read's horizon and started before the latest read's; a day either
+  // side absorbs client clock skew. Of its receipts only those sent in an hour some read
+  // could be admitted from open windows here, and a read meets only the windows that opened
+  // in its own hours, however long the sessions and however far apart the reads. Equally near
+  // sessions are decided by their id, so a retried flush credits the same one.
+  //
+  // The batch's reads and the sessions they can be credited to are scalars, which a query
+  // evaluates once however often it names them; a CTE of a view is read again per mention.
   const noTarget = `toUUID(${sqlString(NO_TARGET_SESSION_ID)})`;
-  const distance = `abs(dateDiff('second',w.active_from,a.ts))`;
-  const batch =
-    "SELECT * FROM api_ro.audit_base WHERE audit_id IN {audit_ids:Array(UUID)}";
-  const windowSessions = `(SELECT session_id FROM ${projection}
- WHERE installation_id IN (SELECT installation_id FROM (${batch}))
-   AND last_activity_at>=(SELECT min(ts) FROM (${batch}))-INTERVAL ${String(attributedReadRule.windowHours + 24)} HOUR
-   AND started_at<=(SELECT max(ts) FROM (${batch}))+INTERVAL ${String(attributedReadRule.observationAfterSeconds)} SECOND+INTERVAL 24 HOUR)`;
+  const { windowHours, observationAfterSeconds } = attributedReadRule;
+  const admittingHours =
+    Math.ceil(windowHours + observationAfterSeconds / 3600) + 1;
+  const readField = {
+    audit: "tupleElement(read,1)",
+    installation: "tupleElement(read,2)",
+    key: "tupleElement(read,3)",
+    ts: "tupleElement(read,4)",
+    action: "tupleElement(read,5)",
+    target: "tupleElement(read,6)",
+    user: "tupleElement(read,7)",
+    email: "tupleElement(read,8)",
+  };
+  // An audit row never changes, so a retried append is dropped by its id rather than by a
+  // FINAL merge, which would read every column of every part's key range.
+  const batch = `SELECT tuple(a.audit_id,assumeNotNull(a.installation_id),a.api_key_id,a.ts,a.action,if(a.action='get',${auditTarget("session_id")},${noTarget}),a.user_id,a.user_email) AS read FROM ${db}.audit_events a PREWHERE a.audit_id IN {audit_ids:Array(UUID)} WHERE a.organization_id=${traceScopeSql.organization} AND ${attributedReadSql("a")} LIMIT 1 BY a.audit_id`;
+  const readInstallations = `(SELECT ${readField.installation} FROM (SELECT arrayJoin(reads) AS read))`;
+  const readTimes = `arrayMap(read->${readField.ts},reads)`;
+  const latestSessions = latestRowsSql(database, "sessions", {
+    session_id: sessionColumns.session_id,
+    installation_id: sessionColumns.installation_id,
+    harness: sessionColumns.harness,
+    started_at: sessionColumns.started_at,
+    last_activity_at: sessionColumns.last_activity_at,
+  });
+  const candidatesScalar = `(SELECT groupArray(tuple(session_id,installation_id,harness,started_at)) FROM (${latestSessions})
+  WHERE installation_id IN ${readInstallations} AND last_activity_at>=arrayMin(${readTimes})-INTERVAL ${String(windowHours + 24)} HOUR AND started_at<=arrayMax(${readTimes})+INTERVAL ${String(observationAfterSeconds)} SECOND+INTERVAL 24 HOUR)`;
+  const readHours = `SELECT read,arrayJoin(arrayMap(n->toStartOfHour(${readField.ts}-INTERVAL ${String(windowHours)} HOUR)+toIntervalHour(n),range(${String(admittingHours)}))) AS hour FROM (SELECT arrayJoin(reads) AS read)`;
+  const candidateWindows = activeWindowsSql(
+    "SELECT tupleElement(c,1) AS session_id,tupleElement(c,2) AS installation_id,tupleElement(c,3) AS harness,tupleElement(c,4) AS started_at FROM (SELECT arrayJoin(candidates) AS c)",
+    {
+      sessions: "(SELECT tupleElement(arrayJoin(candidates),1) AS session_id)",
+      receipts: `toStartOfHour(r.sent_at) IN (SELECT hour FROM (${readHours}))`,
+    },
+  );
+  const nearest = `tuple(abs(dateDiff('second',w.active_from,${readField.ts})),w.session_id)`;
   add(
     "attributed_reads",
-    `SELECT a.audit_id AS audit_id,argMin(w.session_id,${distance}) AS session_id,a.ts AS read_at,a.action AS action,if(a.action='get',${auditTarget("session_id")},${noTarget}) AS target_session_id,a.user_id AS reader_user_id,a.user_email AS reader_email,argMin(s.harness,${distance}) AS reader_harness
- FROM (${batch}) a
- JOIN (SELECT h.installation_id AS installation_id,h.api_key_id AS api_key_id,min(h.ts) AS first_ts FROM api_ro.audit_base h WHERE ${handshakeSql("h")} AND h.installation_id IN (SELECT installation_id FROM (${batch})) GROUP BY h.installation_id,h.api_key_id) k ON k.installation_id=a.installation_id AND k.api_key_id=a.api_key_id
- JOIN (${activeWindowsSql(windowSessions)}) w ON w.installation_id=a.installation_id AND a.ts>=w.active_from-INTERVAL ${String(attributedReadRule.observationAfterSeconds)} SECOND AND a.ts<w.active_to
- JOIN ${projection} s ON s.session_id=w.session_id
- WHERE ${attributedReadSql("a")} AND a.ts>=k.first_ts
- GROUP BY a.audit_id,a.ts,a.action,target_session_id,a.user_id,a.user_email`,
+    `WITH (SELECT groupArray(read) FROM (${batch})) AS reads,${candidatesScalar} AS candidates
+ SELECT ${readField.audit} AS audit_id,argMin(w.session_id,${nearest}) AS session_id,${readField.ts} AS read_at,${readField.action} AS action,${readField.target} AS target_session_id,${readField.user} AS reader_user_id,${readField.email} AS reader_email,argMin(w.harness,${nearest}) AS reader_harness
+ FROM (${readHours}) r
+ JOIN (SELECT h.installation_id AS installation_id,h.api_key_id AS api_key_id,min(h.ts) AS first_ts FROM ${db}.audit_events h WHERE h.organization_id=${traceScopeSql.organization} AND ${handshakeSql("h")} AND h.installation_id IN ${readInstallations} GROUP BY h.installation_id,h.api_key_id) k ON k.installation_id=${readField.installation} AND k.api_key_id=${readField.key}
+ JOIN (${candidateWindows}) w ON w.installation_id=${readField.installation} AND toStartOfHour(w.active_from)=r.hour AND ${readField.ts}>=w.active_from-INTERVAL ${String(observationAfterSeconds)} SECOND AND ${readField.ts}<w.active_to
+ WHERE ${readField.ts}>=k.first_ts
+ GROUP BY read`,
   );
   // Native row policies fence organization, retention and source/target visibility; the
   // organization predicate only narrows the scan to the caller's primary-key range.
