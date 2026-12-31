@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import { bundleOpencodePlugin } from "./packages/hook/opencode-plugin-bundle.js";
+import { BalancedSequencer } from "./vitest.sequencer.js";
 
 export default defineConfig({
   define: {
@@ -18,6 +19,7 @@ export default defineConfig({
     testTimeout: 60_000,
     hookTimeout: 120_000,
     maxWorkers: 4,
+    sequence: { sequencer: BalancedSequencer },
     restoreMocks: true,
     clearMocks: true,
   },

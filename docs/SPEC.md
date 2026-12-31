@@ -3824,8 +3824,10 @@ the same.
    `ToolSearch`), and the live catalog must meet the R-MCP-09 byte budget. pi reaches
    the same tools through the extension bridge (`agentcommons_<tool>`, §8.4), driven
    by the scripted mock model or a provider key.
-6. **Feature flags**: the suite runs with embeddings off (default) and on with `fake`;
-   nothing else is matrixed.
+6. **Feature flags**: every behavior behind the embeddings flag is tested with it off
+   (default) and on with `fake`. A test sets the flag itself; only the suite that starts
+   the released image takes it from the environment, and CI runs that suite both ways.
+   Nothing else is matrixed.
 7. **Browser verification**: Playwright over every dashboard route, light/dark, 1440/390/320:
    screenshot baselines, `@axe-core/playwright` (no serious/critical), console or network
    errors fail, layout assertions (no horizontal overflow, no clipped transcript rows,
