@@ -1,7 +1,10 @@
 import {
   columnsQuery,
+  describeUnknownColumn,
+  describeUnknownFunction,
   guardTraceSql,
   TraceSqlError,
+  UnknownNameError,
 } from "@agentcommons/core/sql";
 import { ClickHouseError } from "@agentcommons/traces";
 import {
@@ -11,7 +14,7 @@ import {
 import { ServiceError } from "../services/context.js";
 import { traceQueryUnavailable, traceReadFailure } from "./read-failure.js";
 
-/** Ends every invalid or rejected query error (§7.4): the query that lists a view's columns. */
+/** Ends an invalid or rejected query error that names nothing itself (§7.4): the query that lists a view's columns. */
 const listColumns = `List a view's columns with ${columnsQuery("sessions")}, naming the view you query.`;
 
 /** A SQL tool failure; the REST mapper reads `position`, null when no source location applies. */
@@ -43,7 +46,9 @@ export function guardSql(
     throw sqlError(
       400,
       "SQL_REJECTED",
-      `${error.message} ${listColumns}`,
+      error instanceof UnknownNameError
+        ? error.message
+        : `${error.message} ${listColumns}`,
       error.position,
     );
   }
@@ -53,8 +58,9 @@ export function guardSql(
  * Stable codes for a caller's SQL that ClickHouse refused (§7.4), shared by REST
  * `POST /query`, the MCP `sql` tool and dashboard tiles. Limits and availability come from
  * the read classifier every trace read shares; this table names the classes of mistake a
- * caller's own SELECT can make. Native error numbers are never returned and messages never
- * echo SQL or values.
+ * caller's own SELECT can make. Native error numbers are never returned. A message may repeat
+ * a column, view or function name the caller wrote (ADR 0116), never a value, and takes
+ * nothing from ClickHouse's own message.
  */
 const queryInvalid: Readonly<Record<string, string>> = {
   "6": "A query value could not be parsed.",
@@ -70,6 +76,8 @@ const queryInvalid: Readonly<Record<string, string>> = {
   "62": "The SQL syntax is invalid.",
   "70": "A value cannot be converted to the requested type.",
   "153": "The query divides by zero.",
+  "130":
+    "A list column is compared with a single value. Use has(column, value).",
   "179":
     "Different expressions use the same alias. Give each one a unique alias.",
   "184": "An aggregate function is used outside an aggregate expression.",
@@ -78,8 +86,14 @@ const queryInvalid: Readonly<Record<string, string>> = {
     "A column appears in more than one source. Qualify it with its table alias.",
   "215": "Include the selected column in GROUP BY or an aggregate function.",
   "386": "The query combines value types that cannot share a result column.",
+  "427": "A regular expression in this query is invalid.",
   "456": "A query parameter is missing or has the wrong type.",
   "457": "A query parameter is missing or has the wrong type.",
+};
+/** Native codes for a name that does not exist, and what finds the name in the caller's query. */
+const unknownNames: Readonly<Record<string, (sql: string) => string | null>> = {
+  "46": describeUnknownFunction,
+  "47": describeUnknownColumn,
 };
 /** A `/query` error keeps the `{ code, message, position }` contract: `position` is null for native errors. */
 function withPosition(failure: ServiceError): ServiceError {
@@ -99,8 +113,8 @@ function withPosition(failure: ServiceError): ServiceError {
   positioned.cause = failure.cause;
   return positioned;
 }
-/** Maps a native failure of an executed query to its stable code (§7.4); `ServiceError`s pass through. */
-export function queryFailure(error: unknown): ServiceError {
+/** Maps a native failure of the caller's `sql` to its stable code (§7.4); `ServiceError`s pass through. */
+export function queryFailure(error: unknown, sql: string): ServiceError {
   if (error instanceof ServiceError) return error;
   // A caller's own SELECT outgrowing the memory or result limit is the caller's to narrow (400);
   // the time limit and busy databases stay server conditions through the shared read classifier.
@@ -120,6 +134,8 @@ export function queryFailure(error: unknown): ServiceError {
   if (read) return withPosition(read);
   if (!(error instanceof ClickHouseError))
     return withPosition(traceQueryUnavailable(error));
+  const named = unknownNames[error.code]?.(sql) ?? null;
+  if (named !== null) return sqlError(400, "QUERY_INVALID", named);
   const message = queryInvalid[error.code];
   if (message === undefined) {
     const failure = sqlError(

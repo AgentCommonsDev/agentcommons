@@ -14,6 +14,8 @@ export const sqlLimits = {
   rows: 500,
   /** Bytes of the serialized result. */
   responseBytes: responseBytes.page,
+  /** Text bytes every cell may hold; cells are cut only beyond it, and only as far as the result needs. */
+  cellBytes: 2048,
   /** Wall-clock seconds before ClickHouse stops the query. */
   seconds: 5,
 } as const;

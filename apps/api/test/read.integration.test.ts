@@ -16,6 +16,7 @@ import {
   type MessageKind,
 } from "@agentcommons/core";
 import { formatGet, formatSearch } from "@agentcommons/core/format";
+import { traceFunctionColumns, traceViewCatalog } from "@agentcommons/core/sql";
 import { claudeCode } from "@agentcommons/core/normalizers";
 import { z } from "zod";
 import { parse as parseYaml } from "yaml";
@@ -1392,10 +1393,15 @@ describe("read services on ClickHouse", () => {
     const cells = await query.execute(context(), {
       sql: `SELECT content FROM messages WHERE session_id='${ids.long}' ORDER BY seq`,
     });
-    expect(Buffer.byteLength(z.string().parse(cells.result.rows[0]?.[0]))).toBe(
-      2048,
-    );
+    // One value of 1 MB takes what the response budget leaves and stays marked as cut.
+    expect(
+      Buffer.byteLength(z.string().parse(cells.result.rows[0]?.[0])),
+    ).toBeGreaterThan(250 * 1024);
     expect(cells.result.truncated_cells).toEqual([[0, 0]]);
+    expect(cells.result.row_count).toBe(2);
+    expect(Buffer.byteLength(JSON.stringify(cells.result))).toBeLessThanOrEqual(
+      256 * 1024,
+    );
     const body = await query.execute(context(), {
       sql: "SELECT repeat('🙂',1024) AS content,arrayJoin(range(1,501)) AS copy",
     });
@@ -1444,7 +1450,9 @@ describe("read services on ClickHouse", () => {
       .parse(sqlError);
     expect(failure.code).toBe("QUERY_INVALID");
     expect(failure.detail.position).toBeNull();
-    expect(failure.message).toContain("schema_columns");
+    expect(failure.message).toBe(
+      "sessions has no column \"missing_column\". List its columns with SELECT column_name, data_type FROM schema_columns WHERE view_name = 'sessions'.",
+    );
     const prefixedSql = "/* lead */ SELECT '🙂',missing_column FROM sessions";
     const prefixed: unknown = await query
       .execute(context(), { sql: prefixedSql })
@@ -1454,6 +1462,134 @@ describe("read services on ClickHouse", () => {
         .object({ detail: z.object({ position: z.number().nullable() }) })
         .parse(prefixed).detail.position,
     ).toBeNull();
+  });
+  // @req R-SQL-08 @req R-SQL-09
+  it("answers second names like the columns they stand for and names the ones that do not exist", async () => {
+    const rows = async (sql: string, ctx = context()) =>
+      (await query.execute(ctx, { sql })).result;
+    const file = { file_id: randomUUID(), path: "src/second-name.ts" };
+    await fixtures.insert("session_files", ids.public, {
+      ...file,
+      ops: ["read", "edit"],
+    });
+    for (const ctx of [context(), context("org-a", { admin: true })]) {
+      for (const [guess, column] of [
+        [
+          "SELECT session_id, created_at FROM sessions ORDER BY created_at, session_id",
+          "SELECT session_id, started_at AS created_at FROM sessions ORDER BY started_at, session_id",
+        ],
+        [
+          `SELECT s.created_at, m.created_at, message_time FROM sessions s JOIN messages m ON m.session_id = s.session_id WHERE s.session_id = '${ids.public}' ORDER BY m.seq`,
+          `SELECT s.started_at AS created_at, m.timestamp AS \`m.created_at\`, m.timestamp AS message_time FROM sessions s JOIN messages m ON m.session_id = s.session_id WHERE s.session_id = '${ids.public}' ORDER BY m.seq`,
+        ],
+        [
+          "SELECT toDate(created_at) AS created_at, count() AS n FROM sessions GROUP BY created_at ORDER BY created_at",
+          "SELECT toDate(started_at) AS created_at, count() AS n FROM sessions GROUP BY created_at ORDER BY created_at",
+        ],
+      ] as const) {
+        const guessed = await rows(guess, ctx);
+        expect(guessed.row_count, guess).toBeGreaterThan(0);
+        const real = await rows(column, ctx);
+        expect(guessed.columns, guess).toEqual(real.columns);
+        expect(guessed.rows, guess).toEqual(real.rows);
+      }
+      const edited = await rows(
+        `SELECT file_path, operation FROM session_files WHERE operation = 'edit' AND operation IN ('write', 'read') AND file_path = '${file.path}'`,
+        ctx,
+      );
+      expect(edited.columns.map(({ name }) => name)).toEqual([
+        "file_path",
+        "operation",
+      ]);
+      expect(edited.rows).toEqual([[file.path, ["read", "edit"]]]);
+    }
+    // `SELECT *` lists the real columns only.
+    const star = await rows("SELECT * FROM session_files");
+    expect(star.columns.map(({ name }) => name)).toEqual(
+      Object.keys(traceViewCatalog.session_files.columns),
+    );
+    const failure = async (sql: string) =>
+      z
+        .object({ code: z.literal("QUERY_INVALID"), message: z.string() })
+        .parse(await rows(sql).catch((error: unknown) => error)).message;
+    expect(
+      await failure(
+        "SELECT s.last_message_at FROM sessions s WHERE title = 'private-value'",
+      ),
+    ).toBe(
+      'sessions has no column "last_message_at". Closest: last_activity_at.',
+    );
+    expect(await failure("SELECT splitbychar(',', 'private-value')")).toBe(
+      'The function "splitbychar" is not available. Closest: splitByChar.',
+    );
+    for (const [sql, expected] of [
+      [
+        'SELECT title FROM sessions WHERE title = "private-value"',
+        "A column in this query is unavailable.",
+      ],
+      [
+        "SELECT path FROM session_files WHERE operation != 'private-value'",
+        "Use has(column, value).",
+      ],
+      [
+        "SELECT extract(title, '(private-value') FROM sessions",
+        "A regular expression in this query is invalid.",
+      ],
+    ] as const) {
+      const message = await failure(sql);
+      expect(message).toContain(expected);
+      expect(message).not.toContain("private");
+    }
+  });
+  // @req R-SQL-02 @req R-SQL-09
+  it("runs every allowed text function by its allowlist spelling and knows every table function column", async () => {
+    const result = await query.execute(context(), {
+      sql: `WITH 'a=1, b=22' AS t SELECT extract(t, '[0-9]+'), extractAll(t, '[0-9]+'), extractGroups(t, '(b)=([0-9]+)'),
+        extractAllGroupsVertical(t, '([a-z])=([0-9]+)'), regexpExtract(t, 'b=([0-9]+)', 1),
+        splitByChar(',', t), splitByString(', ', t), splitByRegexp('[=,]', t), splitByWhitespace(t), splitByNonAlpha(t),
+        replaceOne(t, '=', ':'), replaceRegexpOne(t, '[0-9]+', '#'), replaceRegexpAll(t, '[0-9]+', '#'),
+        countSubstrings(t, '='), countSubstringsCaseInsensitive(t, 'A'), countMatches(t, '[0-9]'), countMatchesCaseInsensitive(t, 'B'),
+        multiSearchAny(t, ['x', 'b']), multiSearchAnyCaseInsensitive(t, ['B']),
+        arrayStringConcat(['x', 'y'], '-'), substringIndex(t, ',', 1), trimLeft('  x'), trimRight('x  ')`,
+    });
+    expect(result.result.rows).toEqual([
+      [
+        "1",
+        ["1", "22"],
+        ["b", "22"],
+        [
+          ["a", "1"],
+          ["b", "22"],
+        ],
+        "22",
+        ["a=1", " b=22"],
+        ["a=1", "b=22"],
+        ["a", "1", " b", "22"],
+        ["a=1,", "b=22"],
+        ["a", "1", "b", "22"],
+        "a:1, b=22",
+        "a=#, b=22",
+        "a=#, b=#",
+        ...["2", "1", "3", "1"],
+        1,
+        1,
+        "x-y",
+        "a=1",
+        "x",
+        "x",
+      ],
+    ]);
+    const limited = await query.execute(context(), {
+      sql: "SELECT groupArray(3)(number) FROM (SELECT arrayJoin(range(10)) AS number)",
+    });
+    expect(limited.result.rows).toEqual([[[0, 1, 2]]]);
+    const searched = await query.execute(context(), {
+      sql: "SELECT * FROM search_messages(q='circuit breaker') LIMIT 1",
+    });
+    // An unknown column is judged against this list, so it must be the relation's own.
+    expect(searched.result.columns.map(({ name }) => name)).toEqual(
+      traceFunctionColumns.search_messages,
+    );
   });
   // @req R-SQL-04
   it("reports native conflicting SQL aliases as an audited query error without exposing the expressions", async () => {

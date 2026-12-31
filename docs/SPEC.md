@@ -1713,21 +1713,39 @@ search_messages(…))` narrows another view to the matched sessions. The schema 
 [[row, col]], duration_ms }`. Native column types and duplicate column order survive.
   Fetch 501 to set `capped`; Int64/UInt64 and decimals retain the driver's lossless
   representation. Decimal constants requiring explicit precision use native string
-  conversion, such as `toDecimal128('1.234567890123456789',18)`. Text cells are cut at
-  2 KB; total output is at most 256 KB. A capped result's text form ends its count line
-  with "Add LIMIT/OFFSET to page." Errors contain a stable code, a safe message and a
+  conversion, such as `toDecimal128('1.234567890123456789',18)`. Every text
+  cell may hold 2 KB; which rows fit the 256 KB response is settled at that length, and
+  what those rows leave over lengthens the cut cells alike, up to the whole budget for a
+  single value (`apps/api/src/services/sql-cells.ts`, ADR 0116). `truncated_cells` lists
+  every cell still cut. A capped result's text form ends its count line
+  with "Add LIMIT/OFFSET to page."
+- A name agents guess for a column that has another name reads as that column (ADR 0116):
+  `created_at` on `sessions` (`started_at`) and on `messages` (`timestamp`),
+  `message_time` on `messages`, `file_path` (`path`) and `operation` (`ops`) on
+  `session_files`. `operation = 'edit'` and `operation IN ('edit', 'write')` ask whether
+  the file's list holds the operation; a selected `operation` is the list. The guard
+  rewrites them in the vetted statement (`packages/core/sql-names.ts`): the result keeps
+  the caller's name, `SELECT *` and `schema_columns` list the real columns only, and a real
+  column or an alias of that name always wins.
+- Errors contain a stable code, a safe message and a
   position, mapped in one place for REST, MCP and dashboard tiles: `SQL_REJECTED` and
   `EMBEDDINGS_DISABLED` from the guard, `SQL_RESULT_TOO_WIDE`, and for a query ClickHouse
-  refused `QUERY_INVALID` (unknown column, table or function, type mismatch, syntax,
-  alias, aggregate and parameter errors; the message names the class of mistake and
-  points to `schema_columns`; `apps/api/src/repositories/sql-guard.ts`). The §7.5 limits
+  refused `QUERY_INVALID` (unknown column or function, type mismatch, syntax,
+  alias, aggregate, regular expression and parameter errors;
+  `apps/api/src/repositories/sql-guard.ts`). An unknown view, function or column is named
+  with the closest real one: `sessions has no column "last_message_at". Closest:
+last_activity_at.`; with none close, the message gives the query that lists them. Any
+  other message names the class of mistake and points to `schema_columns`. The §7.5 limits
   and availability use the read codes every trace read shares
   (`apps/api/src/repositories/read-failure.ts`, below in §7.5): `READ_TIME_LIMIT`,
   `READ_BUSY`, `TRACE_QUERY_UNAVAILABLE` (all 503 with `retry_after`), while a caller's
   own SELECT outgrowing the memory or result limit is its own to narrow: `400
 QUERY_MEMORY_LIMIT` and `400 QUERY_RESULT_LIMIT`.
   `500 QUERY_FAILED` covers an unclassified native error, logged with its cause. Native
-  error numbers never appear as codes, and messages never echo the SQL or its values.
+  error numbers never appear as codes. A message repeats nothing of the SQL but such a
+  name, taken from the parsed statement and never from the native message: letters, digits
+  and underscores, at most 64, and nowhere in the statement next to a quote, so it cannot
+  be a value.
   Native SQL bodies and errors containing values are not logged.
 
 ### 7.5 Security, silently
