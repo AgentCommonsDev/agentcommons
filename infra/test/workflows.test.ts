@@ -275,7 +275,8 @@ it("skips preview and deploy with a notice when the run has no AWS region or rol
 // @req R-INF-05
 it("runs fixture redaction, integration, E2E, schema drift, and traceability checks in CI", () => {
   // The suites run in parallel jobs; together the jobs run what one job used to.
-  const jobs = Object.values(workflow("ci").jobs).map((job) =>
+  const config = workflow("ci");
+  const jobs = Object.values(config.jobs).map((job) =>
     job.steps.map((step) => step.run),
   );
   const steps = jobs.flat();
@@ -289,17 +290,29 @@ it("runs fixture redaction, integration, E2E, schema drift, and traceability che
   ]) {
     expect(steps).toContain(`pnpm ${script}`);
   }
-  // Every integration shard and every part of `test:e2e:built` has a job.
-  expect(steps).toContain(
-    "pnpm test:integration --shard=${{ matrix.shard }}/6",
-  );
+  // Every shard and every part of `test:e2e:built` has a job.
   for (const suite of ["browser", "saas"])
     expect(steps).toContain(
       `pnpm --filter @agentcommons/dashboard test:${suite}:built`,
     );
-  expect(steps).toContain(
-    "pnpm --filter @agentcommons/dashboard test:workspace:built --project=${{ matrix.project }}",
-  );
+  for (const [job, command] of [
+    ["integration", "pnpm test:integration"],
+    ["workspace", "pnpm --filter @agentcommons/dashboard test:workspace:built"],
+  ] as const) {
+    const { strategy, steps: own } = config.jobs[job] ?? {};
+    const { shard } = z
+      .strictObject({ shard: z.array(z.number()) })
+      .parse(strategy?.matrix);
+    expect(shard).toEqual(shard.map((_, index) => index + 1));
+    expect(own?.map((step) => step.run)).toContain(
+      `${command} --shard=\${{ matrix.shard }}/\${{ strategy.job-total }}`,
+    );
+  }
+  // The Compose test takes the flag from its job; no other suite reads it.
+  expect(config.jobs.e2e).toMatchObject({
+    strategy: { matrix: { embeddings: ["false", "true"] } },
+    env: { EMBEDDINGS_ENABLED: "${{ matrix.embeddings }}" },
+  });
   expect(steps).not.toContain("pnpm test:e2e");
   // Each job builds once, before anything it runs against the build.
   for (const job of jobs) {

@@ -8,22 +8,19 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-# Every job runs with embeddings off and on. The suites that take minutes are split across
-# runners (the integration files into shards, the workspace browser suite by viewport), so
-# the workflow takes as long as its slowest slice, not the sum of them. Release waits for
-# the whole workflow, so a job added here gates the image like the others.
-env:
-  EMBEDDINGS_PROVIDER: fake
+# The suites that take minutes are split across runners, so the workflow takes as long as its
+# slowest slice, not the sum of them. GitHub runs 20 jobs at once for the whole organization:
+# the jobs here stay well below that, because a job over the limit waits for another to finish,
+# and the other pull request workflows need runners too. Release waits for the whole workflow,
+# so a job added here gates the image like the others.
+#
+# Only `e2e` runs twice, with embeddings off and on: its Compose test starts the image with the
+# job's EMBEDDINGS_ENABLED. Every other test that depends on the flag sets it itself, so a
+# second run of those suites would repeat the first.
 jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        embeddings: ["false", "true"]
-    env:
-      EMBEDDINGS_ENABLED: ${{ matrix.embeddings }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -31,6 +28,8 @@ jobs:
         with:
           version: "0.13.7"
           python-version: "3.12"
+          # The default globs search node_modules for 40 seconds.
+          cache-dependency-glob: packages/sdk-python/uv.lock
       - run: uv sync --project packages/sdk-python --locked
       - run: pnpm build
       - run: pnpm sdk:check
@@ -49,16 +48,14 @@ jobs:
       - run: pnpm spec:check
       - run: pnpm knip
       - run: pnpm test:performance
+  # Split by the durations recorded in vitest.sequencer.ts.
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        embeddings: ["false", "true"]
-        shard: [1, 2, 3, 4, 5, 6]
-    env:
-      EMBEDDINGS_ENABLED: ${{ matrix.embeddings }}
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -67,11 +64,13 @@ jobs:
         with:
           version: "0.13.7"
           python-version: "3.12"
+          cache-dependency-glob: packages/sdk-python/uv.lock
       - run: uv sync --project packages/sdk-python --locked
       - run: pnpm build
-      # The API reference integration test drives a real browser.
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:integration --shard=${{ matrix.shard }}/6
+      # The API reference integration test drives a real browser. The runner image has the
+      # libraries Chromium needs; --with-deps would fetch only fonts, for up to six minutes.
+      - run: pnpm exec playwright install chromium
+      - run: pnpm test:integration --shard=${{ matrix.shard }}/${{ strategy.job-total }}
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -85,40 +84,52 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - run: pnpm build
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright install chromium
       - run: pnpm test:e2e:services
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-e2e-embeddings-${{ matrix.embeddings }}
+          path: test-results/
+          if-no-files-found: ignore
+  # The public site and SaaS browser suites.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - run: pnpm exec playwright install chromium
       - run: pnpm --filter @agentcommons/dashboard test:browser:built
       - run: pnpm --filter @agentcommons/dashboard test:saas:built
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-e2e-embeddings-${{ matrix.embeddings }}
+          name: test-results-browser
           path: |
             playwright-report/
             test-results/
             apps/dashboard/test-results/
           if-no-files-found: ignore
+  # The workspace browser suite: every spec at each viewport of playwright.workspace.config.ts.
   workspace:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        embeddings: ["false", "true"]
-        # The viewports of playwright.workspace.config.ts, one runner each.
-        project: [small-mobile, mobile, desktop]
-    env:
-      EMBEDDINGS_ENABLED: ${{ matrix.embeddings }}
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - run: pnpm build
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm --filter @agentcommons/dashboard test:workspace:built --project=${{ matrix.project }}
+      - run: pnpm exec playwright install chromium
+      - run: pnpm --filter @agentcommons/dashboard test:workspace:built --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-results-workspace-${{ matrix.project }}-embeddings-${{ matrix.embeddings }}
+          name: test-results-workspace-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/

@@ -14,6 +14,8 @@ export const saasStatePath =
   process.env.DASHBOARD_SAAS_STATE ??
   `/tmp/agentcommons-saas-browser-state${saasPort === 3600 ? "" : `-${String(saasPort)}`}.json`;
 export const visualDefaults = {
+  // One line per test with its duration, in CI too: the CI shards are balanced from these.
+  reporter: "list" as const,
   snapshotPathTemplate: "{testDir}/visual-baselines/{projectName}/{arg}{ext}",
   expect: {
     toHaveScreenshot: {
