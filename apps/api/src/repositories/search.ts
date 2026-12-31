@@ -191,18 +191,19 @@ function textCandidatesSql(
   const matches = `SELECT ${fields},m.rank AS lexical_rank FROM ${corpusSql(scan, matcher, extra, sessions, `(SELECT session_id FROM ${matcher})`)}`;
   if (!scan.vector)
     return `SELECT session_id,seq,time,kept,unjudged,lexical_rank*weight AS rank FROM (${matches})`;
-  // Messages a PERSON filter leaves out are ranked apart, so they take no kept one's place.
+  // Messages a PERSON filter leaves out, and those it cannot judge yet, are each ranked
+  // apart, so they take no kept one's place and an unjudged one is always counted.
   return `WITH lexical_matches AS (${matches}), eligible AS MATERIALIZED (
       SELECT ${fields} FROM ${corpusSql(scan, "api_ro.search_corpus", ["m.searchable", ...extra], sessions)}
     ), lexical AS (
       SELECT message_id,row_number() OVER(ORDER BY lexical_rank DESC,session_id,seq) AS position FROM lexical_matches
     ), vector_candidates AS (
-      SELECT c.message_id AS message_id,e.session_id AS session_id,e.kept AS kept,min(cosineDistance(c.embedding,${params.add(scan.vector, "Array(Float32)")})) AS distance
-      FROM api_ro.message_chunks c JOIN eligible e ON e.message_id=c.message_id GROUP BY c.message_id,e.session_id,e.kept
+      SELECT c.message_id AS message_id,e.session_id AS session_id,e.kept AS kept,e.unjudged AS unjudged,min(cosineDistance(c.embedding,${params.add(scan.vector, "Array(Float32)")})) AS distance
+      FROM api_ro.message_chunks c JOIN eligible e ON e.message_id=c.message_id GROUP BY c.message_id,e.session_id,e.kept,e.unjudged
     ), vector_sessions AS (
-      SELECT *,row_number() OVER(PARTITION BY session_id,kept ORDER BY distance,message_id) AS per_session FROM vector_candidates
+      SELECT *,row_number() OVER(PARTITION BY session_id,kept,unjudged ORDER BY distance,message_id) AS per_session FROM vector_candidates
     ), semantic AS (
-      SELECT message_id,row_number() OVER(PARTITION BY kept ORDER BY distance,message_id) AS position FROM vector_sessions WHERE per_session<=3 ORDER BY position LIMIT 500 BY kept
+      SELECT message_id,row_number() OVER(PARTITION BY kept,unjudged ORDER BY distance,message_id) AS position FROM vector_sessions WHERE per_session<=3 ORDER BY position LIMIT 500 BY kept,unjudged
     ), fused AS (
       SELECT message_id,sum(score) AS score FROM (
         SELECT message_id,1.0/(60+position) AS score FROM lexical
@@ -219,7 +220,7 @@ function textCandidatesSql(
 const PLACES = `places AS MATERIALIZED (
     SELECT session_id,root_session_id,ifNull(parent_relation IN ${RUN_RELATIONS},false) AS is_run FROM api_ro.session_places
   ), authors AS MATERIALIZED (
-    SELECT session_id,user_id,copy_key,assistant_message_count FROM api_ro.session_authors WHERE session_id IN (SELECT session_id FROM per_session UNION ALL SELECT root_session_id FROM places)
+    SELECT session_id,user_id,copy_key,assistant_message_count FROM api_ro.session_authors WHERE session_id IN (SELECT session_id FROM per_session UNION ALL SELECT root_session_id FROM places WHERE session_id IN (SELECT session_id FROM per_session))
   )`;
 /** The work a session belongs to: copies share the copy key of their root, which `r` names. */
 const workSql = (root: string) => `coalesce(r.copy_key,toString(${root}))`;
@@ -471,6 +472,8 @@ export async function pickSessions(
       SELECT s.session_id AS session_id,s.root_session_id AS root_session_id,s.last_activity_at AS last_activity_at,s.root_session_id!=s.session_id AND ifNull(s.parent_relation IN ${RUN_RELATIONS},false) AS is_run,${started} AS in_dates FROM api_ro.${relation} s WHERE ${andSql(
         [
           ...scan.filter.session,
+          // An administrator's details keep the emptied header of a purged session.
+          ...(relation === "session_details" ? ["s.purged_at IS NULL"] : []),
           ...inBounds(
             dates.since,
             `s.last_activity_at>=${bound}-${CLOCK_SLACK}`,
@@ -487,9 +490,9 @@ export async function pickSessions(
   return rows.map((row) => pickedSchema.parse(wireValue(row)));
 }
 
-/** Most turns one search reads to say who wrote them. */
+/** Most turns one search reads to say who wrote them, by words and by meaning each. */
 const JUDGED_TURNS = 1000;
-/** The user turns a scan matches whose author is not recorded, best or latest first. */
+/** The user turns a scan matches whose author is not recorded, the best or latest of them. */
 export async function unjudgedTurns(
   client: TraceReadClient,
   scan: TextScan | ListScan,
@@ -501,13 +504,34 @@ export async function unjudgedTurns(
   const matcher = text
     ? matcherSql(scan, params.add(scan.query), params)
     : "api_ro.search_corpus";
+  const ids = sessions ? params.add(sessions, "Array(UUID)") : null;
+  const unjudged = [
+    USER_TURN,
+    "m.author IS NULL",
+    ...snapshotSql(scan.after, params),
+  ];
+  const fields =
+    "m.message_id AS message_id,m.session_id AS session_id,m.seq AS seq";
+  const matches = `SELECT ${fields} FROM ${corpusSql(
+    scan,
+    matcher,
+    unjudged,
+    ids,
+    text ? `(SELECT session_id FROM ${matcher})` : undefined,
+  )} ORDER BY ${text ? "m.rank" : "m.message_time"} DESC,message_id LIMIT ${String(JUDGED_TURNS)}`;
+  const nearest =
+    text && scan.vector
+      ? `SELECT e.message_id AS message_id,e.session_id AS session_id,e.seq AS seq FROM api_ro.message_chunks c JOIN (SELECT ${fields} FROM ${corpusSql(
+          scan,
+          "api_ro.search_corpus",
+          ["m.searchable", ...unjudged],
+          ids,
+        )}) e ON e.message_id=c.message_id GROUP BY message_id,session_id,seq ORDER BY min(cosineDistance(c.embedding,${params.add(scan.vector, "Array(Float32)")})),message_id LIMIT ${String(JUDGED_TURNS)}`
+      : null;
   const { rows } = await client.query(
-    `SELECT m.message_id AS message_id,m.session_id AS session_id,m.seq AS seq FROM ${corpusSql(
-      scan,
-      matcher,
-      [USER_TURN, "m.author IS NULL", ...snapshotSql(scan.after, params)],
-      sessions ? params.add(sessions, "Array(UUID)") : null,
-    )} ORDER BY ${text ? "m.rank" : "m.message_time"} DESC,message_id LIMIT ${String(JUDGED_TURNS)}`,
+    nearest
+      ? `SELECT DISTINCT message_id,session_id,seq FROM ((${matches}) UNION ALL (${nearest}))`
+      : matches,
     params.values,
     { timeoutMs },
   );

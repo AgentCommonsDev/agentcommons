@@ -69,8 +69,8 @@ session, which left these gaps:
    for a member excludes anyone known only through private sessions. `role: "PERSON"` means
    `author = 'PERSON'`, and `hidden.messages_not_by_person` counts the USER matches it left
    out. For a session projected before authors were stored, the shared rule in
-   `packages/core/metadata/author.ts` judges up to 1,000 of its turns when it is asked, and up to 1,000 in each batch of an
-   unfinished search. Embeddings rank the messages left out apart from the kept ones, so they
+   `packages/core/metadata/author.ts` judges up to 1,000 of its turns when it is asked, and up to 1,000 in each batch of an unfinished search. With embeddings it also judges the
+   1,000 nearest in meaning. Embeddings rank the messages left out apart from the kept ones, so they
    take no place from them.
 7. **An empty query is a list.** It returns the work with messages in the dates asked for,
    latest first, 20 a page. `active` and `message_count` cover those messages only, and

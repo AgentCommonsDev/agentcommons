@@ -128,8 +128,11 @@ function resolveBare(name: string, position: Position): Resolution {
       const column = relation.seconds.get(name);
       return column === undefined ? [] : [{ relation, column }];
     });
+    // A name two relations answer is ambiguous here, whatever an outer query offers.
+    if (others.length)
+      return { state: "unknown", name, relations: scope.relations };
     nearer.push(...scope.relations);
-    if (found && others.length === 0) {
+    if (found) {
       const { relation, column } = found;
       // Another relation's column of that name would answer first or make it ambiguous.
       const shared = nearer.some(
@@ -407,13 +410,18 @@ function testMembership({ comparison, list, value }: MembershipTest): void {
 export function applySecondNames(statements: readonly Statement[]): void {
   const walk = new NameWalk(statements);
   const uses = new Map(walk.seconds.map((use) => [use.identifier, use]));
+  const unresolved = new Set(walk.unknown.map(({ name }) => name));
   for (const { items, relations } of walk.projections) {
-    const taken = new Set<string | null>();
+    const taken = new Set<string | null>(
+      items.flatMap((item) => ("alias" in item ? [item.alias] : [])),
+    );
     for (const item of items) {
       const use = item.type === "Identifier" ? uses.get(item) : undefined;
       if (use && use.identifier.alias === undefined) {
         const ambiguous =
           taken.has(use.name) ||
+          // As an alias it would answer a bare use of the name that is ambiguous.
+          unresolved.has(use.name) ||
           relations.some(({ names }) => names.has(use.name));
         // The qualified text is the name ClickHouse gives a column that needs its qualifier.
         use.identifier.alias = ambiguous ? use.identifier.name : use.name;

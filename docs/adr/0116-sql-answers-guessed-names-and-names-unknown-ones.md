@@ -27,7 +27,7 @@ from a few causes:
    that runs is the one the real name would have run. A real column, an alias or a lambda
    parameter of the same name wins. When another view in reach has a column of the real name, the replacement is
    qualified. A name two joined views could both answer is left alone
-   and reported with both choices.
+   and reported with both choices, also when an outer query or a selected alias could answer it.
 
    ClickHouse 26.8 also accepts `ALIAS` columns in a view. That was not used: it needs an
    explicit typed column list on every view it touches, `schema_columns` would list the

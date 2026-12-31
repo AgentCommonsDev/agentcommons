@@ -5,6 +5,8 @@ import { TraceFixtures } from "../../../packages/traces/test/fixtures.js";
 import { startTraceDatabase } from "../../../packages/traces/test/support.js";
 import { CursorCodec } from "../src/services/cursor.js";
 import type { ServiceContext } from "../src/services/context.js";
+import { Parameters } from "../src/repositories/read-model.js";
+import { pickSessions } from "../src/repositories/search.js";
 import { SearchService } from "../src/services/search.js";
 import { countingReaders, scansPerRelation } from "./query-counter.js";
 import {
@@ -396,6 +398,47 @@ describe("rows of work", () => {
     expect(row).toMatchObject({ title: "Run 1", copies_hidden: 1 });
   });
 
+  // @req R-SRCH-28
+  it("covers no purged session, whose emptied header an administrator still sees", async () => {
+    const at = "2026-03-09T00:00:00Z";
+    const kept = await seed({
+      title: "Kept",
+      turns: [{ content: "kept", at }],
+    });
+    const purged = await seed({
+      title: "Purged",
+      turns: [{ content: "purged", at }],
+    });
+    await db.prisma.traceSessionControl.update({
+      where: { organizationId_id: { organizationId: org, id: purged } },
+      data: { purgedAt: new Date() },
+    });
+    const { caller } = context({ admin: true });
+    const params = new Parameters();
+    const named = params.add([kept, purged], "Array(UUID)");
+    const picked = await db.traceReaders.read(caller, (client) =>
+      pickSessions(
+        client,
+        {
+          filter: {
+            session: [`s.session_id IN ${named}`],
+            message: [],
+            payload: [],
+          },
+          params,
+          person: null,
+          after: null,
+          limit: 5,
+          callerId: caller.userId,
+          scope: "named",
+        },
+        {},
+        5000,
+      ),
+    );
+    expect(picked).toMatchObject([{ session_id: kept, sessions: 1 }]);
+  });
+
   // @req R-SRCH-29
   it("counts a match in an agent's text one fifth, and a summary's in full", async () => {
     const at = "2026-03-05T00:00:00Z";
@@ -638,6 +681,22 @@ describe("filters in an agent's words", () => {
     );
     expect(found.hidden).toEqual({ messages_not_by_person: 3 });
     expect(found.note).not.toContain("no recorded author");
+    // Reading what to judge keeps a condition on the text to the sessions that match.
+    counted.drain();
+    const worded = await ask({
+      query: "nougat",
+      filters: {
+        role: "PERSON",
+        where: [{ field: "content", op: "contains", value: "please" }],
+      },
+    });
+    expect(ids(worded)).toEqual([person]);
+    const payloads = counted
+      .drain()
+      .filter(({ sql }) => sql.includes("api_ro.messages p"));
+    expect(payloads.length).toBeGreaterThan(1);
+    for (const { sql } of payloads)
+      expect(sql).toMatch(/api_ro\.messages p WHERE \(p\.session_id IN /);
     // Batches guess too: without it a finished search would report no match.
     const asked = { query: "nougat", filters: { role: "PERSON" } };
     const whole = await ask(asked);
