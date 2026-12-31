@@ -158,6 +158,9 @@ export async function createRuntime(env: Env) {
     });
     const query = new QueryService(dependencies, env.EMBEDDINGS_ENABLED);
     const dashboards = new DashboardService({ prisma, audit, query });
+    const reportJobError = (error: Error) => {
+      process.stderr.write(`${error.message}\n`);
+    };
     const jobs: JobService = new JobService({
       traces: projection,
       traceAudit: new TraceAuditProjectionService({
@@ -165,6 +168,7 @@ export async function createRuntime(env: Env) {
         audit,
         traces,
         readers,
+        onError: reportJobError,
       }),
       dashboards,
       ...(billingMeter ? { billingMeter } : {}),
@@ -174,9 +178,7 @@ export async function createRuntime(env: Env) {
       ...(embeddings ? { embeddings } : {}),
       connectionString: env.DATABASE_URL,
       auditRetentionDays: env.AUDIT_RETENTION_DAYS,
-      onError: (error) => {
-        process.stderr.write(`${error.message}\n`);
-      },
+      onError: reportJobError,
     });
     const organizationEmbeddings = new OrganizationEmbeddingsService({
       saas: env.saas,

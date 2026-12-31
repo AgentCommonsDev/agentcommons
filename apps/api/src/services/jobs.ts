@@ -5,11 +5,7 @@ import {
   RESCAN_JOB_BUDGET_MS,
   traceRescanPayloadSchema,
 } from "./trace-rescan.js";
-import { setImmediate } from "node:timers/promises";
-import {
-  AUDIT_PROJECTION_BATCH,
-  type TraceAuditProjectionService,
-} from "./trace-audit-projection.js";
+import type { TraceAuditProjectionService } from "./trace-audit-projection.js";
 import type { TraceProjectionService } from "./trace-projection.js";
 import type { BillingMeterService } from "./billing-meter.js";
 import { organizationEmbeddingSetting } from "../embeddings/settings.js";
@@ -75,6 +71,13 @@ const catchupJobSchema = z.strictObject({ organizationId: z.string().min(1) });
 const PRERENDER_WINDOW_DAYS = 7;
 /** Cache scopes pre-rendered per organization and run, most recently active first. */
 const PRERENDER_SCOPES_PER_ORGANIZATION = 20;
+/**
+ * How long one audit projection job keeps flushing. It ends, with its last flush, before the
+ * job expires: an expired handler would go on beside the next tick's. A longer backlog
+ * continues in the tick that queued meanwhile.
+ */
+const TRACE_AUDIT_DRAIN_MS = 120_000;
+const TRACE_AUDIT_EXPIRE_SECONDS = 180;
 interface Dependencies {
   prisma: PrismaClient;
   audit: AuditService;
@@ -209,19 +212,16 @@ export class JobService implements AdminJobs {
 
   async start(): Promise<void> {
     await this.boss.start();
-    await this.boss.work(JOB_QUEUES.traceAudit, async () => {
-      while (
-        (await this.dependencies.traceAudit.flush()) === AUDIT_PROJECTION_BATCH
-      )
-        await setImmediate();
-    });
+    await this.boss.work(JOB_QUEUES.traceAudit, () =>
+      this.dependencies.traceAudit.drain(TRACE_AUDIT_DRAIN_MS),
+    );
     await this.boss.schedule(
       JOB_QUEUES.traceAudit,
       "* * * * *",
       {},
       // The next minute's tick is the retry. A failed flush held the shared publication fence
       // for a whole read budget, so repeating it at once would starve publication.
-      { retryLimit: 0, expireInSeconds: 180 },
+      { retryLimit: 0, expireInSeconds: TRACE_AUDIT_EXPIRE_SECONDS },
     );
     await this.boss.send(
       JOB_QUEUES.traceAudit,

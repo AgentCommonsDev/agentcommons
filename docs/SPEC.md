@@ -3162,11 +3162,19 @@ backfill named for the rule (`session_reads_v2`) clears each organization's rows
 derives them again from retained audit history once, then records its completion.
 The attribution relation is parameterized by the audit ids it credits
 (`attributed_reads(audit_ids=…)`, ADR 0099) and derives windows for those reads alone: from
-the receipts of sessions on a read's installation that were active within a day of the
-window that could admit it (six hours before the earliest read to ten minutes after the
-latest). A flush therefore reads in proportion to its batch's installations and time
-span, never to the organization's receipt history, and the backfill attributes history a
-flush-sized page of attributable audit events at a time through the same relation.
+sessions on a read's installation that were active within a day of the window that could
+admit it (six hours before the earliest read to ten minutes after the latest). Of their
+receipts it reads the lifecycle receipts and those sent in a clock hour in which a window
+admitting some read of the batch could have opened, each once (ADR 0115). A flush therefore
+reads in proportion to its batch, never to the organization's receipt history or to how
+long a session has run, and the backfill attributes history a page of attributable audit
+events at a time through the same relation. Among equally near sessions the lowest id is
+credited. An attribution query that hits a reader limit (§7.5) is split, down to single
+reads. A single read that still hits it is projected without attribution, named with the
+limit in the `audit.projection` audit detail and reported to the server log; the rest of the
+batch goes on. Any other failure, or a database that no longer answers a trivial read,
+retries the whole batch. A flush stops starting attribution queries after 15 seconds and
+leaves the reads it did not reach queued.
 Native row policies on the table require the caller's organization, audit retention, and a
 published, unpurged, caller-visible source and target, so both reading and read sessions
 must be caller-visible and nonpurged. Only
