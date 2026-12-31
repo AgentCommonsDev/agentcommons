@@ -77,7 +77,8 @@ The `get` tool took a full session id, a range and kinds, and answered with the 
 - The whole service call, with its audit row, on a session of 45,000 messages in an
   organization of 135,000, every tenth message 18 KB long. Median of seven runs on a
   laptop, reader limits unchanged (5 s, 2 threads, 256 MiB). Each makes three
-  ClickHouse queries; the guessed one makes four, and would make six in a spawned session:
+  ClickHouse queries, and a page that cuts a long message a fourth beside the third; the
+  guessed one makes four, and five in a spawned session:
 
   | Call                                     | Admin  | Member |
   | ---------------------------------------- | ------ | ------ |
@@ -95,3 +96,9 @@ The `get` tool took a full session id, a range and kinds, and answered with the 
 
   The slowest single run of a tool call was 118 ms. A first page shows 20 messages of this
   session, and one of 200-character previews 107.
+
+- In an organization of 30,000 sessions, admin / member: a first page took 298 / 268 ms with
+  the session read from `session_details_by_id` and takes 219 / 205 ms from
+  `session_summary_by_id`, which leaves out the joins the page does not show. A first page
+  over twelve tool results of 700 KB took 318 / 294 ms with whole payloads and takes
+  180 / 167 ms with the cut ones read through `message_previews`.

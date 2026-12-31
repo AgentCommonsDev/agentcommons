@@ -35,8 +35,9 @@ session, which left these gaps:
    matched, and later pages ignore messages with a later time, so a session that goes on
    writing cannot move a row across a page edge. That time is the message's own, which the
    harness recorded, because the search corpus holds no receipt time. A message uploaded late
-   with an earlier time can therefore still move a row. The cursor also carries whether the first page used the session-level
-   matcher of ADR 0081; before this a continuation of such a page used the strict matcher.
+   with an earlier time can therefore still move a row. The cursor also carries whether the
+   first page used the session-level matcher of ADR 0081; before this a continuation of such
+   a page used the strict matcher.
    Cursors issued by an earlier release are refused as invalid.
 3. **Text by an agent counts one fifth.** A match whose `author` is AGENT has its rank
    multiplied by 0.2. SUMMARY keeps its full weight, because a compaction summary describes
@@ -92,25 +93,29 @@ per session and their three matches a session are unchanged.
 ## Verification
 
 Measured on 30,000 sessions and 1.8 million messages, a third of them in subagent runs, with
-the unchanged reader limits (5 seconds, 2 threads, 256 MiB). Each figure is the median of
-seven whole searches in milliseconds, as admin / member. On a busier machine every figure,
-before and after, was 40 to 50 percent higher and the ratios were the same.
+the unchanged reader limits (5 seconds, 2 threads, 256 MiB). "Before" is the commit this
+change builds on. Each figure is the median of seven whole searches in milliseconds, as
+admin / member, with the two versions taking turns on the same data.
 
 | Search                              | Before    | After     |
 | ----------------------------------- | --------- | --------- |
-| Tool, a word in every session       | 580 / 566 | 731 / 713 |
-| Tool, a rare word                   | 427 / 399 | 544 / 534 |
-| Tool, two words                     | 437 / 425 | 594 / 582 |
-| Tool, with `since`                  | 436 / 424 | 573 / 556 |
-| Tool, by first name                 | -         | 802 / 761 |
-| Tool, `role: "PERSON"`              | -         | 615 / 611 |
-| REST, a word in every session       | 584 / 566 | 636 / 626 |
-| REST, empty query in one repository | 513 / 487 | 501 / 468 |
-| List, one day                       | -         | 345 / 332 |
-| List, everything one member did     | -         | 506 / 473 |
+| Tool, a word in every session       | 598 / 580 | 597 / 562 |
+| Tool, a rare word                   | 521 / -   | 502 / -   |
+| Tool, a word with no match          | - / 217   | - / 491   |
+| Tool, two words                     | 560 / 556 | 518 / 519 |
+| Tool, with `since`                  | 559 / 542 | 502 / 502 |
+| Tool, by first name                 | -         | 747 / 711 |
+| Tool, `role: "PERSON"`              | -         | 540 / 521 |
+| REST, a word in every session       | 574 / 581 | 497 / 503 |
+| REST, two words                     | 532 / 531 | 460 / 428 |
+| REST, empty query in one repository | 701 / 660 | 553 / 512 |
+| List, one day                       | -         | 441 / 428 |
+| List, everything one member did     | -         | 691 / 628 |
 
-With the first statement made to run out of its 3.5 seconds, a word search covered about
-5,550 sessions and a list 7,550 to 8,550, and every case ended within 5.9 seconds.
+With the first statement made to run out of its 3.5 seconds, a word search covered 3,550 to
+4,560 sessions and a list about 4,550, a search of one repository covered all 3,300 of its
+sessions, and every case ended within 5.8 seconds. Picking the sessions takes about 170 ms
+from `session_places`, and about 350 ms from `session_details` when a filter needs it.
 
 `apps/api/test/search-work.integration.test.ts` covers rows, copies, paging while a session
 writes, weights, dates, names, PERSON, the list and the active sessions, as well as one scan

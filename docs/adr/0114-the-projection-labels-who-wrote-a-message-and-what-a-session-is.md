@@ -38,10 +38,11 @@ writing SQL had no way to group a session's runs.
    person that start in the same millisecond would share a key; that is accepted.
 5. **`root_session_id` is computed, not stored.** Parents are linked late, hidden, shown
    and purged without a publication, and the answer differs between an admin and a member.
-   The PostgreSQL control view walks the chain with a keyed loop and returns both ends; the
-   session views expose the caller's. Storing it would need a rewrite of every descendant on
+   The PostgreSQL control view returns both ends of the chain, from a join of the parent when
+   the chain ends there and from a keyed loop when it is longer; the session views expose the
+   caller's. Storing it would need a rewrite of every descendant on
    each of those events. A recursive query per row was tried first and did not finish
-   30,000 sessions in the control role's five seconds; the function takes 80 ms.
+   30,000 sessions in the control role's five seconds.
 6. **Stored sessions are rebuilt once.** A control column holds the version of the rules
    that wrote each session, and a job publishes those behind it again from raw records,
    through the ordinary outbox, lease and fence. The alternative was a mutation in the
@@ -80,8 +81,6 @@ runs, admin / member; "before" is the same statement on the commit this change b
 | ------------------------------------------------------ | ------------ | ------------ |
 | `SELECT count() FROM sessions`                         | 209 / 185 ms | 204 / 195 ms |
 | `SELECT session_id,parent_session_id FROM sessions`    | 202 / 187 ms | 201 / 193 ms |
-| `SELECT session_id,root_session_id FROM sessions`      | -            | 381 / 290 ms |
-| sessions grouped by `root_session_id`, top 20          | -            | 390 / 283 ms |
 | count of `messages` with `role='USER' AND kind='TEXT'` | 129 / 132 ms | 130 / 135 ms |
 | count of `messages` with `author='PERSON'`             | -            | 114 / 118 ms |
 | 20 newest `PERSON` messages with content               | -            | 161 / 162 ms |
@@ -90,8 +89,19 @@ runs, admin / member; "before" is the same statement on the commit this change b
 | `get` of one session (median of seven)                 | 258 / 243 ms | 257 / 240 ms |
 | recall list of 50 (median of seven)                    | 801 / 759 ms | 768 / 746 ms |
 
-The control view answers for all 30,000 sessions in 7 ms without the roots and 80 ms with
-them; the page of stale sessions takes 5 ms. A rebuild of 41 sessions of 1,000 messages
+The roots were measured on 30,000 sessions with 1.8 million messages, a third of them with a
+parent and one in ten of those two levels deep, first with the loop run for every session
+that has a parent and then with the join (medians of seven):
+
+| read                                              | loop only    | join, then loop |
+| ------------------------------------------------- | ------------ | --------------- |
+| `SELECT session_id,root_session_id FROM sessions` | 388 / 296 ms | 300 / 282 ms    |
+| sessions grouped by `root_session_id`, top 20     | 399 / 299 ms | 284 / 268 ms    |
+| the same rows without the root                    | 273 / 237 ms | 266 / 238 ms    |
+
+The control view returns those 30,000 rows in 13 ms without the roots, when PostgreSQL drops
+the join, and in 42 ms with them (71 ms with the loop alone). The page of stale sessions
+takes 5 ms. A rebuild of 41 sessions of 1,000 messages
 took 14.3 s with its pauses, 170 ms of work each (198 ms at most). Uploads published
 during it took 218 ms at the median and 247 ms at the 95th percentile, against 206 and
 254 ms after it.
