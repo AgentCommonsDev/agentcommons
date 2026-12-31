@@ -332,7 +332,10 @@ export async function captureHarness(
   assert.ok(
     agentSearchOutputSchema
       .parse(mcpSearch.structuredContent)
-      .results.some((row) => row.session_id === session.id),
+      // A match in one of its subagents shows the session as the row's root.
+      .results.some((row) =>
+        [row.session_id, row.root_session_id].includes(session.id),
+      ),
   );
   const mcpGet = await context.userClient.callTool({
     name: "get",

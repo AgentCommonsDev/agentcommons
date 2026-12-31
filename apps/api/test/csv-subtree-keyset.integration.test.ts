@@ -110,7 +110,7 @@ async function keysetOrder(ids: string[]): Promise<string[]> {
 function enumerate(ctx: ServiceContext, root: string): Promise<string[]> {
   const caller = requireCaller(ctx);
   return db.traceReaders.read(caller, (client) =>
-    sessionDescendants(client, caller, root),
+    sessionDescendants(client, caller, [root]),
   );
 }
 
