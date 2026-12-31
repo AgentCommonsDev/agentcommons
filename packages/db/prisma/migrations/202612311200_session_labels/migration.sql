@@ -39,7 +39,9 @@ REVOKE ALL ON FUNCTION trace_control.visible_roots(text, uuid, uuid) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION trace_control.visible_roots(text, uuid, uuid) TO ac_trace_control;
 
 -- The control view gains them at the end. The session views show a caller only the element
--- for their authority. PostgreSQL computes the column only for a query that asks for it.
+-- for their authority. PostgreSQL computes the column, and joins the parent, only for a
+-- query that asks for it. Most chains end at the parent, which that join answers; only a
+-- longer one is walked.
 CREATE OR REPLACE VIEW trace_control.session_scope WITH (security_barrier='true') AS
  SELECT c.organization_id,
     c.id AS session_id,
@@ -67,7 +69,9 @@ CREATE OR REPLACE VIEW trace_control.session_scope WITH (security_barrier='true'
     c.started_at,
     (c.parent_tool_use_id)::text AS parent_tool_use_id,
     (c.automated)::integer AS automated,
-    CASE WHEN c.parent_session_id IS NULL OR c.purged_at IS NOT NULL THEN ARRAY[c.id, c.id]
+    CASE WHEN p.id IS NULL OR c.purged_at IS NOT NULL THEN ARRAY[c.id, c.id]
+    WHEN p.parent_session_id IS NULL THEN ARRAY[p.id, CASE WHEN p.visibility = 'PUBLIC'::public."Visibility" THEN p.id ELSE c.id END]
     ELSE trace_control.visible_roots(c.organization_id, c.id, c.parent_session_id) END AS visible_roots
-   FROM (public.trace_session_control c
-     LEFT JOIN trace_control.organization_settings s ON ((s.organization_id = c.organization_id)));
+   FROM ((public.trace_session_control c
+     LEFT JOIN trace_control.organization_settings s ON ((s.organization_id = c.organization_id)))
+     LEFT JOIN public.trace_session_control p ON (((p.organization_id = c.organization_id) AND (p.id = c.parent_session_id) AND (p.published_revision > 0) AND (p.purged_at IS NULL))));

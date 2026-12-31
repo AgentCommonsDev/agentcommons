@@ -100,10 +100,8 @@ export function analyticsViews(database: string): TraceViewDefinition[] {
     bound?: { sessions: string; receipts: string },
   ) => {
     const lifecycle = "behavior IN ('start','end')";
-    const receipts = latestRowsSql(
-      database,
-      "ingest_receipts",
-      {
+    const receipts = latestRowsSql(database, "ingest_receipts", {
+      columns: {
         session_id: receiptColumns.session_id,
         receipt_id: receiptColumns.receipt_id,
         source_pos: receiptColumns.source_pos,
@@ -111,11 +109,9 @@ export function analyticsViews(database: string): TraceViewDefinition[] {
         behavior: receiptColumns.behavior,
         lifecycle_applied: receiptColumns.lifecycle_applied,
       },
-      {},
-      undefined,
-      bound?.sessions,
-      bound ? `r.${lifecycle} OR ${bound.receipts}` : undefined,
-    );
+      sessions: bound?.sessions,
+      unchanging: bound ? `r.${lifecycle} OR ${bound.receipts}` : undefined,
+    });
     const longest = `INTERVAL ${String(attributedReadRule.windowHours)} HOUR`;
     // An aggregate over no transition yields the zero time, which stands for none.
     const sentAt = (transition: string) =>
@@ -196,11 +192,13 @@ export function analyticsViews(database: string): TraceViewDefinition[] {
   const readInstallations = `(SELECT ${readField.installation} FROM (SELECT arrayJoin(reads) AS read))`;
   const readTimes = `arrayMap(read->${readField.ts},reads)`;
   const latestSessions = latestRowsSql(database, "sessions", {
-    session_id: sessionColumns.session_id,
-    installation_id: sessionColumns.installation_id,
-    harness: sessionColumns.harness,
-    started_at: sessionColumns.started_at,
-    last_activity_at: sessionColumns.last_activity_at,
+    columns: {
+      session_id: sessionColumns.session_id,
+      installation_id: sessionColumns.installation_id,
+      harness: sessionColumns.harness,
+      started_at: sessionColumns.started_at,
+      last_activity_at: sessionColumns.last_activity_at,
+    },
   });
   const candidatesScalar = `(SELECT groupArray(tuple(session_id,installation_id,harness,started_at)) FROM (${latestSessions})
   WHERE installation_id IN ${readInstallations} AND last_activity_at>=arrayMin(${readTimes})-INTERVAL ${String(windowHours + 24)} HOUR AND started_at<=arrayMax(${readTimes})+INTERVAL ${String(observationAfterSeconds)} SECOND+INTERVAL 24 HOUR)`;
@@ -229,9 +227,11 @@ export function analyticsViews(database: string): TraceViewDefinition[] {
   // The target's owner comes from its latest projection row, two columns wide, under the same
   // policy scalar as every other read of this query; only the cross-user aggregates ask for it.
   const owners = latestRowsSql(database, "sessions", {
-    organization_id: sessionColumns.organization_id,
-    session_id: sessionColumns.session_id,
-    user_id: sessionColumns.user_id,
+    columns: {
+      organization_id: sessionColumns.organization_id,
+      session_id: sessionColumns.session_id,
+      user_id: sessionColumns.user_id,
+    },
   });
   const edgeCondition = (alias: string) =>
     `${alias}.action='get' AND ${alias}.target_session_id!=${alias}.session_id AND ${alias}.target_session_id!=${noTarget}`;
