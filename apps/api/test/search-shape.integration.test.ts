@@ -475,8 +475,11 @@ it.each([
 
     // A batch that meets the limit is read again with fewer sessions, to the same end.
     failNext = [failure(), null, failure(), failure()];
+    givenMs = [];
     const smaller = await failingSearch.execute(admin, input);
     expect(failNext).toEqual([]);
+    // The batches grow again after it: at the size that worked there would be hundreds.
+    expect(givenMs.length).toBeLessThan(20);
     expect(smaller.result.partial).toBeNull();
     expect(smaller.result.total).toEqual(complete.result.total);
 

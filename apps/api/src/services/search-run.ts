@@ -176,7 +176,8 @@ async function insideLimits<T>(read: () => Promise<T>): Promise<T | null> {
 /**
  * One scan of the picked sessions, newest first and a batch at a time, until the read's
  * budget is nearly spent (§7.5). A batch that meets a limit is tried again with fewer
- * sessions; null when no batch finished.
+ * sessions, and the next ones grow again, so a few long sessions do not slow the rest; null
+ * when no batch finished.
  */
 async function inBatches<Scan extends TextScan | ListScan>(
   client: TraceReadClient,
@@ -188,7 +189,6 @@ async function inBatches<Scan extends TextScan | ListScan>(
   const pages: Found[] = [];
   let covered = 0;
   let size = FIRST_BATCH;
-  let largest = LARGEST_BATCH;
   while (covered < sessions.length && batchTimeLeft(client) > 0) {
     const end = batchEnd(sessions, covered, size);
     const ids = sessions
@@ -200,13 +200,13 @@ async function inBatches<Scan extends TextScan | ListScan>(
     if (!page) {
       // Long messages can fill the reader's memory in a few sessions, so fewer are tried.
       if (ids.length === 1) break;
-      largest = size = Math.ceil(ids.length / 5);
+      size = Math.ceil(ids.length / 5);
       continue;
     }
     const part = sameRow(sessions, covered - 1, covered) ? pages.pop() : null;
     pages.push(part ? joinParts(part, page) : page);
     covered = end;
-    size = Math.min(size * 2, largest);
+    size = Math.min(size * 2, LARGEST_BATCH);
   }
   const coverage = coverageOf(sessions.slice(0, covered));
   return (

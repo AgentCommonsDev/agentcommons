@@ -54,7 +54,8 @@ session, which left these gaps:
    written. `until` leaves out none: a copied or resumed session can hold messages older than
    its start, so sessions that started later are only read last, and the search is complete
    when they too were read. A batch that meets a limit is read again with a fifth of the
-   sessions, down to one. A piece of work larger than a batch is read in parts whose results
+   sessions, down to one. The next ones double again,
+   so a few long sessions do not slow the rest. A piece of work larger than a batch is read in parts whose results
    are joined into its one row. It is the
    same read as the first attempt, under one 6.5 second budget: at most 3.5 seconds go to the
    whole search and one second is kept for the rows. A later page has to cover everything, so
