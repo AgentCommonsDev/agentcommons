@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   ClickHouseError,
   createTraceClient,
@@ -219,4 +220,88 @@ it("settles some reads in every flush and drains the outbox when every attributi
     expect(unattributed.filter((message) => message.includes(id))).toHaveLength(
       1,
     );
+});
+
+// @req R-AUD-07
+it("settles a read in a flush whose queries alone outlast its time budget", async () => {
+  const ids = await queueReads(100);
+  let elapsed = 0;
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + elapsed);
+  const projection = projectionWith(
+    failingReaders((batch) => {
+      // The publication fence and the query together: the budget ends before a single read.
+      elapsed += 8_000;
+      if (batch && batch.length > 1) throw limitError("159");
+    }),
+  );
+  expect(await projection.flush()).toBe(1);
+  expect(await queued()).toBe(99);
+  await drainTraceAudit(projectionWith(db.traceReaders));
+  expect(await idsIn("session_reads", ids)).toEqual(new Set(ids));
+});
+
+// @req R-AUD-07
+it("stores no attribution of a flush that fails on a later page", async () => {
+  const ids = await queueReads(150);
+  let attributions = 0;
+  const projection = projectionWith(
+    failingReaders((batch) => {
+      if (batch && ++attributions === 2) throw new Error("socket hang up");
+    }),
+  );
+  await expect(projection.flush()).rejects.toMatchObject({ audited: true });
+  expect(attributions).toBe(2);
+  expect(await idsIn("session_reads", ids)).toEqual(new Set());
+  await drainTraceAudit(projectionWith(db.traceReaders));
+  expect(await idsIn("session_reads", ids)).toEqual(new Set(ids));
+});
+
+const namedSchema = z.object({
+  unattributed: z.object({ READ_MEMORY_LIMIT: z.array(z.uuid()) }),
+});
+/** The reads each audit row of `action` written since `since` names as unattributed. */
+async function named(action: string, since: Date): Promise<string[][]> {
+  const rows = await db.prisma.auditEvent.findMany({
+    where: { action, ts: { gte: since } },
+    orderBy: { id: "asc" },
+  });
+  return rows.flatMap((row) => {
+    const detail = namedSchema.safeParse(row.detail);
+    return detail.success ? [detail.data.unattributed.READ_MEMORY_LIMIT] : [];
+  });
+}
+
+// @req R-AUD-07
+it("names every unattributed read in audit rows that hold them all, in a flush and in the backfill", async () => {
+  const since = new Date();
+  const ids = await queueReads(230);
+  const errors: string[] = [];
+  const projection = projectionWith(
+    failingReaders((batch) => {
+      if (batch) throw limitError("241");
+    }),
+    (error) => errors.push(error.message),
+  );
+  await projection.drain(Infinity);
+  expect(await queued()).toBe(0);
+  const flushed = await named("audit.projection", since);
+  expect(flushed.map((page) => page.length)).toEqual([100, 100, 30]);
+  expect(new Set(flushed.flat())).toEqual(new Set(ids));
+  expect(errors).toHaveLength(3);
+
+  await projection.backfill();
+  const history = await named("audit.projection.backfill", since);
+  expect(Math.max(...history.map((page) => page.length))).toBe(100);
+  const failed = new Set(history.flat());
+  for (const id of ids) expect(failed).toContain(id);
+  const last = await db.prisma.auditEvent.findFirstOrThrow({
+    where: { action: "audit.projection.backfill" },
+    orderBy: { id: "desc" },
+  });
+  expect(last.detail).toEqual({
+    organizations: expect.any(Number) as number,
+    attributed: 0,
+    unattributed_reads: failed.size,
+  });
 });

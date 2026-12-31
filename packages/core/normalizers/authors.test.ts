@@ -333,6 +333,35 @@ describe("saved titles and pull requests (ADR 0114)", () => {
     expect(
       claudeCode.sessionDelta(transcript([user("Hi", human)])).pullRequests,
     ).toBeUndefined();
+    const malformed = [
+      "https://github.com/acme/pull/123",
+      "https://github.com/acme/api/pull/0",
+      "https://github.com/acme/api/pull/007",
+      "https://github.com/acme/api/pull/12345678901",
+    ];
+    expect(
+      claudeCode.sessionDelta(
+        transcript([
+          ...malformed.map((prUrl) => link({ prUrl })),
+          link({ prNumber: 0, prRepository: "acme/api" }),
+          link({ prNumber: 12345678901, prRepository: "acme/api" }),
+        ]),
+      ).pullRequests,
+    ).toBeUndefined();
+  });
+
+  // @req R-ING-23
+  it("reads a long malformed pull request link in linear time", () => {
+    const started = performance.now();
+    for (const path of ["/pull/1".repeat(100_000), "/".repeat(500_000)])
+      expect(
+        claudeCode.sessionDelta(
+          transcript([
+            { type: "pr-link", prUrl: `https://github.com/acme${path}x` },
+          ]),
+        ).pullRequests,
+      ).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   // @req R-RED-01 @req R-ING-23

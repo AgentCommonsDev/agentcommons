@@ -821,16 +821,21 @@ A published, unpurged session is stale when it is behind the version or when
 `projected_revision` is not its published revision: an older server published it since, or
 its corpus copy failed or was cut off. Maintenance (at start and every ten minutes) looks
 for one stale session and enqueues the job `trace-rebuild` when there is one. The job takes
-the stale sessions, the most recently active first and one at a time. For each it queues
+the stale sessions one at a time, the most recently active first and those tried before
+last. A pi session that has never displayed the branch it names is not stale. For each it queues
 an outbox row of kind `reproject`, which carries no records, and publishes it like an
 upload: same lease, same fence, a new revision in the same generation. It rests as long as
 each session took, ends after nine minutes, and has its own queue, so uploads keep their
 worker. A session with a pending upload is published with it, and an upload brings its own
 session up to date. The control row is the checkpoint: after a crash the next job starts
-from what is still stale, and a queued revision is finished by it or by outbox recovery. A
+from what is still stale, and a queued revision is finished by it or by outbox recovery. A publication deletes
+any `reproject` row at or below its revision, and recovery ignores outbox rows at or below
+the published one: an older server publishes past a row of a kind it does not know. A
 session that fails is reported and left for the next job. A rebuild writes only the rows whose content changed, applies no redaction
-policy, creates no redaction run, and keeps the session's vectors when no message text
-changed. It is audited as `trace.publish` with `rebuild: true`.
+policy to the records, creates no redaction run, and keeps the session's vectors when no message text
+changed. It is audited as `trace.publish` with `rebuild: true`. Every publication redacts the
+assembled `pull_requests` references with the current policies, because a policy can match
+a reference and none of the fields it is made from.
 
 ### 5.4 Normalization
 
@@ -3331,10 +3336,12 @@ events at a time through the same relation. Among equally near sessions the lowe
 credited. An attribution query that hits a reader limit (§7.5) is split, down to single
 reads. A single read that still hits it is projected without attribution, named with the
 limit in the `audit.projection` audit detail and reported to the server log; the rest of the
-batch goes on. Any other failure, or a database that no longer answers a trivial read,
-retries the whole batch. A flush stops starting attribution queries after 15 seconds and
-leaves the reads it did not reach queued; its transaction allows 45, enough for the last
-query and the trivial read each to take the longest a read can.
+batch goes on, up to 100 such reads in a flush. The backfill names them in an audit row per
+page. Any other failure, or a database that no longer answers a trivial read, retries the
+whole batch, of which no attribution was stored. A flush starts attribution queries for 15
+seconds, and after that until one read is settled, and leaves the reads it did not reach
+queued; its transaction allows 54, enough for a page, a tenth of it, a single read and the
+trivial read each to take the longest a read can.
 Native row policies on the table require the caller's organization, audit retention, and a
 published, unpurged, caller-visible source and target, so both reading and read sessions
 must be caller-visible and nonpurged. Only

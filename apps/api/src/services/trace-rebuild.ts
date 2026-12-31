@@ -13,9 +13,17 @@ import {
 /**
  * A published session the current rules have not written completely (ADR 0114): older rules
  * wrote it, a server without them published it since, or its search corpus copy did not finish.
+ * A session that names a branch and has never displayed one still waits for the upload that
+ * brings it: it has no rows to label, and that upload labels them.
  */
 const STALE = Prisma.sql`published_revision>0 AND purged_at IS NULL
-  AND (projection_version<${PROJECTION_VERSION} OR projected_revision<>published_revision)`;
+  AND (projection_version<${PROJECTION_VERSION} OR projected_revision<>published_revision)
+  AND (normalizer_context->'activeLeafId' IS NULL OR projected_context->'activeLeafId' IS NOT NULL)`;
+/**
+ * A stale session these rules may have tried already: its publication failed, or it was
+ * published and is stale all the same.
+ */
+const TRIED = Prisma.sql`(projection_state='failed' OR projection_version>=${PROJECTION_VERSION})`;
 /** Sessions read from control per query. */
 const REBUILD_PAGE = 100;
 /**
@@ -52,8 +60,8 @@ export class TraceRebuildService {
   }
 
   /**
-   * Rebuilds stale sessions one at a time, the most recently active first, until none is
-   * left, the budget ends or `signal` aborts. It rests after each session for as long as
+   * Rebuilds stale sessions one at a time until none is left, the budget ends or `signal`
+   * aborts. It rests after each session for as long as
    * that session took, so it uses at most half of one worker. A session that fails is
    * reported, left for a later run and does not stop the others.
    */
@@ -86,7 +94,11 @@ export class TraceRebuildService {
     }
   }
 
-  /** The most recently active stale sessions, without those in `except`. */
+  /**
+   * Stale sessions without those in `except`: the most recently active first, then those
+   * tried before, the longest ago first, so sessions that keep failing cannot use up every
+   * run before the others are reached.
+   */
   private stale(
     except: readonly string[],
     limit: number,
@@ -94,7 +106,8 @@ export class TraceRebuildService {
     return this.dependencies.prisma.$queryRaw<SessionKey[]>`
       SELECT organization_id AS "organizationId",id AS "sessionId" FROM trace_session_control
       WHERE ${STALE} AND NOT id=ANY(${[...except]}::uuid[])
-      ORDER BY last_activity_at DESC,id LIMIT ${limit}`;
+      ORDER BY ${TRIED},CASE WHEN ${TRIED} THEN projection_attempt_at END NULLS FIRST,
+        last_activity_at DESC,id LIMIT ${limit}`;
   }
 
   /**
