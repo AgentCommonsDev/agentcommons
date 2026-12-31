@@ -1,19 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatGet,
+  agentListOutput,
+  agentSearchOutput,
+  formatCompactJson,
   formatMessage,
   formatSearch,
   formatSessionHeader,
   formatSql,
   searchNextStep,
+  hitKey,
+  type AgentListing,
+  type AgentSearchDetails,
 } from "./index.js";
 import {
   messageSchema,
   type GetOutput,
-  type Message,
   type SessionHeader,
 } from "../schemas/get.js";
-import { searchOutputSchema, type SearchOutput } from "../schemas/search.js";
+import {
+  agentSearchOutputSchema,
+  type AgentSearchOutput,
+  searchOutputSchema,
+  type SearchOutput,
+} from "../schemas/search.js";
 import type { SqlOutput } from "../schemas/sql.js";
 
 const sessionId = "0192a3f0-7c1e-7d1a-9b0e-3f2a1c9d4e55";
@@ -110,18 +119,22 @@ const search: SearchOutput = {
       user_email: header.user_email,
       by_teammate: false,
       started_at: timestamp,
+      last_activity_at: "2026-08-03T18:00:00Z",
+      message_count: 40,
+      hits: 7,
       truncated_fields: [],
       messages: [
         {
           seq: 2,
           role: "TOOL_RESULT",
           kind: "TOOL_RESULT",
+          timestamp: "2026-08-02T09:30:00Z",
           tool_name: "Bash",
           tool_use_id: "call-1",
           content: "FAILED retry.test.ts",
           hit: true,
           truncated: true,
-          content_range: { start: 4096, end: 4396, total: 13745 },
+          content_range: { start: 4096, end: 4396, total: 40000 },
           truncated_fields: [],
         },
       ],
@@ -133,6 +146,272 @@ const search: SearchOutput = {
   partial: null,
   next: null,
 };
+// @req R-MCP-16
+describe("the search result an agent reads", () => {
+  const [block] = search.blocks;
+  if (!block) throw new Error("The search fixture has no block.");
+  const [hit] = block.messages;
+  if (!hit) throw new Error("The search fixture has no message.");
+  const details: AgentSearchDetails = {
+    coverage: null,
+    notByPerson: { left_out: 0, unknown: 0 },
+    activeHere: [],
+    authors: new Map(),
+    copies: new Map(),
+  };
+  const read = (output: AgentSearchOutput) => {
+    const { text, structuredContent } = formatCompactJson(output);
+    // Every client reads the same JSON, whichever form it shows its model.
+    expect(JSON.parse(text)).toEqual(structuredContent);
+    return agentSearchOutputSchema.parse(structuredContent);
+  };
+  const agent = (
+    result: SearchOutput,
+    {
+      namedSessions = false,
+      ...more
+    }: Partial<AgentSearchDetails> & {
+      namedSessions?: boolean;
+    } = {},
+  ) =>
+    read(
+      agentSearchOutput(
+        result,
+        { ...details, ...more },
+        { publicUrl: "https://commons.example", namedSessions },
+      ),
+    );
+
+  it("is one row per session with its best match and nothing empty", () => {
+    expect(agent(search)).toEqual({
+      complete: true,
+      total_sessions: 4,
+      note: "Times are UTC.",
+      link: "https://commons.example/app/sessions/{session_id}#{seq}",
+      results: [
+        {
+          title: header.title,
+          user_email: header.user_email,
+          active: "2026-08-01 to 2026-08-03",
+          message_count: 40,
+          branch: "main",
+          match: {
+            seq: 2,
+            at: "2026-08-02 09:30",
+            role: "TOOL_RESULT",
+            tool_name: "Bash",
+            excerpt: "…FAILED retry.test.ts…",
+            // get returns this 13,745-byte message in parts, so the row says where to start.
+            offset: 4096,
+          },
+          session_id: sessionId,
+        },
+      ],
+      cursor: "next-search-page",
+    });
+    const [bare] = agent({
+      ...search,
+      cursor: null,
+      blocks: [
+        {
+          ...block,
+          title: null,
+          branch: null,
+          root_session_id: nestedSessionId,
+          last_activity_at: "2026-07-31T23:59:58Z",
+          messages: [
+            {
+              ...hit,
+              timestamp: null,
+              tool_name: null,
+              truncated: false,
+              content_range: null,
+            },
+          ],
+        },
+      ],
+    }).results;
+    expect(bare).toEqual({
+      title: "Untitled session",
+      user_email: header.user_email,
+      active: "2026-08-01",
+      message_count: 40,
+      match: { seq: 2, role: "TOOL_RESULT", excerpt: "FAILED retry.test.ts" },
+      session_id: sessionId,
+      root_session_id: nestedSessionId,
+    });
+  });
+
+  it("lists every match of the page in reading order when the call named the sessions", () => {
+    const result = agent(
+      {
+        ...search,
+        blocks: [
+          { ...block, messages: [{ ...hit, seq: 30 }] },
+          {
+            ...block,
+            messages: [
+              { ...hit, seq: 4 },
+              { ...hit, seq: 5, hit: false },
+            ],
+          },
+        ],
+      },
+      { namedSessions: true },
+    );
+    expect(result.results).toEqual([
+      expect.objectContaining({
+        session_id: sessionId,
+        total_matches: 7,
+        matches: [
+          expect.objectContaining({ seq: 4 }),
+          expect.objectContaining({ seq: 30 }),
+        ],
+      }),
+    ]);
+  });
+
+  // @req R-SRCH-28
+  it("says first that a search did not finish, what it covered, and gives no total", () => {
+    const partial = {
+      ...search,
+      cursor: null,
+      partial: { sessions_searched: 350 },
+    };
+    const coverage = {
+      searched: 350,
+      sessions: 4100,
+      newest: "2026-08-20T10:00:00Z",
+      oldest: "2026-08-12T10:00:00Z",
+    };
+    const found = agent(partial, { coverage });
+    expect(Object.keys(found)[0]).toBe("complete");
+    expect(found.complete).toBe(false);
+    expect(found).not.toHaveProperty("total_sessions");
+    expect(found.note).toContain(
+      "covered 350 of the 4100 sessions that may match, last active 2026-08-12 to 2026-08-20",
+    );
+    expect(found.note).toContain("More matches may exist");
+    expect(agent({ ...partial, blocks: [] }, { coverage }).note).toContain(
+      "does not mean nothing exists",
+    );
+  });
+
+  // @req R-SRCH-26 @req R-SRCH-29 @req R-SRCH-31
+  it("names who wrote a USER match, merged copies, what PERSON left out and other active sessions", () => {
+    const found = agent(
+      {
+        ...search,
+        blocks: [{ ...block, messages: [{ ...hit, role: "USER" }] }],
+      },
+      {
+        authors: new Map([[hitKey(sessionId, hit.seq), "SUMMARY"]]),
+        copies: new Map([[sessionId, 2]]),
+        notByPerson: { left_out: 6, unknown: 1 },
+        activeHere: [{ title: null, session_id: nestedSessionId }],
+      },
+    );
+    expect(found.results).toEqual([
+      expect.objectContaining({
+        copies_hidden: 2,
+        match: expect.objectContaining({
+          role: "USER",
+          author: "SUMMARY",
+        }) as unknown,
+      }),
+    ]);
+    expect(found.hidden).toEqual({ messages_not_by_person: 6 });
+    expect(found.note).toContain("1 of them have no recorded author");
+    expect(found.active_on_this_machine).toEqual([
+      { title: "Untitled session", session_id: nestedSessionId },
+    ]);
+  });
+
+  // @req R-SRCH-30
+  it("lists sessions with the times and counts of the messages asked for", () => {
+    const listed = {
+      title: "Retry work",
+      user_email: header.user_email,
+      first: "2026-08-02T00:05:10Z",
+      last: "2026-08-02T04:52:59Z",
+      started_at: "2026-08-01T22:00:00Z",
+      message_count: 12,
+      branch: null,
+      session_id: sessionId,
+      root_session_id: sessionId,
+      copies: 0,
+    };
+    const listing: AgentListing = {
+      ...details,
+      sessions: [
+        listed,
+        { ...listed, last: "2026-08-03T01:00:00Z", started_at: listed.first },
+        { ...listed, last: listed.first, copies: 1 },
+      ],
+      total: 3,
+      hidden: { subagent_runs: 5, empty_sessions: 0 },
+      newestRuns: null,
+      next: null,
+      cursor: "next",
+    };
+    const options = { publicUrl: "https://commons.example" };
+    const output = read(agentListOutput(listing, options));
+    expect(output).toMatchObject({
+      complete: true,
+      total_sessions: 3,
+      hidden: { subagent_runs: 5 },
+      link: "https://commons.example/app/sessions/{session_id}",
+      cursor: "next",
+    });
+    expect(output.results).toEqual([
+      {
+        title: "Retry work",
+        user_email: header.user_email,
+        active: "2026-08-02 00:05 to 04:52",
+        started: "2026-08-01",
+        message_count: 12,
+        session_id: sessionId,
+      },
+      expect.objectContaining({
+        active: "2026-08-02 00:05 to 2026-08-03 01:00",
+      }),
+      expect.objectContaining({ active: "2026-08-02 00:05", copies_hidden: 1 }),
+    ]);
+    expect(output.results[1]).not.toHaveProperty("started");
+    expect(output.hidden).not.toHaveProperty("empty_sessions");
+    expect(output.note).toContain("include_subagents: true");
+    expect(
+      agentListOutput(
+        { ...listing, hidden: { subagent_runs: 0, empty_sessions: 0 } },
+        options,
+      ).note,
+    ).not.toContain("include_subagents");
+    expect(
+      agentListOutput({ ...listing, sessions: [], total: 0 }, options).note,
+    ).toBe(
+      "Every session the filters match is hidden. include_subagents: true lists subagent runs.",
+    );
+  });
+
+  it("carries the next step of a miss and suggests narrowing a broad search", () => {
+    const missed = agent({
+      ...search,
+      blocks: [],
+      cursor: null,
+      total: { sessions: 0, hits: 0 },
+      next: "Try a synonym.",
+    });
+    expect(missed).toEqual({
+      complete: true,
+      total_sessions: 0,
+      note: "Try a synonym.",
+      results: [],
+    });
+    expect(
+      agent({ ...search, total: { sessions: 501, hits: 900 } }).note,
+    ).toContain("add user_email or since to narrow");
+  });
+});
 describe("shared text and structured formatters", () => {
   it("formats search blocks with exact session/sequence identities, hit markers, and continuation", () => {
     const formatted = formatSearch(search);
@@ -140,7 +419,7 @@ describe("shared text and structured formatters", () => {
     expect(formatted.text).toContain(`session_id: ${sessionId}`);
     // @req R-SRCH-15: an excerpt names its byte range and marks both cut ends inline.
     expect(formatted.text).toContain(
-      "seq 2 TOOL_RESULT TOOL_RESULT tool_name=Bash tool_use_id=call-1 [hit] [truncated 4096-4396 of 13745]\n…FAILED retry.test.ts…",
+      "seq 2 TOOL_RESULT TOOL_RESULT tool_name=Bash tool_use_id=call-1 [hit] [truncated 4096-4396 of 40000]\n…FAILED retry.test.ts…",
     );
     const block0 = search.blocks[0];
     const message0 = block0?.messages[0];
@@ -262,45 +541,37 @@ describe("shared text and structured formatters", () => {
     expect(none).not.toContain("from teammates");
   });
   // @req R-GET-03 @req R-GET-06
-  it("includes every header fact an agent uses, nullable usage, thinking, and message continuation", () => {
-    const formatted = formatGet(get);
-    expect(formatted.structuredContent).toEqual(get);
+  it("copies every header fact a reader uses, nullable usage, thinking, and message continuation", () => {
+    const [message] = get.messages;
+    if (!message) throw new Error("The fixture has no message.");
+    const headerText = formatSessionHeader(header);
     for (const key of Object.keys(header))
       if (
         key === "organization_id" ||
         key === "installation_id" ||
         key === "by_teammate"
       )
-        expect(formatted.text).not.toContain(`${key}:`);
-      else expect(formatted.text).toContain(`${key}:`);
-    expect(formatted.text).toContain("input_tokens: 9007199254740993");
-    expect(formatted.text).toContain("reuse_count: 2");
-    expect(formatted.text).toContain("agentcommons_search_calls: 3");
-    expect(formatted.text).toContain("reuses_made: 1");
-    expect(formatted.text).toContain("output_tokens: null");
-    expect(formatted.text).toContain("seq 2 ASSISTANT THINKING");
-    expect(formatted.text).toContain('content_cursor: {"seq":2,"offset":4096}');
-    expect(formatted.text).toContain('next: {"seq":2,"offset":4096}');
+        expect(headerText).not.toContain(`${key}:`);
+      else expect(headerText).toContain(`${key}:`);
+    expect(headerText).toContain("input_tokens: 9007199254740993");
+    expect(headerText).toContain("output_tokens: null");
+    expect(headerText).toContain("reuse_count: 2");
+    expect(headerText).toContain("agentcommons_search_calls: 3");
+    expect(headerText).toContain("reuses_made: 1");
+    const text = formatMessage(message);
+    expect(text).toContain("seq 2 ASSISTANT THINKING");
+    expect(text).toContain('content_cursor: {"seq":2,"offset":4096}');
     // Record and batch ids stay in the JSON; a message without recorded usage has no
-    // token line; a continuation page carries one header line, not the full header.
-    expect(formatted.text).not.toContain("raw_record_id");
-    expect(formatted.text).not.toContain("ingest_batch_id");
-    expect(formatted.text).toContain(
-      `message_id: ${get.messages[0]?.message_id ?? ""}`,
-    );
+    // token line.
+    expect(text).not.toContain("raw_record_id");
+    expect(text).not.toContain("ingest_batch_id");
+    expect(text).toContain(`message_id: ${message.message_id}`);
     const quiet = formatMessage({
-      ...(get.messages[0] as Message),
+      ...message,
       input_tokens: null,
       output_tokens: null,
     });
     expect(quiet).not.toContain("input_tokens");
-    const continued = formatGet(get, { continuation: true }).text;
-    expect(continued.startsWith(`session ${header.session_id} | title:`)).toBe(
-      true,
-    );
-    expect(continued).toContain("| continued");
-    expect(continued).not.toContain("repo_url:");
-    expect(continued).toContain("seq 2 ASSISTANT THINKING");
   });
   // @req R-GET-03
   it("names child sessions so agents can follow subagent runs", () => {
@@ -326,7 +597,7 @@ describe("shared text and structured formatters", () => {
         },
       ],
     };
-    const text = formatGet({ ...get, header: withChildren }).text;
+    const text = formatSessionHeader(withChildren);
     expect(text).toContain("subagent_runs: 3 child sessions");
     expect(text).toContain(
       `${childId} SUBAGENT agent_type=Explore spawned_by=redacted-${"a".repeat(64)}`,
@@ -334,7 +605,7 @@ describe("shared text and structured formatters", () => {
     expect(text).toContain(`${sessionId} FORK`);
     expect(text).not.toContain(`${sessionId} FORK spawned_by`);
     expect(text).toContain("truncated");
-    expect(formatGet(get).text).not.toContain("subagent_runs");
+    expect(formatSessionHeader(header)).not.toContain("subagent_runs");
   });
   // @req R-GET-08
   it("marks a teammate-authored session's author in the header", () => {
@@ -409,7 +680,10 @@ describe("search next step", () => {
     );
     expect(both).toContain("2 rarest words");
     expect(both).toContain("Then check them");
-    const bare = searchNextStep({ query: "blog" }, 0);
+    const bare = searchNextStep(
+      { query: "blog", filters: { role: undefined } },
+      0,
+    );
     expect(bare).toContain("synonym");
     expect(bare).toContain("FROM sessions ORDER BY started_at DESC LIMIT 20");
     expect(

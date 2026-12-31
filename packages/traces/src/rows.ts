@@ -41,17 +41,23 @@ const columnKinds: ReadonlyArray<{
   { matches: (type) => type === "Float32", schema: z.number(), empty: 0 },
 ];
 const textKind = { schema: z.string(), empty: "" };
+/** `LowCardinality` is a storage encoding: the values are those of the type it wraps. */
+function valueType(type: string): string {
+  return type.startsWith("LowCardinality(") ? type.slice(15, -1) : type;
+}
 function columnKind(type: string) {
   return columnKinds.find((kind) => kind.matches(type)) ?? textKind;
 }
-function columnSchema(type: string): z.ZodType {
+function columnSchema(columnType: string): z.ZodType {
+  const type = valueType(columnType);
   if (type.startsWith("Nullable("))
     return columnSchema(type.slice(9, -1)).nullable();
   if (type.startsWith("Array("))
     return z.array(columnSchema(type.slice(6, -1)));
   return columnKind(type).schema;
 }
-function emptyColumn(type: string): unknown {
+function emptyColumn(columnType: string): unknown {
+  const type = valueType(columnType);
   if (type.startsWith("Nullable(")) return null;
   if (type.startsWith("Array(")) return [];
   return columnKind(type).empty;

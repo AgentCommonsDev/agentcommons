@@ -31,6 +31,7 @@ describe("session relations read control once per query and scan each base table
       "sessions",
       "messages",
       "message_payloads",
+      "message_previews",
       "message_metadata",
       "reuse_edges",
       "session_reuse",
@@ -64,6 +65,8 @@ describe("session relations read control once per query and scan each base table
     expect(scansOf(sql("messages"), "sessions")).toBe(1);
     expect(scansOf(sql("message_payloads"), "messages")).toBe(1);
     expect(scansOf(sql("message_payloads"), "sessions")).toBe(1);
+    expect(scansOf(sql("message_previews"), "messages")).toBe(1);
+    expect(scansOf(sql("message_previews"), "sessions")).toBe(0);
     expect(scansOf(sql("reuse_edges"), "sessions")).toBe(0);
     expect(scansOf(sql("member_impact"), "sessions")).toBe(1);
     expect(scansOf(sql("session_reuse"), "sessions")).toBe(2);
@@ -87,6 +90,16 @@ describe("session relations read control once per query and scan each base table
       sql("metrics_search_sessions").split("`session_reads` FINAL").length - 1,
     ).toBe(1);
     expect(sql("metrics_search_sessions")).not.toContain("tool_name");
+  });
+  // A view's CTE is read again at every mention, so each relation is named once (ADR 0115).
+  // @req R-AUD-06
+  it("scans the sessions and receipts once to derive active windows and attributions", () => {
+    for (const name of ["metrics_active_windows", "attributed_reads"]) {
+      expect(scansOf(sql(name), "sessions"), name).toBe(1);
+      expect(scansOf(sql(name), "ingest_receipts"), name).toBe(1);
+      expect(sql(name), name).not.toContain("api_ro.");
+      expect(sql(name), name).not.toContain("AS MATERIALIZED");
+    }
   });
   it("composes public views as one query context instead of layering api_ro views", () => {
     for (const name of [

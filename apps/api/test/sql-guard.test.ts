@@ -74,6 +74,7 @@ describe("native read SQL guard", () => {
 });
 
 describe("native query failure codes", () => {
+  const sql = "SELECT 'secret-value' FROM sessions";
   const native = (code: string, type: string) =>
     new ClickHouseError({
       code,
@@ -88,6 +89,14 @@ describe("native query failure codes", () => {
     ["396", "TOO_MANY_ROWS_OR_BYTES", 400, "QUERY_RESULT_LIMIT", "size limit"],
     ["47", "UNKNOWN_IDENTIFIER", 400, "QUERY_INVALID", "schema_columns"],
     ["53", "TYPE_MISMATCH", 400, "QUERY_INVALID", "incompatible value types"],
+    ["130", "CANNOT_READ_ARRAY_FROM_TEXT", 400, "QUERY_INVALID", "has(column"],
+    [
+      "427",
+      "CANNOT_COMPILE_REGEXP",
+      400,
+      "QUERY_INVALID",
+      "regular expression",
+    ],
     ["62", "SYNTAX_ERROR", 400, "QUERY_INVALID", "syntax is invalid"],
     [
       "202",
@@ -101,7 +110,7 @@ describe("native query failure codes", () => {
   ])(
     "maps ClickHouse %s %s to %i %s",
     (code, type, statusCode, expected, hint) => {
-      const failure = queryFailure(native(code, type));
+      const failure = queryFailure(native(code, type), sql);
       expect(failure).toBeInstanceOf(ServiceError);
       expect(failure).toMatchObject({ statusCode, code: expected });
       expect(failure.message).toContain(hint);
@@ -115,10 +124,55 @@ describe("native query failure codes", () => {
         expect(failure.detail).toMatchObject({ retry_after: 5 });
     },
   );
+  // @req R-SQL-07 @req R-SQL-09
+  it("names the unknown column or function from the caller's query, never from the native message", () => {
+    const failure = (code: string, query: string) =>
+      queryFailure(native(code, "UNKNOWN"), query).message;
+    expect(failure("47", "SELECT last_message_at FROM sessions")).toBe(
+      'sessions has no column "last_message_at". Closest: last_activity_at.',
+    );
+    expect(failure("46", "SELECT EXTRACTALL(title, 'a') FROM sessions")).toBe(
+      'The function "EXTRACTALL" is not available. Closest: extractAll.',
+    );
+    // Nothing certain to name: today's sentence, and never the quoted value.
+    for (const query of [
+      'SELECT title FROM sessions WHERE title = "secret-value"',
+      'SELECT title FROM sessions WHERE title = "secret"',
+      "SELECT nowhere.title FROM sessions",
+    ]) {
+      expect(failure("47", query)).toContain(
+        "A column in this query is unavailable. List a view's columns with",
+      );
+      expect(failure("47", query)).not.toContain("secret");
+    }
+  });
+  // @req R-SQL-02 @req R-SQL-09
+  it("names a view or function the guard rejects, without the generic pointer to columns", () => {
+    const rejection = (query: string) => {
+      try {
+        return guardSql(query, embeddingsUnavailable);
+      } catch (error) {
+        if (!(error instanceof ServiceError)) throw error;
+        expect(error.code).toBe("SQL_REJECTED");
+        return error.message;
+      }
+    };
+    expect(rejection("SELECT title FROM session")).toBe(
+      'There is no view "session". Closest: sessions.',
+    );
+    expect(
+      rejection("SELECT regexp_extract(title, 'private') FROM sessions"),
+    ).toBe(
+      'The function "regexp_extract" is not available. Closest: regexpExtract.',
+    );
+    expect(rejection('SELECT "private"(title) FROM sessions')).not.toContain(
+      "private",
+    );
+  });
   // @req R-SQL-07
   it("keeps the cause for the request log and marks unavailable results retryable", () => {
     const unreachable = new Error("connect ECONNREFUSED 127.0.0.1:1");
-    const failure = queryFailure(unreachable);
+    const failure = queryFailure(unreachable, sql);
     expect(failure).toMatchObject({
       statusCode: 503,
       code: "TRACE_QUERY_UNAVAILABLE",
@@ -126,11 +180,11 @@ describe("native query failure codes", () => {
     });
     expect(failure.cause).toBe(unreachable);
     const unclassified = native("49", "LOGICAL_ERROR");
-    expect(queryFailure(unclassified).cause).toBe(unclassified);
+    expect(queryFailure(unclassified, sql).cause).toBe(unclassified);
     const own = new ServiceError(400, "SQL_REJECTED", "rejected", {
       position: 3,
     });
-    expect(queryFailure(own)).toBe(own);
+    expect(queryFailure(own, sql)).toBe(own);
   });
 });
 

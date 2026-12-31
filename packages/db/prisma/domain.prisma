@@ -399,6 +399,10 @@ model TraceSessionControl {
   projectionState            String                @default("queued") @map("projection_state")
   projectionError            String?               @map("projection_error")
   projectionAttemptAt        DateTime?             @map("projection_attempt_at") @db.Timestamptz
+  /// Rules version of the projection that wrote the published revision (ADR 0114).
+  projectionVersion          Int                   @default(0) @map("projection_version")
+  /// Published revision whose rows and search corpus copy that version wrote completely.
+  projectedRevision          BigInt                @default(0) @map("projected_revision")
   redactionEvents            RedactionEvent[]
   rescanTargets              RedactionRunSession[]
   embeddingState             EmbeddingState?

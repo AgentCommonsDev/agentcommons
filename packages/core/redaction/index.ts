@@ -16,6 +16,7 @@ import {
 } from "./preview.js";
 export * from "./structure.js";
 export * from "./context.js";
+export * from "./identity.js";
 export * from "./observations.js";
 export * from "./preview.js";
 

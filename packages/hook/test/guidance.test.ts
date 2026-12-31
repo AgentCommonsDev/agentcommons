@@ -27,12 +27,8 @@ import {
   writeRepositoryGuidance,
 } from "../src/guidance.js";
 import { HARNESSES } from "../src/harnesses.js";
-import {
-  hookContextOutput,
-  promptHint,
-  recallCachePath,
-  recallHintText,
-} from "../src/recall.js";
+import { hookContextOutput, promptHint, startHintText } from "../src/recall.js";
+import { recallIndexPath } from "../src/recall-index.js";
 import { upload } from "../src/upload.js";
 import { SHIM, fixture, wiredConfigHome } from "./fixture.js";
 
@@ -260,15 +256,17 @@ describe("capture leaves repository guidance alone", () => {
       prompt: "continue",
     };
     const path = f.hook(event);
-    expect(promptHint(f.directory, "claude", event, path)).toBeNull();
-    writeAtomic(recallCachePath(f.directory, REPO), {
-      v: 1,
+    expect(promptHint(f.directory, f.config, "claude", event, path)).toBeNull();
+    writeAtomic(recallIndexPath(f.directory, f.config, REPO), {
+      v: 3,
       repoName: REPO,
       sessions: 5,
       fetchedAt: NOW.getTime(),
+      recent: [],
     });
-    expect(promptHint(f.directory, "claude", event, path)).toBe(
-      hookContextOutput("UserPromptSubmit", recallHintText(REPO, 5)),
+    const start = { ...event, hook_event_name: "SessionStart" };
+    expect(promptHint(f.directory, f.config, "claude", start, path)).toBe(
+      hookContextOutput("SessionStart", startHintText(REPO, 5)),
     );
     expect(read(decisionPath)).toBe(before);
   });

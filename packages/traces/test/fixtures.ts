@@ -78,7 +78,11 @@ export class TraceFixtures {
           id: sessionId,
         },
       },
-      data: { acceptedRevision: revision, publishedRevision: revision },
+      data: {
+        acceptedRevision: revision,
+        publishedRevision: revision,
+        projectedRevision: revision,
+      },
     });
     // Advance the published-only search corpus for a published message row, exactly as the
     // projection worker does (ADR 0092), so tests that publish through the fixtures search the
@@ -92,7 +96,7 @@ export class TraceFixtures {
           revision,
           generation: control.redactionGeneration,
         },
-        { rescan: false },
+        { whole: false },
       );
   }
   async update(
@@ -139,6 +143,8 @@ export class TraceFixtures {
         parentToolUseId: options.parentToolUseId ?? null,
         visibility: options.visibility ?? "PUBLIC",
         projectionState: "published",
+        // Rows seeded without raw records have nothing to be rebuilt from (ADR 0114).
+        projectionVersion: 1,
       },
     });
     await this.insert("sessions", id, {

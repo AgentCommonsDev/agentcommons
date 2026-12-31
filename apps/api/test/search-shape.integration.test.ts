@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { ClickHouseError, createTraceClient } from "@agentcommons/traces";
-import type { TraceReaders } from "@agentcommons/traces";
+import type { TraceParameters, TraceReaders } from "@agentcommons/traces";
 import { formatSearch } from "@agentcommons/core/format";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
@@ -137,8 +137,10 @@ let member: ServiceContext;
 let search: SearchService;
 let splitSessionId: string;
 let switchSessionId: string;
-/** The next read fails with the given error before any query; null passes through. */
-let failNext: Error[] = [];
+/** What the next statements that find a page's rows fail with, in order; null lets one run. */
+let failNext: (Error | null)[] = [];
+/** The time each of those statements was given, in milliseconds. */
+let givenMs: number[] = [];
 let failingSearch: SearchService;
 const timeLimit = () =>
   new ClickHouseError({
@@ -373,11 +375,24 @@ beforeAll(async () => {
   const failing = new Proxy(db.traceReaders, {
     get(target, property, receiver): unknown {
       if (property !== "read") return Reflect.get(target, property, receiver);
-      const read: TraceReaders["read"] = (caller, operation) => {
-        const error = failNext.shift();
-        if (error) return Promise.reject(error);
-        return target.read(caller, operation);
-      };
+      const read: TraceReaders["read"] = (caller, operation) =>
+        target.read(caller, (client) =>
+          operation({
+            ...client,
+            query: <Row extends Record<string, unknown>>(
+              sql: string,
+              ...rest: [TraceParameters?, { timeoutMs: number }?]
+            ) => {
+              // Only the statement that finds a page's rows reports totals.
+              const finds = sql.includes("total_rows");
+              if (finds) givenMs.push(rest[1]?.timeoutMs ?? Infinity);
+              const error = finds && failNext.shift();
+              return error
+                ? Promise.reject(error)
+                : client.query<Row>(sql, ...rest);
+            },
+          }),
+        );
       return read;
     },
   });
@@ -420,95 +435,79 @@ it("completes the incident search shape well under the reader time limit as admi
   }
 });
 
-// @req R-SRCH-16 @req R-GET-07
-it("answers a timed-out first page with one bounded attempt over the most recent matching sessions, marked partial, and keeps READ_TIME_LIMIT for cursors and a second failure", async () => {
-  failNext = [timeLimit()];
-  const partial = await failingSearch.execute(admin, {
-    query: QUERY,
-    filters: { repo_name: "repo-3" },
-    limit: 6,
-    context: 1,
+const memoryLimit = () =>
+  new ClickHouseError({
+    code: "241",
+    type: "MEMORY_LIMIT_EXCEEDED",
+    message:
+      "Query memory limit exceeded: would use 259.69 MiB, maximum: 256.00 MiB",
   });
-  expect(failNext).toEqual([]);
-  expect(partial.result.partial).toEqual({
-    sessions_searched: expect.any(Number) as number,
-  });
-  const searched = partial.result.partial?.sessions_searched ?? 0;
-  expect(searched).toBeGreaterThan(0);
-  expect(searched).toBeLessThanOrEqual(50);
-  expect(partial.result.blocks.length).toBeGreaterThan(0);
-  // context 0 on the bounded page: every message shown is a hit.
-  for (const block of partial.result.blocks)
-    for (const message of block.messages) expect(message.hit).toBe(true);
-  expect(partial.result.cursor).toBeNull();
-  const text = formatSearch(partial.result).text.split("\n\n");
-  expect(text[1]).toContain(
-    `Partial result: the full search exceeded the read time or memory limit, so this page covers the ${String(searched)} most recently active sessions`,
-  );
-  // The bounded set is the most recently active matching sessions, so its totals are a
-  // subset of the complete search's.
-  const complete = await search.execute(admin, {
-    query: QUERY,
-    filters: { repo_name: "repo-3" },
-    limit: 6,
-    context: 0,
-  });
-  expect(partial.result.total.sessions).toBeLessThanOrEqual(
-    complete.result.total.sessions,
-  );
-  expect(partial.result.total.hits).toBeLessThanOrEqual(
-    complete.result.total.hits,
-  );
-  // A continuation page is not degraded: the agent already holds a complete first page.
-  const first = await search.execute(admin, { query: QUERY, limit: 2 });
-  expect(first.result.cursor).not.toBeNull();
-  failNext = [timeLimit()];
-  await expect(
-    failingSearch.execute(admin, {
-      query: QUERY,
-      limit: 2,
-      cursor: first.result.cursor,
-    }),
-  ).rejects.toMatchObject({ statusCode: 503, code: "READ_TIME_LIMIT" });
-  // A bounded attempt that also times out is the documented failure.
-  failNext = [timeLimit(), timeLimit()];
-  await expect(
-    failingSearch.execute(admin, { query: QUERY, limit: 2 }),
-  ).rejects.toMatchObject({ statusCode: 503, code: "READ_TIME_LIMIT" });
-  expect(failNext).toEqual([]);
-});
-
-// @req R-SRCH-16
-it("answers a first page that exceeds the read memory limit with the same bounded attempt, and keeps READ_MEMORY_LIMIT for cursors", async () => {
-  const memoryLimit = () =>
-    new ClickHouseError({
-      code: "241",
-      type: "MEMORY_LIMIT_EXCEEDED",
-      message:
-        "Query memory limit exceeded: would use 259.69 MiB, maximum: 256.00 MiB",
+// @req R-SRCH-16 @req R-SRCH-28 @req R-GET-07
+it.each([
+  ["time", timeLimit, "READ_TIME_LIMIT"],
+  ["memory", memoryLimit, "READ_MEMORY_LIMIT"],
+] as const)(
+  "goes on in batches of the newest sessions after a %s limit, says what it covered, and never cuts a continuation short",
+  async (_limit, failure, code) => {
+    const input = { query: QUERY, limit: 6, context: 1 };
+    const complete = await search.execute(admin, input);
+    // Each retry of a batch names a fifth of the sessions, down to one.
+    const untilOne = (size: number): ClickHouseError[] =>
+      size === 1 ? [failure()] : [failure(), ...untilOne(Math.ceil(size / 5))];
+    // Every batch finished: the page is the one a single statement returns.
+    failNext = [failure()];
+    const batched = await failingSearch.execute(admin, input);
+    expect(failNext).toEqual([]);
+    expect(batched.result.partial).toBeNull();
+    expect(batched.result.total).toEqual(complete.result.total);
+    expect(batched.result.blocks).toEqual(complete.result.blocks);
+    // Its cursor names a place in the whole result, whichever way the next page is read.
+    const next = await search.execute(admin, {
+      ...input,
+      cursor: batched.result.cursor,
     });
-  failNext = [memoryLimit()];
-  const partial = await failingSearch.execute(admin, {
-    query: QUERY,
-    filters: { repo_name: "repo-3" },
-    limit: 6,
-    context: 1,
-  });
-  expect(failNext).toEqual([]);
-  expect(partial.result.partial?.sessions_searched).toBeGreaterThan(0);
-  expect(partial.result.blocks.length).toBeGreaterThan(0);
-  expect(partial.result.cursor).toBeNull();
-  const first = await search.execute(admin, { query: QUERY, limit: 2 });
-  failNext = [memoryLimit()];
-  await expect(
-    failingSearch.execute(admin, {
-      query: QUERY,
-      limit: 2,
-      cursor: first.result.cursor,
-    }),
-  ).rejects.toMatchObject({ statusCode: 503, code: "READ_MEMORY_LIMIT" });
-  expect(failNext).toEqual([]);
-});
+    failNext = [failure()];
+    const batchedNext = await failingSearch.execute(admin, {
+      ...input,
+      cursor: complete.result.cursor,
+    });
+    expect(batchedNext.result.blocks).toEqual(next.result.blocks);
+
+    // A batch that meets the limit is read again with fewer sessions, to the same end.
+    failNext = [failure(), null, failure(), failure()];
+    givenMs = [];
+    const smaller = await failingSearch.execute(admin, input);
+    expect(failNext).toEqual([]);
+    // The batches grow again after it: at the size that worked there would be hundreds.
+    expect(givenMs.length).toBeLessThan(20);
+    expect(smaller.result.partial).toBeNull();
+    expect(smaller.result.total).toEqual(complete.result.total);
+
+    // After the first 50 sessions not even one more could be read: the page covers those.
+    failNext = [failure(), null, ...untilOne(100)];
+    const partial = await failingSearch.execute(admin, input);
+    expect(failNext).toEqual([]);
+    expect(partial.result.partial).toEqual({ sessions_searched: 50 });
+    expect(partial.result.cursor).toBeNull();
+    expect(partial.result.blocks.length).toBeGreaterThan(0);
+    expect(partial.result.total.sessions).toBeLessThanOrEqual(50);
+    expect(formatSearch(partial.result).text.split("\n\n")[1]).toContain(
+      "Partial result: the full search exceeded the read time or memory limit, so this page covers the 50 most recently active sessions",
+    );
+
+    // A cursor that cannot be answered in full, and no batch at all, are errors.
+    for (const [failures, cursor] of [
+      [[failure(), null, ...untilOne(100)], complete.result.cursor],
+      [[failure(), ...untilOne(50)], null],
+    ] as const) {
+      failNext = [...failures];
+      await expect(
+        failingSearch.execute(admin, { ...input, cursor }),
+      ).rejects.toMatchObject({ statusCode: 503, code });
+      expect(failNext).toEqual([]);
+    }
+  },
+);
 
 // @req R-SRCH-18
 it("relaxes to session-level matching when the strict token match finds nothing, within the reader limit", async () => {
@@ -561,6 +560,39 @@ it("relaxes to session-level matching when the strict token match finds nothing,
     limit: 6,
   });
   expect(singleMiss.result.total.hits).toBe(0);
+});
+
+// @req R-SRCH-18 @req R-SRCH-28
+it("relaxes a search in batches that found nothing, and stays unfinished when it cannot", async () => {
+  const input = { query: `${SPLIT_A} ${SPLIT_B}`, limit: 6 };
+  failNext = [timeLimit()];
+  const relaxed = await failingSearch.execute(admin, input);
+  expect(relaxed.result.blocks.map((block) => block.session_id)).toEqual([
+    splitSessionId,
+  ]);
+  expect(relaxed.result.partial).toBeNull();
+  // Four batches cover the corpus; none of the looser match then does, at 50, 10, 2 and 1.
+  failNext = [
+    timeLimit(),
+    ...[null, null, null, null],
+    ...[timeLimit(), timeLimit(), timeLimit(), timeLimit()],
+  ];
+  const { result } = await failingSearch.forAgent(admin, input, {
+    publicUrl: "https://commons.example",
+  });
+  expect(failNext).toEqual([]);
+  expect(result).toMatchObject({ complete: false, results: [] });
+  expect(result.note).toContain("no message holds every word");
+});
+
+// @req R-SRCH-28
+it("keeps time for batches on a first page only", async () => {
+  const input = { query: QUERY, limit: 2 };
+  givenMs = [];
+  const first = await failingSearch.execute(admin, input);
+  await failingSearch.execute(admin, { ...input, cursor: first.result.cursor });
+  expect(givenMs[0]).toBeLessThanOrEqual(3500);
+  expect(givenMs[1]).toBeGreaterThan(5000);
 });
 
 // @req R-SRCH-25
@@ -616,4 +648,47 @@ it("finds a session by every branch it worked on, not only its last one", async 
     limit: 10,
   });
   expect(anchor(byCurrent.result.blocks)).toEqual([switchSessionId]);
+});
+
+// @req R-SRCH-07 @req R-MCP-16
+it("gives an agent one row per session and pages through every match of a session it names", async () => {
+  const query = "deployed policies";
+  const ask = async (input: Record<string, unknown>) =>
+    (
+      await search.forAgent(
+        admin,
+        { query, ...input },
+        { publicUrl: "https://commons.example" },
+      )
+    ).result;
+  const input = { filters: { repo_name: "repo-3" }, limit: 6 };
+  const first = await ask(input);
+  const following = await ask({ ...input, cursor: first.cursor });
+  const ids = [...first.results, ...following.results].map(
+    (row) => row.session_id,
+  );
+  expect(ids).toHaveLength(12);
+  expect(new Set(ids).size).toBe(12);
+  const [named] = ids;
+  const seqs: number[] = [];
+  let total: number | undefined;
+  let cursor: string | undefined;
+  do {
+    const page = await ask({
+      filters: { session_id: named },
+      limit: 3,
+      cursor: cursor ?? null,
+    });
+    for (const row of page.results) {
+      if (!("matches" in row))
+        throw new Error("A named session lists matches.");
+      total ??= row.total_matches;
+      expect(row.total_matches).toBe(total);
+      seqs.push(...row.matches.map((match) => match.seq));
+    }
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+  expect(total).toBeGreaterThan(3);
+  expect(seqs).toHaveLength(total ?? 0);
+  expect(new Set(seqs).size).toBe(total);
 });

@@ -7,7 +7,6 @@ import { requireCaller } from "../src/services/context.js";
 import { SearchService } from "../src/services/search.js";
 import { SessionService } from "../src/services/session.js";
 import { CursorCodec } from "../src/services/cursor.js";
-import { formatGet } from "@agentcommons/core/format";
 let db: Awaited<ReturnType<typeof startTraceDatabase>>;
 let org: Awaited<ReturnType<typeof provisionOrganization>>;
 let fixtures: TraceFixtures;
@@ -59,7 +58,6 @@ it("reads a bounded UTF-8 page from eighty large tool outputs without fetching t
     content.slice(0, page.messages[0]?.content.length),
   );
   expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(32768);
-  expect(Buffer.byteLength(formatGet(page).text)).toBeLessThanOrEqual(32768);
   // Each output is bounded to one slice and the page moves on: several messages per
   // page, each with its rest behind content_cursor, and next names the following message.
   expect(page.messages.length).toBeGreaterThan(1);

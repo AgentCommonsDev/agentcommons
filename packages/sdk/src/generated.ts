@@ -3914,7 +3914,7 @@ export interface operations {
               agent_type: string | null;
               /** @description The parent's tool call that spawned this run, when recorded and the parent is visible; null for a root session. */
               parent_tool_use_id: string | null;
-              /** @description Short title derived from the session */
+              /** @description Saved name of the session, else its generated title or first typed prompt */
               title: string | null;
               /**
                * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
@@ -3948,6 +3948,15 @@ export interface operations {
                * @description When the session started (UTC)
                */
               started_at: string;
+              /**
+               * Format: date-time
+               * @description Last captured activity
+               */
+              last_activity_at: string;
+              /** @description Rows in messages for this session */
+              message_count: number;
+              /** @description Matching messages in this session, before the per-session cap and paging */
+              hits: number;
               /** @description Matched messages and their context, in seq order */
               messages: {
                 /** @description Position of the block within the session, ascending */
@@ -3962,6 +3971,8 @@ export interface operations {
                  * @enum {string}
                  */
                 kind: "TEXT" | "THINKING" | "TOOL_USE" | "TOOL_RESULT" | "META";
+                /** @description When the harness recorded the block */
+                timestamp: string | null;
                 /** @description Tool called or answered, for TOOL_USE and TOOL_RESULT */
                 tool_name?: string | null;
                 /** @description Harness id pairing a tool call with its result */
@@ -4334,7 +4345,7 @@ export interface operations {
         roots_only?: boolean;
         /** @description include: every session; exclude: only sessions whose automation is NULL; only: only sessions whose automation is set */
         automated?: "include" | "exclude" | "only";
-        /** @description Recall ranking: order by reuse_count desc then started_at desc (overriding sort and order) and attach up to 3 representative files per session */
+        /** @description Attach user_name, harness_session_id and the files and pull requests of each session, as the install hook's recall index reads them */
         recall?: boolean;
         /** @description true: only sessions whose agent made a search or sql call while active; false: only sessions that made none */
         searched?: boolean;
@@ -4362,7 +4373,7 @@ export interface operations {
               session_id: string;
               /** @description Owning organization (already scoped) */
               organization_id: string;
-              /** @description Short title derived from the session */
+              /** @description Saved name of the session, else its generated title or first typed prompt */
               title: string | null;
               /**
                * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
@@ -4474,7 +4485,7 @@ export interface operations {
                  * @description Related session; pass to get
                  */
                 session_id: string;
-                /** @description Short title derived from the session */
+                /** @description Saved name of the session, else its generated title or first typed prompt */
                 title: string | null;
                 /** @description SUBAGENT, FORK or SPAWNED */
                 parent_relation: ("SUBAGENT" | "FORK" | "SPAWNED") | null;
@@ -4490,7 +4501,7 @@ export interface operations {
                  * @description Related session; pass to get
                  */
                 session_id: string;
-                /** @description Short title derived from the session */
+                /** @description Saved name of the session, else its generated title or first typed prompt */
                 title: string | null;
                 /** @description SUBAGENT, FORK or SPAWNED */
                 parent_relation: ("SUBAGENT" | "FORK" | "SPAWNED") | null;
@@ -4516,8 +4527,14 @@ export interface operations {
               duration_seconds: number | null;
               /** Format: date-time */
               last_activity_at: string;
-              /** @description Up to 3 representative file paths this session touched; present only in recall mode */
+              /** @description Display name of that member; present only in recall mode */
+              user_name?: string;
+              /** @description Session id assigned by the harness; present only in recall mode */
+              harness_session_id?: string;
+              /** @description Up to 40 repository-relative paths this session touched, changed files first; present only in recall mode */
               files?: string[];
+              /** @description Up to 50 pull requests linked in the session as org/repo#number, latest last; present only in recall mode */
+              pull_requests?: string[];
             }[];
             /** @default null */
             cursor: string | null;
@@ -4590,7 +4607,7 @@ export interface operations {
               session_id: string;
               /** @description Owning organization (already scoped) */
               organization_id: string;
-              /** @description Short title derived from the session */
+              /** @description Saved name of the session, else its generated title or first typed prompt */
               title: string | null;
               /**
                * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
@@ -4702,7 +4719,7 @@ export interface operations {
                  * @description Related session; pass to get
                  */
                 session_id: string;
-                /** @description Short title derived from the session */
+                /** @description Saved name of the session, else its generated title or first typed prompt */
                 title: string | null;
                 /** @description SUBAGENT, FORK or SPAWNED */
                 parent_relation: ("SUBAGENT" | "FORK" | "SPAWNED") | null;
@@ -4718,7 +4735,7 @@ export interface operations {
                  * @description Related session; pass to get
                  */
                 session_id: string;
-                /** @description Short title derived from the session */
+                /** @description Saved name of the session, else its generated title or first typed prompt */
                 title: string | null;
                 /** @description SUBAGENT, FORK or SPAWNED */
                 parent_relation: ("SUBAGENT" | "FORK" | "SPAWNED") | null;
@@ -4822,7 +4839,7 @@ export interface operations {
               session_id: string;
               /** @description Owning organization (already scoped) */
               organization_id: string;
-              /** @description Short title derived from the session */
+              /** @description Saved name of the session, else its generated title or first typed prompt */
               title: string | null;
               /**
                * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE
@@ -4934,7 +4951,7 @@ export interface operations {
                  * @description Related session; pass to get
                  */
                 session_id: string;
-                /** @description Short title derived from the session */
+                /** @description Saved name of the session, else its generated title or first typed prompt */
                 title: string | null;
                 /** @description SUBAGENT, FORK or SPAWNED */
                 parent_relation: ("SUBAGENT" | "FORK" | "SPAWNED") | null;
@@ -4950,7 +4967,7 @@ export interface operations {
                  * @description Related session; pass to get
                  */
                 session_id: string;
-                /** @description Short title derived from the session */
+                /** @description Saved name of the session, else its generated title or first typed prompt */
                 title: string | null;
                 /** @description SUBAGENT, FORK or SPAWNED */
                 parent_relation: ("SUBAGENT" | "FORK" | "SPAWNED") | null;
@@ -5180,7 +5197,7 @@ export interface operations {
                * @description Primary key; every other view joins on it
                */
               session_id: string;
-              /** @description Short title derived from the session */
+              /** @description Saved name of the session, else its generated title or first typed prompt */
               title: string | null;
               /**
                * @description Agent product: CLAUDE_CODE, CODEX, GEMINI_CLI, PI, ANTIGRAVITY or OPENCODE

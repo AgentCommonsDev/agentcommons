@@ -227,6 +227,7 @@ export async function createApp(options: {
   registerMcpRoutes(
     app,
     new McpService(services, features, {
+      publicUrl: env.PUBLIC_URL,
       handshakeWindowMs: env.MCP_HANDSHAKE_WINDOW_SECONDS * 1000,
     }),
     limit,

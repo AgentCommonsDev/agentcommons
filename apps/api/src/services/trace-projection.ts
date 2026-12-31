@@ -17,6 +17,7 @@ import {
   projectToolPolicyViolations,
   type ProjectedViolation,
 } from "./tool-policy.js";
+import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { v7 as uuidv7 } from "uuid";
 import type { z } from "zod";
@@ -39,6 +40,7 @@ import {
   redactNormalizerContext,
   canonicalIdentity,
   toolPolicySchema,
+  type Harness,
   type IngestEnvelope,
   type Redactor,
 } from "@agentcommons/core";
@@ -56,12 +58,20 @@ import { operatorContext, workerActor } from "../auth/bootstrap.js";
 import { sourceFromOutbox, traceOutboxPayloadSchema } from "./trace-outbox.js";
 
 type RescanPayload = z.infer<typeof traceRescanPayloadSchema>;
+/**
+ * Version of the rules that turn raw records into stored rows. Raising it makes the worker
+ * publish every stored session again from its raw records (ADR 0114); raise it with a
+ * change whose new values readers need on past sessions.
+ */
+export const PROJECTION_VERSION = 1;
 /** One reserved publication: the outbox rows it covers and the lease that fences its writes. */
 interface Plan {
   organizationId: string;
   sessionId: string;
   control: TraceSessionControl;
   rescan: RescanPayload | null;
+  /** The plan carries no new record: it only projects the stored ones again (ADR 0114). */
+  rebuild: boolean;
   redactor: Redactor | null;
   outboxes: TraceOutbox[];
   resumes: TraceReceipt[];
@@ -76,6 +86,8 @@ interface Build {
   rewritten: Awaited<ReturnType<typeof redactTraceSnapshot>> | null;
   projection: ReturnType<typeof projectTrace>;
   messages: TraceMessageDelta[];
+  /** Every stored message kept its text and metadata; only authors may have been added. */
+  textUnchanged: boolean;
   files: TraceFileDelta[];
   /** Where this plan's redactions landed, per message (§5.3); written with the control row. */
   hits: RedactionHitInput[];
@@ -136,6 +148,39 @@ async function drainPages<P extends { after: string | null }>(
  * shorter than that budget, so a slow read would otherwise expire the publish.
  */
 const FENCED_TRANSACTION = { timeout: 40_000, maxWait: 10_000 } as const;
+/**
+ * Publishes `revision` without writing a row: the stored rows and the search corpus are as
+ * complete at it as they were at the revision before.
+ */
+const publishedAsStored = (
+  control: Pick<TraceSessionControl, "publishedRevision" | "projectedRevision">,
+  revision: bigint,
+) => ({
+  publishedRevision: revision,
+  ...(control.projectedRevision === control.publishedRevision
+    ? { projectedRevision: revision }
+    : {}),
+});
+/**
+ * Deletes the outbox rows a plan published, and any `reproject` row its revision supersedes: a
+ * server that does not know the kind publishes past one and leaves it (ADR 0114).
+ */
+async function clearOutbox(
+  tx: Prisma.TransactionClient,
+  plan: Plan,
+): Promise<void> {
+  const { organizationId, sessionId, outboxes, revision } = plan;
+  await tx.traceOutbox.deleteMany({
+    where: {
+      organizationId,
+      sessionId,
+      OR: [
+        { id: { in: outboxes.map((row) => row.id) } },
+        { kind: "reproject", revision: { lte: revision } },
+      ],
+    },
+  });
+}
 export class TraceProjectionService {
   constructor(
     private readonly dependencies: {
@@ -277,7 +322,7 @@ export class TraceProjectionService {
             gt: control.publishedRevision,
             lte: control.acceptedRevision,
           },
-          kind: { in: ["ingest", "rescan"] },
+          kind: { in: ["ingest", "rescan", "reproject"] },
         },
         orderBy: { revision: "asc" },
         take: 100,
@@ -307,7 +352,7 @@ export class TraceProjectionService {
           await tx.traceSessionControl.update({
             where: { organizationId_id: { organizationId, id: sessionId } },
             data: {
-              publishedRevision: first.revision,
+              ...publishedAsStored(control, first.revision),
               projectionState:
                 control.acceptedRevision > first.revision
                   ? "queued"
@@ -382,6 +427,7 @@ export class TraceProjectionService {
         sessionId,
         control,
         rescan,
+        rebuild: outboxes.every((row) => row.kind === "reproject"),
         redactor,
         outboxes,
         resumes,
@@ -559,23 +605,34 @@ export class TraceProjectionService {
         projectedContext: normalizerContextSchema.parse(
           rewritten?.control.projectedContext ?? plan.control.projectedContext,
         ),
+        parentRelation: plan.control.parentRelation,
       },
       records,
       plan.resumes,
-      { lifecycle, rescan: plan.rescan !== null },
+      { lifecycle, rescan: plan.rescan !== null || plan.rebuild },
     );
     const messages: TraceMessageDelta[] = [];
     const files: TraceFileDelta[] = [];
+    let textUnchanged = true;
     if (projection) {
       const oldMessages = await this.manifest(baseline, "messages");
       for (const message of projection.messages) {
-        const hash = fingerprint(message);
-        if (oldMessages.get(message.id) !== hash)
+        const { author, ...unlabelled } = message;
+        const textHash = fingerprint(unlabelled);
+        // Only a label joins the digest, so labelling rewrites no row that has none.
+        const hash =
+          author === null ? textHash : fingerprint({ ...unlabelled, author });
+        const stored = oldMessages.get(message.id);
+        if (stored !== hash) {
           messages.push({ id: message.id, message, fingerprint: hash });
+          textUnchanged &&= stored === textHash;
+        }
         oldMessages.delete(message.id);
       }
-      for (const id of oldMessages.keys())
+      for (const id of oldMessages.keys()) {
         messages.push({ id, message: null, fingerprint: fingerprint(null) });
+        textUnchanged = false;
+      }
       const oldFiles = await this.manifest(baseline, "files");
       for (const file of projection.files) {
         const hash = fingerprint(file.ops);
@@ -632,6 +689,11 @@ export class TraceProjectionService {
         assistant_message_count: assistantMessages,
         tool_call_count: toolCalls,
         tools_used: [...tools].sort(),
+        pull_requests: await this.redactedReferences(
+          plan,
+          delta.pullRequests ?? [],
+        ),
+        copy_key: copyKey(header.harness, header.user_id, delta.openingTimes),
         input_tokens: inputTokens,
         output_tokens: outputTokens,
       };
@@ -692,6 +754,7 @@ export class TraceProjectionService {
       rewritten,
       projection,
       messages,
+      textUnchanged,
       files,
       hits: attributeRedactionHits(recorded, projection?.messages ?? []),
       violations: projection
@@ -703,6 +766,26 @@ export class TraceProjectionService {
         : null,
       violationsEnforced: toolPolicy.enabled,
     };
+  }
+  /**
+   * Pull request references as they may be stored. The other header fields repeat text the
+   * raw records hold, which is redacted already; a reference is put together from several
+   * fields, so a policy can match it and none of them.
+   */
+  private async redactedReferences(
+    plan: Plan,
+    references: readonly string[],
+  ): Promise<string[]> {
+    if (!references.length) return [];
+    const redactor =
+      plan.redactor ??
+      (await createPolicyCache(this.dependencies.prisma).get(
+        plan.organizationId,
+      ));
+    const redacted = await Promise.all(
+      references.map(async (value) => (await redactor.text(value)).value),
+    );
+    return [...new Set(redacted)];
   }
   /**
    * Commit the built generation on the control row, if the lease still holds. Returns whether
@@ -717,6 +800,7 @@ export class TraceProjectionService {
       rewritten,
       projection,
       messages,
+      textUnchanged,
       files,
       hits,
       violations,
@@ -763,6 +847,11 @@ export class TraceProjectionService {
           violationsEnforced,
           violations,
         );
+      // Vectors are computed from message text, so a rebuild that changed none keeps them.
+      const keepsEmbeddings =
+        plan.rebuild &&
+        textUnchanged &&
+        current.embeddingSourceRevision === current.publishedRevision;
       await tx.traceSessionControl.update({
         where: { organizationId_id: { organizationId, id: sessionId } },
         data: {
@@ -777,8 +866,10 @@ export class TraceProjectionService {
           redactionGeneration: target.generation,
           publishedRevision: plan.revision,
           startedAt: snapshot.started_at,
-          embeddingRevision: null,
-          embeddingSourceRevision: null,
+          ...(keepsEmbeddings
+            ? { embeddingSourceRevision: plan.revision }
+            : { embeddingRevision: null, embeddingSourceRevision: null }),
+          ...(projection ? { projectionVersion: PROJECTION_VERSION } : {}),
           projectionLease: null,
           projectionLeaseUntil: null,
           projectionState:
@@ -795,14 +886,16 @@ export class TraceProjectionService {
             : {}),
         },
       });
-      await tx.embeddingState.updateMany({
-        where: { organizationId, sessionId },
-        data: { complete: false },
-      });
-      await this.dependencies.scheduleEmbeddings?.(tx, {
-        organizationId,
-        sessionId,
-      });
+      if (!keepsEmbeddings) {
+        await tx.embeddingState.updateMany({
+          where: { organizationId, sessionId },
+          data: { complete: false },
+        });
+        await this.dependencies.scheduleEmbeddings?.(tx, {
+          organizationId,
+          sessionId,
+        });
+      }
       // Only the receipts this plan appended: an empty receipt accepted since the
       // reservation waits for the next publish rather than being marked without a row.
       await tx.traceReceipt.updateMany({
@@ -814,9 +907,7 @@ export class TraceProjectionService {
         },
         data: { publishedAt: new Date() },
       });
-      await tx.traceOutbox.deleteMany({
-        where: { id: { in: plan.outboxes.map((row) => row.id) } },
-      });
+      await clearOutbox(tx, plan);
       if (plan.rescan)
         await completeRunSession(
           tx,
@@ -834,6 +925,7 @@ export class TraceProjectionService {
         detail: {
           revision: String(plan.revision),
           ...(plan.rescan ? { run_id: plan.rescan.runId } : {}),
+          ...(plan.rebuild ? { rebuild: true } : {}),
           changed_messages: messages.length,
           changed_files: files.length,
           projection_ready: projection?.ready ?? false,
@@ -865,14 +957,32 @@ export class TraceProjectionService {
    * Advance the published-only search corpus for a committed publication (ADR 0092). Run after
    * `publish` commits, so the corpus only ever holds published rows. A failure is recorded and
    * swallowed: the publication is already durable and the corpus is merely stale for this delta,
-   * never wrong; `currentBackfillSql` reprojects it. Not rethrown, so a committed publish is
-   * never retried (which would find nothing pending and never repair the corpus).
+   * never wrong. Not rethrown, since a retry of a committed publish finds nothing pending.
+   * `projectedRevision` moves only once the copy is complete, so after a failure or a crash
+   * the session's next publication copies all of it again, and the rebuild (ADR 0114) makes
+   * one when no upload does.
    */
   private async syncCurrentMessages(plan: Plan, build: Build): Promise<void> {
     try {
       await this.dependencies.repository.syncCurrentMessages(build.target, {
-        rescan: plan.rescan !== null,
+        whole:
+          plan.rescan !== null ||
+          plan.control.projectedRevision !== plan.control.publishedRevision,
       });
+      // A publication without a projection left the stored rows as they were, so it brings
+      // up to date only a session that was.
+      if (
+        build.projection ||
+        plan.control.projectedRevision === plan.control.publishedRevision
+      )
+        await this.dependencies.prisma.traceSessionControl.updateMany({
+          where: {
+            organizationId: plan.organizationId,
+            id: plan.sessionId,
+            publishedRevision: plan.revision,
+          },
+          data: { projectedRevision: plan.revision },
+        });
     } catch {
       try {
         await this.dependencies.prisma.$transaction((tx) =>
@@ -883,9 +993,7 @@ export class TraceProjectionService {
             resourceIds: [plan.sessionId],
             // Enough to detect and target the drift: the session (resourceIds), the published
             // revision and generation the corpus is now behind, and whether it was a rescan.
-            // Repair is `pnpm --filter @agentcommons/traces migrate` after clearing the
-            // `messages_current_v1` backfill ledger row, or the scoped backfill for this
-            // organization (ADR 0092); the primary publication is already durable.
+            // The next publication or the rebuild repairs it.
             detail: {
               stale: true,
               revision: String(build.target.revision),
@@ -969,7 +1077,7 @@ export class TraceProjectionService {
         data: {
           normalizerContext: text.normalizerContext,
           parentNativeRef: text.parentNativeRef,
-          publishedRevision: plan.revision,
+          ...publishedAsStored(current, plan.revision),
           ...(current.embeddingSourceRevision === current.publishedRevision
             ? { embeddingSourceRevision: plan.revision }
             : {}),
@@ -982,9 +1090,7 @@ export class TraceProjectionService {
             current.acceptedRevision > plan.revision ? "queued" : "published",
         },
       });
-      await tx.traceOutbox.deleteMany({
-        where: { id: { in: plan.outboxes.map((row) => row.id) } },
-      });
+      await clearOutbox(tx, plan);
       await completeRunSession(tx, organizationId, rescan.runId, sessionId, 0);
       await this.audit(tx, organizationId, {
         action: "redaction.rescan.session",
@@ -1290,6 +1396,22 @@ function snakeRepository(url: string) {
   const repository = repositoryIdentity(url);
   return { repo_url: repository.repoUrl, repo_name: repository.repoName };
 }
+/**
+ * A key equal for copies of one session: a transcript a person resumed, compacted into a new
+ * file or moved to another machine opens with the same records. Null when the transcript
+ * states too little to tell.
+ */
+function copyKey(
+  harness: Harness,
+  userId: string,
+  openingTimes: readonly Date[] | undefined,
+): string | null {
+  return openingTimes
+    ? createHash("sha256")
+        .update(JSON.stringify([harness, userId, ...openingTimes]))
+        .digest("hex")
+    : null;
+}
 function initialHeader(
   control: TraceSessionControl,
   envelope: IngestEnvelope,
@@ -1341,5 +1463,7 @@ function initialHeader(
     input_tokens: 0n,
     output_tokens: 0n,
     tools_used: [],
+    pull_requests: [],
+    copy_key: null,
   };
 }

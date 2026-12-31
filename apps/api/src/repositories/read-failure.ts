@@ -41,6 +41,18 @@ function retryable(
   failure.cause = cause;
   return failure;
 }
+/** The limits a read of fewer sessions may stay inside. */
+const readLimitCodes = ["READ_TIME_LIMIT", "READ_MEMORY_LIMIT"] as const;
+/**
+ * The time or memory limit that ended a read, or null for any other failure. The result
+ * size limit is not one: a caller that reads less at once would still return as much.
+ */
+export function readLimit(
+  error: unknown,
+): (typeof readLimitCodes)[number] | null {
+  const code = traceReadFailure(error)?.code;
+  return readLimitCodes.find((limit) => limit === code) ?? null;
+}
 /** The 503 for a trace database that could not run the read (unreachable, cancelled, saturated). */
 export function traceQueryUnavailable(cause: unknown): ServiceError {
   return retryable(

@@ -25,13 +25,15 @@ import {
   dashboardIdInputSchema,
   dashboardRenderToolInputSchema,
   searchToolInputSchema,
-  getToolInputSchema,
+  agentGetInputSchema,
+  agentGetOutputSchema,
   getOutputSchema,
   messageRowSchema,
   sqlInputSchema,
+  agentSearchOutputSchema,
   searchOutputSchema,
 } from "@agentcommons/core/schemas";
-import { formatCsv, formatSearch } from "@agentcommons/core/format";
+import { formatCsv } from "@agentcommons/core/format";
 import { createAuth } from "../src/auth/config.js";
 import { createApp } from "../src/app.js";
 import {
@@ -1036,7 +1038,7 @@ it("uses the official stateless MCP client with permission-filtered tools, struc
   expect(client.getInstructions()).toBe(serverInstructions);
   expect(client.transport?.sessionId).toBeUndefined();
   expect(tools.tools.map((tool) => tool.inputSchema)).toEqual(
-    [searchToolInputSchema, getToolInputSchema, sqlInputSchema].map(
+    [searchToolInputSchema, agentGetInputSchema, sqlInputSchema].map(
       toolJsonSchema,
     ),
   );
@@ -1101,8 +1103,9 @@ it("uses the official stateless MCP client with permission-filtered tools, struc
   expect(result.content).toEqual([
     {
       type: "text",
-      text: formatSearch(searchOutputSchema.parse(result.structuredContent))
-        .text,
+      text: JSON.stringify(
+        agentSearchOutputSchema.parse(result.structuredContent),
+      ),
     },
   ]);
   const denied = await client.callTool({
@@ -1173,6 +1176,14 @@ it("uses the official stateless MCP client with permission-filtered tools, struc
     name: "get",
     arguments: { session_id: publicId },
   });
+  expect(getResult.content).toEqual([
+    {
+      type: "text",
+      text: JSON.stringify(
+        agentGetOutputSchema.parse(getResult.structuredContent),
+      ),
+    },
+  ]);
   const sqlResult = await client.callTool({
     name: "sql",
     arguments: {
@@ -1189,7 +1200,7 @@ it("uses the official stateless MCP client with permission-filtered tools, struc
     sql: sqlResult.structuredContent,
   });
   // The REST page budget and header switch are not part of the advertised tool contract
-  // (R-DASH-39): the MCP tool keeps 32 KB pages with the header however a caller asks,
+  // (R-DASH-39): the MCP tool keeps its 32 KB pages however a caller asks,
   // while REST bounds the budget and answers messages only on request.
   for (const extra of [{ page_bytes: 262144 }, { header: false }]) {
     const rejected = await client.callTool({
@@ -1582,10 +1593,20 @@ it("applies the same typed live tool conditions through REST, MCP and session CS
   try {
     const mcp = await client.callTool({
       name: "search",
-      arguments: { query: "", filters, context: 0 },
+      arguments: { query: "", filters },
     });
     expect(mcp.isError).not.toBe(true);
-    expect(mcp.structuredContent).toEqual(result);
+    expect(
+      agentSearchOutputSchema
+        .parse(mcp.structuredContent)
+        .results.map((row) => row.session_id),
+    ).toEqual([sessionId]);
+    // The transcript window belongs to REST; the tool does not take it (ADR 0113).
+    const windowed = await client.callTool({
+      name: "search",
+      arguments: { query: "", filters, context: 0 },
+    });
+    expect(windowed.isError).toBe(true);
     const invalid = await client.callTool({
       name: "search",
       arguments: {

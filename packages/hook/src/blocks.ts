@@ -7,7 +7,7 @@ import {
 import { writeUserFile } from "./files.js";
 
 export type { BlockMarkers };
-const escapeRegExp = (value: string): string =>
+export const escapeRegExp = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Every marked block in a file, with the text between its markers in group 1. */
 const blockPattern = (markers: BlockMarkers): RegExp =>

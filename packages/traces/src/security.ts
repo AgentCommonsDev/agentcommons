@@ -42,6 +42,9 @@ export const sessionScopeControlColumns = {
   ingest_api_key_id: "String",
   installation_id: "UUID",
   started_at: "DateTime64(6,'UTC')",
+  // Where the caller-visible parent chain ends: for an admin, then for a member. A view
+  // exposes only the caller's element; the other can name a session hidden from them.
+  visible_roots: "Array(UUID)",
 } as const;
 /**
  * `trace_control.user_scope` and `trace_control.installation_scope`: the members and machines

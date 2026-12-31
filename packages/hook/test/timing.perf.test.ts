@@ -37,17 +37,23 @@ import {
   writeFileSync,
   readFileSync,
   readdirSync,
+  statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
 import { configure } from "../src/install.js";
 import { wiredConfigHome } from "./fixture.js";
 import { HARNESSES } from "../src/harnesses.js";
 import { hash, writeAtomic } from "../src/files.js";
-import { recallCachePath } from "../src/recall.js";
+import {
+  RECALL_INDEX_SESSIONS,
+  recallIndexPath,
+  type IndexedSession,
+} from "../src/recall-index.js";
 import {
   intentFileName,
   intentSchema,
@@ -186,12 +192,11 @@ it(
         }
       }
     }
-    // A prompt that carries the cached recall hint (§6.2) reads two more small files and
-    // writes one; it must fit the same budget. The hook names the repository from the
+    // A prompt that carries a recall hint (§6.2) reads the repository's index at its bounds,
+    // matches it and writes one file; it must fit the same budget. The hook names the repository from the
     // checkout's `.git/config` (`repositoryAt`), so the state's root is a real checkout
     // with `origin`, kept in its own directory so the session-start event (which resolves
-    // from `cwd`, before the state records a root) finds no repository and leaves the
-    // periodic prompt hint due.
+    // from `cwd`, before the state records a root) finds no repository.
     const checkout = join(directory, "checkout");
     mkdirSync(checkout);
     execFileSync("git", ["init", "-q"], { cwd: checkout });
@@ -206,24 +211,40 @@ it(
       branch: "main",
       head: null,
     };
-    // The cache the uploader keeps: the count and the newest sessions (§6.2).
-    writeAtomic(recallCachePath(directory, "github.com/acme/widgets"), {
-      v: 2,
+    // The index at its session bound and close to its byte bound; what the prompt names is
+    // in the oldest entry, so the whole index is searched.
+    const recent = Array.from(
+      { length: RECALL_INDEX_SESSIONS },
+      (_, step): IndexedSession => ({
+        id: randomUUID(),
+        nativeId: randomUUID(),
+        title: `Session ${String(step)} about the widgets ${"x".repeat(60)}`,
+        person: "Sam Example",
+        startedAt: new Date(Date.now() - step * 3_600_000).toISOString(),
+        branches: [`fix/widgets-${String(step)}`, "main"],
+        pullRequests: [1000 - step],
+        files: Array.from(
+          { length: 12 },
+          (_unused, file) =>
+            `packages/widgets/src/module-${String(step)}/file-${String(file)}.ts`,
+        ),
+      }),
+    );
+    const oldest = recent.at(-1);
+    if (!oldest) throw new Error("Missing indexed session.");
+    const indexPath = recallIndexPath(
+      directory,
+      loadConfig(directory),
+      "github.com/acme/widgets",
+    );
+    writeAtomic(indexPath, {
+      v: 3,
       repoName: "github.com/acme/widgets",
-      sessions: 12,
+      sessions: 1200,
       fetchedAt: Date.now(),
-      recent: Array.from({ length: 10 }, (_, index) => ({
-        id: `01a08fd7-9907-72a3-9135-80162670d9${String(index).padStart(2, "0")}`,
-        title: `Session ${String(index)} about the widgets ${"x".repeat(60)}`,
-        startedAt: "2026-09-10T12:00:00Z",
-        branch: "main",
-        reuseCount: index,
-        byTeammate: index % 2 === 0,
-        messageCount: 40_000,
-        endReason: null,
-        files: ["src/widgets.ts", "src/other.ts"],
-      })),
+      recent,
     });
+    const indexKb = Math.round(statSync(indexPath).size / 1024);
     const hintedSamples: number[] = [];
     for (let pass = 0; pass < PASSES; pass++) {
       const hinted = randomUUID();
@@ -247,18 +268,16 @@ it(
         [executable, "claude"],
         hintedInput(
           "UserPromptSubmit",
-          "Please tidy the README wording of this project.",
+          `Please review the wording of pull request ${String(oldest.pullRequests[0])}.`,
         ),
         blackholed,
       );
-      expect(stdout).toContain(
-        "12 prior AgentCommons sessions touch github.com/acme/widgets",
-      );
+      expect(stdout).toContain(oldest.id);
       hintedSamples.push(ms);
       await delay(SETTLE_MS);
     }
     // The before-edit recall path is the pre-tool hot path: it resolves the repository, reads
-    // the cache and matches the file about to be edited, all offline. A fresh session each pass
+    // the index and matches the file about to be edited, all offline. A fresh session each pass
     // so the once-per-file dedup never suppresses the timed hint; `cwd` is the checkout so the
     // repository resolves from the working tree.
     const beforeEditSamples: number[] = [];
@@ -271,11 +290,11 @@ it(
           cwd: checkout,
           hook_event_name: "PreToolUse",
           tool_name: "Edit",
-          tool_input: { file_path: join(checkout, "src/widgets.ts") },
+          tool_input: { file_path: join(checkout, oldest.files[0] ?? "") },
         }),
         blackholed,
       );
-      expect(stdout).toContain("worked on src/widgets.ts");
+      expect(stdout).toContain(oldest.id);
       beforeEditSamples.push(ms);
       await delay(SETTLE_MS);
     }
@@ -287,7 +306,7 @@ it(
     const hintedMs = median(hintedSamples);
     const beforeEditMs = median(beforeEditSamples);
     console.log(
-      `hook wall clock (median of ${String(PASSES)}): node start ${limits.baselineMs.toFixed(1)} ms, slowest event ${slowest[0]} ${slowest[1].toFixed(1)} ms, hinted prompt ${hintedMs.toFixed(1)} ms, before-edit ${beforeEditMs.toFixed(1)} ms`,
+      `hook wall clock (median of ${String(PASSES)}): node start ${limits.baselineMs.toFixed(1)} ms, slowest event ${slowest[0]} ${slowest[1].toFixed(1)} ms, hinted prompt ${hintedMs.toFixed(1)} ms, before-edit ${beforeEditMs.toFixed(1)} ms with a ${String(indexKb)} KB index`,
     );
     for (const [key, ms] of medians) expectWithinBudget(ms, limits, key);
     expectWithinBudget(hintedMs, limits, "claude UserPromptSubmit (hinted)");

@@ -53,7 +53,7 @@ import {
   provisionOrganization,
 } from "../../apps/api/test/support.js";
 import { configSchema } from "../../packages/hook/src/config.js";
-import { refreshRecallHint } from "../../packages/hook/src/recall.js";
+import { refreshRecallIndex } from "../../packages/hook/src/recall-index.js";
 import { startTraceDatabase } from "../../packages/traces/test/support.js";
 import {
   nativeSessions,
@@ -770,10 +770,10 @@ async function main() {
           ),
         )}`,
       );
-    // A fresh recall cache: the hook hints from what the uploader would have cached by now.
+    // A fresh recall index: the hook hints from what the uploader would have stored by now.
     await rm(join(installation, "recall"), { recursive: true, force: true });
     console.log(
-      `recall cache: ${await refreshRecallHint(installation, config, {
+      `recall index: ${await refreshRecallIndex(installation, config, {
         root: seeds.values().next().value ?? out,
         remoteUrl: REMOTE,
         branch: "main",

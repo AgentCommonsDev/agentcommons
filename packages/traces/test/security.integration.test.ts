@@ -183,14 +183,26 @@ it("keeps bounded message payloads inside visibility, publication, redaction and
   await control(visible, { acceptedRevision: 3n, publishedRevision: 2n });
   const payloads = (authority: ReadAuthority, condition = "") =>
     db.traceReaders.read(authority, async (client) => {
-      const result = await client.query(
-        `SELECT message_id,content,tool_input FROM api_ro.message_payloads(session_ids={sessions:Array(UUID)},message_ids={messages:Array(UUID)}) ${condition} ORDER BY content`,
-        {
-          sessions: [visible, hidden, foreign],
-          messages: [current, deleted, retired, privateMessage, foreignMessage],
-        },
-      );
-      return result.rows;
+      const read = async (relation: string, bounds = "") =>
+        (
+          await client.query(
+            `SELECT message_id,content,tool_input FROM api_ro.${relation}(session_ids={sessions:Array(UUID)},message_ids={messages:Array(UUID)}${bounds}) ${condition} ORDER BY content`,
+            {
+              sessions: [visible, hidden, foreign],
+              messages: [
+                current,
+                deleted,
+                retired,
+                privateMessage,
+                foreignMessage,
+              ],
+            },
+          )
+        ).rows;
+      const rows = await read("message_payloads");
+      // A preview shows the start of exactly the messages a whole read shows.
+      expect(await read("message_previews", ",characters=1000")).toEqual(rows);
+      return rows;
     });
   expect(await payloads(member)).toEqual([
     { message_id: retired, content: "old generation only", tool_input: "null" },
@@ -277,7 +289,7 @@ it("keeps the internal payload function out of SQL discovery and caller-authored
       (
         await select(
           authority,
-          "SELECT view_name FROM schema_columns WHERE view_name='message_payloads'",
+          "SELECT view_name FROM schema_columns WHERE view_name IN ('message_payloads','message_previews')",
         )
       ).rows,
     ).toEqual([]);
@@ -285,16 +297,18 @@ it("keeps the internal payload function out of SQL discovery and caller-authored
       (
         await select(
           authority,
-          "SELECT function_name FROM schema_functions WHERE function_name='message_payloads'",
+          "SELECT function_name FROM schema_functions WHERE function_name IN ('message_payloads','message_previews')",
         )
       ).rows,
     ).toEqual([]);
   }
-  expect(() =>
-    guardTraceSql(
-      "SELECT * FROM message_payloads(session_ids=[],message_ids=[])",
-    ),
-  ).toThrow("Use search_messages");
+  for (const call of [
+    "message_payloads(session_ids=[],message_ids=[])",
+    "message_previews(session_ids=[],message_ids=[],characters=1)",
+  ])
+    expect(() => guardTraceSql(`SELECT * FROM ${call}`)).toThrow(
+      "Use search_messages",
+    );
 });
 // @req R-SEC-01 @req R-ORG-03 @req R-RED-01
 it("blocks hidden source rows before caller predicates and joins with native optimization enabled", async () => {
@@ -1320,7 +1334,7 @@ it("discovers actual native columns with catalog descriptions and migration-adde
     function_name: "search_messages",
     arguments: "q=String",
     result_type:
-      "session_id UUID, seq UInt32, rank Float64, message_id UUID, role String, kind String, message_time Nullable(DateTime64(6, 'UTC')), tool_name Nullable(String), tool_use_id Nullable(String), model Nullable(String)",
+      "session_id UUID, seq UInt32, rank Float64, message_id UUID, role String, kind String, message_time Nullable(DateTime64(6, 'UTC')), tool_name Nullable(String), tool_use_id Nullable(String), model Nullable(String), author LowCardinality(Nullable(String))",
   });
   // The shared catalog names exactly the native columns of every canonical and embeddings
   // view, every visible column carries its catalog meaning, and the assistant reference

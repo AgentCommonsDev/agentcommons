@@ -1,6 +1,6 @@
 /**
  * Wall-clock distribution of the built hook on hinted events (ADR 0070): SessionStart
- * with a cached overview, UserPromptSubmit with a matching prompt, a silent Stop. Runs the
+ * with an indexed repository, UserPromptSubmit with a matching prompt, a silent Stop. Runs the
  * bundle N times per event in a fresh installation with an isolated config home and prints
  * p50 and p95. Not part of CI (timing depends on the machine).
  *
@@ -10,8 +10,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { loadConfig } from "../../packages/hook/src/config.js";
 import { configure } from "../../packages/hook/src/install.js";
-import { recallCachePath } from "../../packages/hook/src/recall.js";
+import {
+  recallIndexPath,
+  type IndexedSession,
+} from "../../packages/hook/src/recall-index.js";
 import { writeAtomic } from "../../packages/hook/src/files.js";
 import { wiredConfigHome } from "../../packages/hook/test/fixture.js";
 
@@ -36,18 +40,25 @@ execFileSync(
   ["remote", "add", "origin", "git@github.com:acme/widgets.git"],
   { cwd: repository },
 );
-writeAtomic(recallCachePath(directory, "github.com/acme/widgets"), {
-  v: 2,
-  repoName: "github.com/acme/widgets",
-  sessions: 12,
-  fetchedAt: Date.now(),
-  recent: Array.from({ length: 10 }, (_, index) => ({
-    id: `01a08fd7-9907-72a3-9135-80162670d9${String(index).padStart(2, "0")}`,
-    title: `Session ${String(index)} fixing src/module${String(index)}.js after the timeout regression`,
-    startedAt: "2026-09-10T12:00:00Z",
-    branch: "main",
-  })),
-});
+writeAtomic(
+  recallIndexPath(directory, loadConfig(directory), "github.com/acme/widgets"),
+  {
+    v: 3,
+    repoName: "github.com/acme/widgets",
+    sessions: 12,
+    fetchedAt: Date.now(),
+    recent: Array.from({ length: 10 }, (_, index): IndexedSession => ({
+      id: `01a08fd7-9907-72a3-9135-80162670d9${String(index).padStart(2, "0")}`,
+      title: `Session ${String(index)} fixing src/module${String(index)}.js after the timeout regression`,
+      nativeId: `native-${String(index)}`,
+      person: "Sam Example",
+      startedAt: "2026-09-10T12:00:00Z",
+      branches: ["main"],
+      pullRequests: [],
+      files: [`src/module${String(index)}.js`],
+    })),
+  },
+);
 const preloader = join(directory, "deny-network.cjs");
 writeFileSync(
   preloader,
@@ -90,7 +101,7 @@ for (const [event, prompt] of cases) {
   const samples: number[] = [];
   let spoke = 0;
   for (let index = 0; index < runs; index++) {
-    // Every run is a fresh session, so the overview and the match fire each time.
+    // Every run is a fresh session, so the start line and the match fire each time.
     const result = time(event, prompt, `timing-${event}-${String(index)}`);
     samples.push(result.ms);
     if (result.spoke) spoke++;

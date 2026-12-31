@@ -19,7 +19,7 @@ class GetSessionsIdResponse200HeaderType0ParentType0:
     """
     Attributes:
         session_id (UUID): Related session; pass to get
-        title (None | str): Short title derived from the session
+        title (None | str): Saved name of the session, else its generated title or first typed prompt
         parent_relation (GetSessionsIdResponse200HeaderType0ParentType0ParentRelationType0 | None): SUBAGENT, FORK or
             SPAWNED
         parent_tool_use_id (None | str): Parent tool_use_id of the call that spawned this child; NULL when unrecorded

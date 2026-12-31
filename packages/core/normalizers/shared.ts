@@ -6,12 +6,18 @@ import {
 import { z } from "zod";
 import { SourceNotReadyError } from "./errors.js";
 import { truncateUtf8 } from "../metadata/index.js";
+import {
+  authorOfText,
+  personText,
+  writtenByParent,
+} from "../metadata/author.js";
 import { compareBigInt } from "../schemas/common.js";
 import type {
   JsonValue,
   NormalizedMessage,
   Normalizer,
   NormalizerContext,
+  ParentRelation,
   SessionDelta,
   SourceRecord,
 } from "./types.js";
@@ -65,6 +71,7 @@ export function message(
     blockIndex,
     role: "SYSTEM",
     kind: "META",
+    author: null,
     content: "",
     toolName: null,
     toolUseId: null,
@@ -257,19 +264,51 @@ export function toolFiles(
     return path ? [{ path, ops: [...rule.ops] }] : [];
   });
 }
+const isUserText = (message: NormalizedMessage): boolean =>
+  message.role === "USER" && message.kind === "TEXT";
+/**
+ * Gives every USER TEXT message its author. What the adapter read from the record stands,
+ * except that the prompt which opened a session another session launched is the launching
+ * agent's even when the harness recorded it as typed: a headless run stamps every prompt
+ * so. A message without evidence gets the author its text shows.
+ */
+function assignAuthors(
+  messages: readonly NormalizedMessage[],
+  parentRelation: ParentRelation | null,
+): void {
+  /** The record of the first prompt; one record can hold the prompt in several blocks. */
+  let opening: string | null = null;
+  for (const message of messages) {
+    if (!isUserText(message)) continue;
+    const recorded = message.author;
+    message.author = recorded ?? authorOfText(message.content);
+    if (message.author !== "PERSON") continue;
+    opening ??= message.rawRecordId;
+    const first = message.rawRecordId === opening;
+    if (
+      (first || recorded === null) &&
+      writtenByParent({ parentRelation, first })
+    )
+      message.author = "AGENT";
+  }
+}
+/** How many message times tell one session from another when the harness offers no better. */
+const OPENING_MESSAGES = 3;
 function baseDelta(messages: readonly NormalizedMessage[]): SessionDelta {
-  const first = messages.find((m) => m.role === "USER" && m.kind === "TEXT");
+  const first = messages.find(isUserText);
+  const person = messages.find((m) => m.author === "PERSON");
+  const title = person ? personText(person.content) : first?.content;
   const modelsUsed = [
     ...new Set(messages.flatMap((m) => (m.model ? [m.model] : []))),
   ];
   const model = modelsUsed.at(-1);
+  const openingTimes = messages
+    .flatMap(({ timestamp }) => (timestamp ? [timestamp] : []))
+    .slice(0, OPENING_MESSAGES);
   return {
-    ...(first
-      ? {
-          firstPrompt: truncateUtf8(first.content, 4096),
-          title: first.content.slice(0, 120),
-        }
-      : {}),
+    ...(openingTimes.length === OPENING_MESSAGES ? { openingTimes } : {}),
+    ...(first ? { firstPrompt: truncateUtf8(first.content, 4096) } : {}),
+    ...(title === undefined ? {} : { title: title.slice(0, 120) }),
     modelsUsed,
     ...(model ? { model } : {}),
   };
@@ -288,6 +327,7 @@ export function createNormalizer(
     prepared: readonly SourceRecord[],
     records: readonly SourceRecord[],
     context: NormalizerContext,
+    parentRelation: ParentRelation | null,
   ): NormalizedMessage[] => {
     const projected = prepared.map(projectionRecord);
     const projectionContext =
@@ -307,11 +347,19 @@ export function createNormalizer(
     for (const item of result)
       if (item.kind === "TOOL_RESULT" && !item.toolName)
         item.toolName = names.get(item.toolUseId) ?? null;
+    assignAuthors(
+      result,
+      config.links(prepared)[0]?.relation ?? parentRelation,
+    );
     return result;
   };
-  const normalize: Normalizer["normalize"] = (records, context = {}) => {
+  const normalize: Normalizer["normalize"] = (
+    records,
+    context = {},
+    parentRelation = null,
+  ) => {
     const prepared = prepare(records);
-    const messages = messagesOf(prepared, records, context);
+    const messages = messagesOf(prepared, records, context, parentRelation);
     return {
       messages,
       delta: {
@@ -326,7 +374,7 @@ export function createNormalizer(
     nativeIdentities: config.nativeIdentities,
     normalize,
     toMessages: (records, context = {}) =>
-      messagesOf(prepare(records), records, context),
+      messagesOf(prepare(records), records, context, null),
     sessionDelta: (records, context) => normalize(records, context).delta,
     links: (records) => config.links(prepare(records)),
     spawns: (records) => config.spawns(prepare(records)),

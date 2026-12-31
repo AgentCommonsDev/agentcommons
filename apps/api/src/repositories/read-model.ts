@@ -18,6 +18,9 @@ import {
   reusePagePositionSchema,
   type ReuseSort,
   type ReusePagePosition,
+  parentRelationSchema,
+  type ParentRelation,
+  type SessionReference,
 } from "@agentcommons/core";
 import {
   sessionReadAggregateColumns,
@@ -31,7 +34,11 @@ import {
 } from "../services/read-budget.js";
 
 export class Parameters {
-  readonly values: TraceParameters = {};
+  constructor(readonly values: TraceParameters = {}) {}
+  /** These parameters for one more statement, which may add its own without changing them. */
+  fork(): Parameters {
+    return new Parameters({ ...this.values });
+  }
   add(value: TraceParameters[string], type?: string): string {
     const name = `p${String(Object.keys(this.values).length + 1)}`;
     this.values[name] = value;
@@ -54,7 +61,7 @@ export class Parameters {
     return `{${name}:${type ?? inferred}}`;
   }
 }
-function array<T>(value: T | readonly T[]): readonly T[] {
+export function array<T>(value: T | readonly T[]): readonly T[] {
   return Array.isArray(value) ? value : [value as T];
 }
 export function traceJson(value: unknown) {
@@ -122,7 +129,7 @@ function conditionSql(condition: SearchCondition, params: Parameters): string {
  * One filter set split by the relation each predicate reads (`FilterRelation`), so a caller
  * scans each relation once and reads payload only for a payload condition.
  */
-type FilterPlan = Record<FilterRelation, string[]>;
+export type FilterPlan = Record<FilterRelation, string[]>;
 /** Predicates joined with AND; `true` when there are none. */
 export function andSql(predicates: readonly string[]): string {
   return predicates.length
@@ -249,7 +256,7 @@ export async function filterSql(
   return plan;
 }
 
-const sessionNotFound = () =>
+export const sessionNotFound = () =>
   new ServiceError(404, "SESSION_NOT_FOUND", "This session is not available.");
 /** The light visibility answer for a read that carries no header: state from `session_state`. */
 export async function visibleSession(
@@ -264,6 +271,63 @@ export async function visibleSession(
   if (!row) throw sessionNotFound();
   return row;
 }
+/** What a read needs of a session before its messages: its id and how its parent started it. */
+export interface NamedSession {
+  id: string;
+  parentRelation: ParentRelation | null;
+}
+/** How many sessions an ambiguous prefix lists. */
+const AMBIGUOUS_SESSIONS = 10;
+/**
+ * The session a reference names. A prefix resolves among the sessions the caller can
+ * browse, by a range over the primary key, and one that names several is an error listing
+ * them. A full id is taken as given: the read that follows decides whether it is visible.
+ */
+export async function namedSession(
+  control: Prisma.TransactionClient,
+  caller: CallerContext,
+  reference: SessionReference,
+): Promise<NamedSession> {
+  const named =
+    "id" in reference
+      ? Prisma.sql`s.id=${reference.id}::uuid`
+      : Prisma.sql`s.id BETWEEN ${`${reference.prefix}-0000-0000-000000000000`}::uuid AND ${`${reference.prefix}-ffff-ffff-ffffffffffff`}::uuid AND ${visibleControlSql(caller)}`;
+  const rows = await control.$queryRaw<
+    { id: string; parent_relation: string | null }[]
+  >`
+    SELECT s.id::text AS id,s.parent_relation::text AS parent_relation FROM public.trace_session_control s
+    WHERE s.organization_id=${caller.organizationId} AND ${named} ORDER BY s.id LIMIT ${AMBIGUOUS_SESSIONS + 1}`;
+  const [first, second] = rows;
+  if (!first) throw sessionNotFound();
+  if (second)
+    throw new ServiceError(
+      400,
+      "SESSION_AMBIGUOUS",
+      `More than one session starts with these characters. Use a full session_id: ${rows
+        .slice(0, AMBIGUOUS_SESSIONS)
+        .map((row) => row.id)
+        .join(", ")}${rows.length > AMBIGUOUS_SESSIONS ? ", …" : "."}`,
+    );
+  return {
+    id: first.id,
+    parentRelation: parentRelationSchema
+      .nullable()
+      .parse(first.parent_relation),
+  };
+}
+/** The few session fields the `get` tool shows, without the header's relatives and read counts. */
+export async function sessionSummary(
+  client: TraceQueryClient,
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  const result = await client.query(
+    "SELECT * FROM api_ro.session_summary_by_id(session_ids={ids:Array(UUID)})",
+    { ids: [sessionId] },
+  );
+  const row = result.rows[0];
+  if (!row) throw sessionNotFound();
+  return row;
+}
 /**
  * The control-side visibility rule the tree and the header links share (alias `s` over
  * `trace_session_control`): published and unpurged, and public unless the caller is an
@@ -272,7 +336,7 @@ export async function visibleSession(
  * session's skeleton through `get` and the Moderation route, which read control directly.
  * Private (non-public, unpurged) sessions stay admin-visible, as the native row policies do.
  */
-function visibleControlSql(caller: CallerContext): Prisma.Sql {
+export function visibleControlSql(caller: CallerContext): Prisma.Sql {
   const admin = hasAdminAuthority(caller);
   return Prisma.sql`(s.published_revision>0 AND s.purged_at IS NULL AND (s.visibility='PUBLIC' OR ${admin}))`;
 }
@@ -321,10 +385,11 @@ export async function sessionLinks(
 }
 /** The `sessions` columns in catalog order; the relatives query pads the read aggregates per branch. */
 const AGGREGATE_COLUMNS: readonly string[] = sessionReadAggregateColumns;
+/** Without the root, which costs a walk per row: a header takes it from `sessionLinks`. */
 const RELATIVE_COLUMNS = Object.keys(traceViewCatalog.sessions.columns).filter(
-  (name) => !AGGREGATE_COLUMNS.includes(name),
+  (name) => !AGGREGATE_COLUMNS.includes(name) && name !== "root_session_id",
 );
-/** Every `sessions` column from alias `s`; branches over `session_details` pad the aggregates with zero. */
+/** Every `sessions` column but the root from alias `s`; branches over `session_details` pad the aggregates with zero. */
 function relativeSelect(aggregated: boolean): string {
   return [
     ...RELATIVE_COLUMNS.map(
@@ -648,21 +713,37 @@ export async function sessionTreePage(
   });
 }
 
+/**
+ * A recursive `descendants(id,visible,below)` over control: the sessions `roots` picks from
+ * alias `s` and, with `below`, every session under one of them that `children` admits,
+ * hidden ones included so that they do not hide what is below them. `UNION` drops a row it
+ * already has, so a session under several roots is walked once and a cycle ends.
+ */
+export function descendantsSql(
+  caller: CallerContext,
+  { roots, children }: { roots: Prisma.Sql; children: Prisma.Sql },
+): Prisma.Sql {
+  const visible = visibleControlSql(caller);
+  return Prisma.sql`descendants AS (
+        SELECT s.id,${visible} visible,false below FROM public.trace_session_control s
+        WHERE s.organization_id=${caller.organizationId} AND ${roots}
+        UNION SELECT s.id,${visible},true FROM public.trace_session_control s JOIN descendants d ON s.parent_session_id=d.id
+        WHERE s.organization_id=${caller.organizationId} AND ${children}
+      )`;
+}
 /** One control page of a subtree walk; larger than a subtree is deep, small enough to bound one query. */
 const DESCENDANT_PAGE = 500;
 /**
- * The ids of every caller-visible session in the subtree rooted at `rootId`, excluding the
- * root itself, in `(started_at,id)` order. Graph traversal reads only compact control, so a
- * hidden middle node does not hide its visible children (the same gap handling the tree
- * endpoint uses). The read is paged with a keyset so one control query never scans an
+ * The ids of every other caller-visible session below any of `rootIds`, each once, in
+ * `(started_at,id)` order. Graph traversal reads only compact control, so a hidden middle
+ * node does not hide its visible children (the same gap handling the tree endpoint uses). The read is paged with a keyset so one control query never scans an
  * unbounded subtree; the CSV export walks these ids under its own fence per session.
  */
 export async function sessionDescendants(
   client: TraceReadClient,
   caller: CallerContext,
-  rootId: string,
+  rootIds: readonly string[],
 ): Promise<string[]> {
-  const visible = visibleControlSql(caller);
   const ids: string[] = [];
   let after: { time: string; id: string } | null = null;
   for (;;) {
@@ -672,14 +753,12 @@ export async function sessionDescendants(
     const afterId: string | null = after ? after.id : null;
     const rows: { session_id: string; started_at: string }[] = await client
       .control.$queryRaw`
-      WITH RECURSIVE descendants AS (
-        SELECT s.id,ARRAY[s.id] path,${visible} visible FROM public.trace_session_control s
-        WHERE s.organization_id=${caller.organizationId} AND s.id=${rootId}::uuid
-        UNION ALL SELECT s.id,d.path||s.id,${visible} visible FROM public.trace_session_control s JOIN descendants d ON s.parent_session_id=d.id
-        WHERE s.organization_id=${caller.organizationId} AND NOT s.id=ANY(d.path)
-      ) SELECT s.id session_id,s.started_at::text started_at FROM descendants d
-      JOIN public.trace_session_control s ON s.id=d.id AND s.organization_id=${caller.organizationId}
-      WHERE d.visible AND s.id<>${rootId}::uuid AND (${afterTime}::timestamptz IS NULL OR (s.started_at,s.id)>(${afterTime}::timestamptz,${afterId}::uuid))
+      WITH RECURSIVE ${descendantsSql(caller, {
+        roots: Prisma.sql`s.id=ANY(${[...rootIds]}::uuid[])`,
+        children: Prisma.sql`true`,
+      })} SELECT s.id session_id,s.started_at::text started_at FROM public.trace_session_control s
+      WHERE s.organization_id=${caller.organizationId}
+      AND s.id IN (SELECT d.id FROM descendants d WHERE d.visible AND d.below AND NOT d.id=ANY(${[...rootIds]}::uuid[])) AND (${afterTime}::timestamptz IS NULL OR (s.started_at,s.id)>(${afterTime}::timestamptz,${afterId}::uuid))
       ORDER BY s.started_at,s.id LIMIT ${DESCENDANT_PAGE + 1}`;
     for (const row of rows.slice(0, DESCENDANT_PAGE)) ids.push(row.session_id);
     const last = rows[DESCENDANT_PAGE - 1];

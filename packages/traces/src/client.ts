@@ -213,11 +213,14 @@ export class TraceReaders {
         await tx.$executeRaw`SET LOCAL lock_timeout = '6s'`;
         await lockTracePublication(tx, caller.organizationId, "read");
         const signal = AbortSignal.timeout(READ_BUDGET_MS);
+        const deadline = performance.now() + READ_BUDGET_MS;
         return operation({
           control: tx,
+          remainingMs: () => Math.max(0, deadline - performance.now()),
           query: <Row extends Record<string, unknown>>(
             sql: string,
             parameters?: TraceParameters,
+            options?: { timeoutMs: number },
           ) => {
             signal.throwIfAborted();
             return queryTrace<Row>(
@@ -225,7 +228,14 @@ export class TraceReaders {
               sql,
               parameters,
               identity,
-              signal,
+              options
+                ? AbortSignal.any([
+                    signal,
+                    AbortSignal.timeout(
+                      Math.max(0, Math.floor(options.timeoutMs)),
+                    ),
+                  ])
+                : signal,
             );
           },
         });

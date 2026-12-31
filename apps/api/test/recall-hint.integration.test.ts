@@ -1,15 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
 import { configSchema } from "../../../packages/hook/src/config.js";
 import {
-  recallCachePath,
-  refreshRecallHint,
-} from "../../../packages/hook/src/recall.js";
+  readRecallIndex,
+  refreshRecallIndex,
+} from "../../../packages/hook/src/recall-index.js";
 import { startTraceDatabase } from "../../../packages/traces/test/support.js";
 import { requireCaller } from "../src/services/context.js";
 import { startApp, type StartedApp } from "./app.js";
@@ -38,15 +38,17 @@ function checkout(remoteUrl: string): typeof GIT {
   execFileSync("git", ["remote", "add", "origin", remoteUrl], { cwd: root });
   return { ...GIT, root, remoteUrl };
 }
-async function ingest(key: string, git: typeof GIT | null): Promise<void> {
+/** Publishes one session of the repository and returns the id its harness gave it. */
+async function ingest(key: string, git: typeof GIT): Promise<string> {
+  const envelope = testEnvelope({
+    context: { cwd: "/repo", git },
+    records: [textRecord(0, "Recall hint fixture", { uuid: randomUUID() })],
+  });
   const response = await app.inject({
     method: "POST",
     url: "/api/v1/ingest",
     headers: { authorization: `Bearer ${key}` },
-    payload: testEnvelope({
-      context: { cwd: "/repo", git },
-      records: [textRecord(0, "Recall hint fixture", { uuid: randomUUID() })],
-    }),
+    payload: envelope,
   });
   expect(response.statusCode, response.body).toBe(202);
   const id = z.object({ sessionId: z.uuid() }).parse(response.json()).sessionId;
@@ -54,6 +56,7 @@ async function ingest(key: string, git: typeof GIT | null): Promise<void> {
     where: { id },
   });
   await native.projection.process(control.organizationId, id);
+  return envelope.harnessSessionId;
 }
 beforeAll(async () => {
   db = await startTraceDatabase();
@@ -71,9 +74,15 @@ beforeAll(async () => {
 afterAll(release);
 
 // @req R-CAP-19
-it("the uploader's refresh caches the caller-visible session count of the session's repository through the list endpoint", async () => {
-  await ingest(owner.key, GIT);
-  await ingest(owner.key, GIT);
+it("the uploader's refresh indexes the caller-visible sessions of the session's repository through the list endpoint", async () => {
+  await db.prisma.user.update({
+    where: { id: requireCaller(owner.owner).userId },
+    data: { name: "Sam Example" },
+  });
+  const nativeIds = [
+    await ingest(owner.key, GIT),
+    await ingest(owner.key, GIT),
+  ];
   await ingest(owner.key, {
     ...GIT,
     remoteUrl: "https://github.com/acme/other.git",
@@ -87,24 +96,21 @@ it("the uploader's refresh caches the caller-visible session count of the sessio
     node: process.execPath,
   });
   expect(
-    await refreshRecallHint(directory, config, checkout(GIT.remoteUrl)),
+    await refreshRecallIndex(directory, config, checkout(GIT.remoteUrl)),
   ).toBe("refreshed");
-  // The cache carries the count and the newest root sessions the same key can list (§6.2).
-  const cached = z
-    .looseObject({
-      v: z.literal(2),
-      repoName: z.string(),
-      sessions: z.number(),
-      recent: z.array(
-        z.looseObject({ id: z.uuid(), title: z.string().nullable() }),
-      ),
-    })
-    .parse(JSON.parse(readFileSync(recallCachePath(directory, REPO), "utf8")));
-  expect(cached).toMatchObject({ v: 2, repoName: REPO, sessions: 2 });
-  expect(cached.recent.map((item) => item.title)).toEqual([
-    "Recall hint fixture",
-    "Recall hint fixture",
-  ]);
+  // The index holds the count and the newest root sessions the same key can list (§6.2),
+  // each under the id its harness gave it and with the name of the member who ran it.
+  const index = readRecallIndex(directory, config, REPO);
+  expect(index?.sessions).toBe(2);
+  expect(index?.recent.map((session) => session.nativeId).sort()).toEqual(
+    nativeIds.sort(),
+  );
+  for (const session of index?.recent ?? [])
+    expect(session).toMatchObject({
+      title: "Recall hint fixture",
+      person: "Sam Example",
+      branches: ["main"],
+    });
   // The other organization's session is invisible to this key, and the refresh is one audited read.
   expect(
     await db.prisma.auditEvent.count({
@@ -114,12 +120,15 @@ it("the uploader's refresh caches the caller-visible session count of the sessio
       },
     }),
   ).toBe(1);
-  // A repository nobody indexed caches zero, so the hook stays silent there.
+  // A repository nobody indexed stores zero, so the hook stays silent there.
   const unknown = checkout("git@github.com:acme/empty.git");
-  expect(await refreshRecallHint(directory, config, unknown)).toBe("refreshed");
+  expect(await refreshRecallIndex(directory, config, unknown)).toBe(
+    "refreshed",
+  );
   expect(
-    JSON.parse(
-      readFileSync(recallCachePath(directory, "github.com/acme/empty"), "utf8"),
-    ) as unknown,
-  ).toMatchObject({ sessions: 0, recent: [] });
+    readRecallIndex(directory, config, "github.com/acme/empty"),
+  ).toMatchObject({
+    sessions: 0,
+    recent: [],
+  });
 });

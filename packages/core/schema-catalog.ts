@@ -10,6 +10,44 @@ export interface TraceViewDescription {
   columns: Readonly<Record<string, string>>;
 }
 
+/** A table function of `api_ro`, as `schema_functions` lists it. */
+interface TraceFunctionDescription {
+  /** Named parameters and their types. */
+  arguments: Readonly<Record<string, string>>;
+  /** The type of every column it returns, in order. */
+  columns: Readonly<Record<string, string>>;
+  description: string;
+}
+/** Every table function a query may use; the guard and `schema_functions` read this one list. */
+export const traceFunctionCatalog: Readonly<
+  Record<string, TraceFunctionDescription>
+> = {
+  search_messages: {
+    arguments: { q: "String" },
+    columns: {
+      session_id: "UUID",
+      seq: "UInt32",
+      rank: "Float64",
+      message_id: "UUID",
+      role: "String",
+      kind: "String",
+      message_time: "Nullable(DateTime64(6, 'UTC'))",
+      tool_name: "Nullable(String)",
+      tool_use_id: "Nullable(String)",
+      model: "Nullable(String)",
+      author: "LowCardinality(Nullable(String))",
+    },
+    description:
+      "Uncapped visible lexical matches. Use search_messages(q='words') and order by rank DESC, session_id, seq. All query tokens must match; English inflections share a stem. Filter on role, kind, message_time or tool_name here rather than joining messages, which reads every message.",
+  },
+  similar_sessions: {
+    arguments: { source: "UUID", max_rows: "UInt32" },
+    columns: { session_id: "UUID", distance: "Float32" },
+    description:
+      "Visible sessions nearest to one session by cosine distance of their session vectors; the source itself is excluded. Use similar_sessions(source='session UUID', max_rows=5), join sessions on session_id and order by distance ASC.",
+  },
+};
+
 const scoped = "Owning organization (already scoped)";
 const sessionKey = "Session; joins sessions.session_id";
 const repoOfSession = "Repository of the session";
@@ -61,11 +99,14 @@ export const traceViewCatalog: Readonly<
       last_activity_at: "Last captured activity",
       status: "ACTIVE, ENDED or INACTIVE",
       end_reason: "Why the session ended, as the harness reported it",
-      title: "Short title derived from the session",
+      title:
+        "Saved name of the session, else its generated title or first typed prompt",
       first_prompt: "First user prompt",
       parent_session_id:
         "Parent session of a subagent, fork or spawned session",
       parent_relation: "SUBAGENT, FORK or SPAWNED",
+      root_session_id:
+        "Top session of the parent chain visible to you; the session itself for a root",
       parent_native_ref: "Harness reference to the parent (admins only)",
       parent_tool_use_id:
         "Parent tool_use_id of the call that spawned this child; NULL when unrecorded",
@@ -77,6 +118,8 @@ export const traceViewCatalog: Readonly<
       input_tokens: "Input tokens consumed",
       output_tokens: "Output tokens produced",
       tools_used: "Distinct tool names called; see session_tools",
+      pull_requests:
+        "Pull requests linked in the session as org/repo#number, first seen first",
       visibility: "PUBLIC or PRIVATE",
       purged_at: "When content was purged; NULL otherwise",
       user_email: "Email of the member who ran it",
@@ -109,6 +152,8 @@ export const traceViewCatalog: Readonly<
         "Position within the source record when one record yields several blocks",
       role: "USER, ASSISTANT, TOOL_RESULT or SYSTEM",
       kind: "TEXT, THINKING, TOOL_USE, TOOL_RESULT or META",
+      author:
+        "Writer of a USER TEXT block: PERSON, AGENT, SUMMARY or HARNESS; NULL elsewhere or not yet labelled",
       content:
         "Redacted text of the block; tool results and metadata as text; TOOL_USE arguments are in tool_input",
       tool_name: "Tool called or answered, for TOOL_USE and TOOL_RESULT",
