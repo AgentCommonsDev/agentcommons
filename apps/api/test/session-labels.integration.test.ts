@@ -513,6 +513,78 @@ describe("the rebuild of stored sessions", () => {
   });
 
   // @req R-ING-24
+  it("reaches the other sessions first when some failed the run before", async () => {
+    const ids = [];
+    for (let index = 0; index < 4; index += 1)
+      ids.push(await upload(labelled()));
+    await beforeLabels(ids);
+    // The newest two fail and take the whole run.
+    const [failedB = "", failedA = "", older = "", oldest = ""] = ids.reverse();
+    const stop = new AbortController();
+    const process = vi
+      .spyOn(db.traces, "writeProjection")
+      .mockRejectedValue(new Error("unreadable"));
+    const tried: string[] = [];
+    const first = service((organizationId, id) => {
+      tried.push(id);
+      if (tried.length === 2) stop.abort();
+      return native.projection.process(organizationId, id);
+    });
+    await first.rebuild.run(stop.signal);
+    process.mockRestore();
+    expect(tried).toEqual([failedB, failedA]);
+    const next = service((organizationId, id) => {
+      tried.push(id);
+      return native.projection.process(organizationId, id);
+    });
+    await next.rebuild.run(running());
+    expect(tried.slice(2)).toEqual([older, oldest, failedB, failedA]);
+    expect(await next.rebuild.pending()).toBe(false);
+  });
+
+  // @req R-ING-24
+  it("leaves a pi session alone until the branch it names has arrived", async () => {
+    const harnessSessionId = randomUUID();
+    const entry = (pos: number, id: string, text: string) =>
+      sourceRecord(pos, {
+        type: "message",
+        id,
+        parentId: null,
+        message: { role: "user", content: text },
+      });
+    const send = (records: IngestRecord[]) =>
+      native.publishQueued(
+        owner,
+        testEnvelope({
+          harness: "PI",
+          harnessSessionId,
+          installationId,
+          records,
+          context: { activeLeafId: "leaf-b" },
+        }),
+      );
+    const id = (
+      await send([
+        sourceRecord(0, { type: "session", id: harnessSessionId, version: 3 }),
+        entry(1, "leaf-a", "The other branch"),
+      ])
+    ).result.sessionId;
+    expect(await control(id)).toMatchObject({
+      projectionState: "waiting_source",
+      projectionVersion: 0,
+    });
+    expect(await native.rebuild.pending()).toBe(false);
+    await send([entry(2, "leaf-b", "The branch it names")]);
+    expect(
+      await rowsOf(
+        owner,
+        `SELECT content,author FROM messages WHERE session_id='${id}'`,
+      ),
+    ).toEqual([["The branch it names", "PERSON"]]);
+    expect(await native.rebuild.pending()).toBe(false);
+  });
+
+  // @req R-ING-24
   it("starts with the worker and needs no operator", async () => {
     const id = await upload(labelled());
     await beforeLabels([id]);
@@ -524,6 +596,53 @@ describe("the rebuild of stored sessions", () => {
         .toBe(false);
       expect(await labels(id)).toContain("PERSON");
       expect(worker.errors).toEqual([]);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  // @req R-ING-24
+  it("clears a queued rebuild an older server published past, which recovery ignores", async () => {
+    const id = await upload(labelled());
+    await beforeLabels([id]);
+    const queued = await control(id);
+    const outbox = () =>
+      db.prisma.traceOutbox.findMany({ where: { sessionId: id } });
+    await service(() =>
+      Promise.reject(new Error("process killed")),
+    ).rebuild.run(running());
+    const [reproject] = await outbox();
+    if (!reproject) throw new Error("The rebuild was queued.");
+    await native.publish(
+      owner,
+      testEnvelope({
+        installationId,
+        harnessSessionId: queued.harnessSessionId,
+        records: transcript([user("And the docs", human)], 7),
+      }),
+    );
+    // An older server selects only the kinds it knows, so it publishes the upload, leaves
+    // the rebuild's row behind and does not move the projection columns.
+    await db.prisma.traceOutbox.create({
+      data: { ...reproject, payload: {} },
+    });
+    await db.prisma.traceSessionControl.updateMany({
+      where: { id },
+      data: { projectionVersion: 0, projectedRevision: 0n },
+    });
+    expect((await control(id)).publishedRevision).toBe(reproject.revision + 1n);
+    const worker = traceServices(db);
+    const send = vi.spyOn(worker.jobs.boss, "send");
+    try {
+      await worker.jobs.start();
+      expect(
+        send.mock.calls.filter((call) =>
+          JSON.stringify(call).includes(reproject.id),
+        ),
+      ).toEqual([]);
+      await worker.rebuild.run(running());
+      expect(await outbox()).toEqual([]);
+      expect(await worker.rebuild.pending()).toBe(false);
     } finally {
       await worker.close();
     }

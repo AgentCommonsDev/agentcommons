@@ -79,7 +79,7 @@ const PRERENDER_SCOPES_PER_ORGANIZATION = 20;
  * continues in the tick that queued meanwhile.
  */
 const TRACE_AUDIT_DRAIN_MS = 120_000;
-const TRACE_AUDIT_EXPIRE_SECONDS = 180;
+const TRACE_AUDIT_EXPIRE_SECONDS = 200;
 interface Dependencies {
   prisma: PrismaClient;
   audit: AuditService;
@@ -150,6 +150,11 @@ export class JobService implements AdminJobs {
     const id = await this.boss.send(JOB_QUEUES.traceProjection, data, options);
     if (!id) throw new Error("The accepted trace could not be queued.");
   }
+  /**
+   * Requeues sessions with work no job is left to do. An outbox row at or below the published
+   * revision is not work: an older server leaves a `reproject` row there when it publishes a
+   * later upload, and the session's next rebuild deletes it (ADR 0114).
+   */
   private async recoverTraceOutboxes(): Promise<void> {
     const pending = await this.dependencies.prisma.$queryRaw<
       { id: string; organizationId: string; sessionId: string }[]
@@ -157,7 +162,7 @@ export class JobService implements AdminJobs {
       SELECT coalesce(o.id,c.id) AS id,c.organization_id AS "organizationId",c.id AS "sessionId"
       FROM trace_session_control c LEFT JOIN LATERAL (
         SELECT id,organization_id,session_id FROM trace_outbox
-        WHERE organization_id=c.organization_id AND session_id=c.id ORDER BY revision LIMIT 1
+        WHERE organization_id=c.organization_id AND session_id=c.id AND revision>c.published_revision ORDER BY revision LIMIT 1
       ) o ON true WHERE (o.id IS NOT NULL OR c.redaction_cleaned_generation<c.redaction_generation OR EXISTS (
         SELECT 1 FROM trace_receipt r WHERE r.organization_id=c.organization_id AND r.session_id=c.id AND r.published_at IS NULL
       )) AND (c.purged_at IS NULL OR c.purge_completed_at IS NULL)

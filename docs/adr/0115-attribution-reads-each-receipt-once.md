@@ -67,26 +67,30 @@ principal.
    read every column of every overlapping part.
 4. **Equally near sessions are decided by session id.** The old relation left a tie to
    ClickHouse, so a retried flush could credit a second session. The rule says nearest and
-   names no order among equals, so no answer it defines changes.
+   names no order among equals, so no answer it defines changes. A flush stores its
+   attributions together after its last query, so one that fails on a later page has credited
+   nothing its retry could credit to another session.
 5. **An attribution query that hits a reader limit is split**, 100 reads into tens and tens
    into single reads. A single read that still fails has its audit row appended, stays
    unattributed, is named with its limit in the `audit.projection` audit detail
    (`unattributed: { READ_TIME_LIMIT: [ids] }`) and is reported to `onError`, and the flush
-   goes on. The backfill splits the same way.
+   goes on. The backfill splits the same way and writes one such audit row for each
+   page of 100 reads that has any; its last row has the totals. A flush stops at 100
+   unattributed reads and leaves the rest queued, because one audit detail holds no more.
 6. **A database that is down still retries the batch.** Any failure other than the time,
    memory or result limit fails the flush as before. A stopped database can also look like a
    time limit, so before giving up a single read the worker runs `SELECT 1` as the same
    reader; if that fails too, the flush fails and nothing is judged.
-7. **A flush starts attribution queries for 15 seconds at most** and leaves the reads it did
-   not reach in the outbox; every other row of the batch is settled. Two failures at five
-   seconds bring a page down to single reads within that time, so every flush settles at
-   least one. The flush's transaction allows 45 seconds: the 15, then twelve each for the
-   last query and the `SELECT 1` behind it, which is as long as a read can take, and six for
-   its own writes. A drain job's two minutes and one such flush still end within the 180
-   seconds pg-boss gives it.
+7. **A flush starts attribution queries for 15 seconds**, and after that only until one read is
+   settled. It leaves the reads it did not reach in the outbox; every other row of the batch is
+   settled. A read can take twelve seconds, its wait for the publication fence included, so 15
+   seconds alone would not always reach a single read. The flush's transaction allows 54
+   seconds: twelve each for a page of 100, one of ten, a single read and the `SELECT 1` behind
+   it, and six for its own writes. A drain job's two minutes and one such flush end within the
+   200 seconds pg-boss gives it.
 8. **A flush takes 1,000 audit rows** (it was 100), still attributing at most 100 reads per
    query. A job flushes until less than a full batch is left or two minutes have passed. The
-   old loop had no end, so after 180 seconds pg-boss gave the job up while its handler ran on
+   old loop had no end, so after its 180 seconds pg-boss gave the job up while its handler ran on
    beside the next tick's.
 
 ## Consequences
@@ -121,8 +125,9 @@ principal.
   it at the memory limit (native error 241); this one credits every read to the session
   whose receipt it came with.
 - `apps/api/test/attribution-limits.integration.test.ts` injects reader limits: one read that
-  always fails among 150, a database that stops answering, and forty reads that each run out
-  of time.
+  always fails among 150, a database that stops answering, forty reads that each run out
+  of time, queries that alone outlast the budget, a failure on a later page, and more
+  unattributed reads than one audit row can name.
 - `trace-audit.integration.test.ts` and `metrics-review.integration.test.ts` pass. The
   latter gained a receipt read from an earlier position than the start in force of it: both
   relations close its window at the first transition after the receipt's own position.

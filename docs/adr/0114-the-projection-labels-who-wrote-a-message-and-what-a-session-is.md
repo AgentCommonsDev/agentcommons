@@ -32,7 +32,9 @@ writing SQL had no way to group a session's runs.
    block in it.
 3. **`sessions.title`** prefers the name a person saved, then the harness's generated name,
    then the first `PERSON` message. **`sessions.pull_requests`** lists what the transcript
-   links. Both pass redaction; only the protocol keys that carry them are structure.
+   links. Both pass redaction; only the protocol keys that carry them are structure. A pull request
+   reference is put together from several fields of a record, so it is redacted again in its
+   final form, at every publication.
 4. **`copy_key`** is equal for copies of one session: same owner, same harness and the same
    start (Claude Code) or the same first three message times (the others). It is a hash and
    a server input, so it is not in the public catalogue. Two different sessions of one
@@ -67,7 +69,15 @@ writing SQL had no way to group a session's runs.
 - A tick that falls between a publication and its corpus copy rebuilds that session once
   for nothing. A session whose corpus copy keeps failing is rebuilt at every tick.
 - A rebuild gives each session a new revision and one audit row. It rests as long as it
-  works, on its own queue.
+  works, on its own queue. Sessions tried before come after the others, so ones that keep
+  failing cannot use up every run.
+- A server of the release before does not select a queued `reproject` row. If an upload
+  arrives first, that server publishes past the row and leaves it. Outbox recovery ignores
+  rows at or below the published revision, and the session, stale by then, is rebuilt, which
+  deletes the row. After a rollback, a session whose rebuild was queued and not published
+  waits for its next upload or for the new release.
+- A pi session that names a branch and has never displayed one is not rebuilt. The upload
+  that brings the branch labels it.
 - Harness wording changes. A new injected block without evidence reads as `PERSON` until
   the table names it; raising `PROJECTION_VERSION` then relabels stored sessions.
 - Codex, Gemini, pi, Antigravity and OpenCode state no author, so theirs rests on the

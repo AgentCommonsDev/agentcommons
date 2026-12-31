@@ -161,6 +161,26 @@ const publishedAsStored = (
     ? { projectedRevision: revision }
     : {}),
 });
+/**
+ * Deletes the outbox rows a plan published, and any `reproject` row its revision supersedes: a
+ * server that does not know the kind publishes past one and leaves it (ADR 0114).
+ */
+async function clearOutbox(
+  tx: Prisma.TransactionClient,
+  plan: Plan,
+): Promise<void> {
+  const { organizationId, sessionId, outboxes, revision } = plan;
+  await tx.traceOutbox.deleteMany({
+    where: {
+      organizationId,
+      sessionId,
+      OR: [
+        { id: { in: outboxes.map((row) => row.id) } },
+        { kind: "reproject", revision: { lte: revision } },
+      ],
+    },
+  });
+}
 export class TraceProjectionService {
   constructor(
     private readonly dependencies: {
@@ -669,7 +689,10 @@ export class TraceProjectionService {
         assistant_message_count: assistantMessages,
         tool_call_count: toolCalls,
         tools_used: [...tools].sort(),
-        pull_requests: delta.pullRequests ?? [],
+        pull_requests: await this.redactedReferences(
+          plan,
+          delta.pullRequests ?? [],
+        ),
         copy_key: copyKey(header.harness, header.user_id, delta.openingTimes),
         input_tokens: inputTokens,
         output_tokens: outputTokens,
@@ -743,6 +766,26 @@ export class TraceProjectionService {
         : null,
       violationsEnforced: toolPolicy.enabled,
     };
+  }
+  /**
+   * Pull request references as they may be stored. The other header fields repeat text the
+   * raw records hold, which is redacted already; a reference is put together from several
+   * fields, so a policy can match it and none of them.
+   */
+  private async redactedReferences(
+    plan: Plan,
+    references: readonly string[],
+  ): Promise<string[]> {
+    if (!references.length) return [];
+    const redactor =
+      plan.redactor ??
+      (await createPolicyCache(this.dependencies.prisma).get(
+        plan.organizationId,
+      ));
+    const redacted = await Promise.all(
+      references.map(async (value) => (await redactor.text(value)).value),
+    );
+    return [...new Set(redacted)];
   }
   /**
    * Commit the built generation on the control row, if the lease still holds. Returns whether
@@ -864,9 +907,7 @@ export class TraceProjectionService {
         },
         data: { publishedAt: new Date() },
       });
-      await tx.traceOutbox.deleteMany({
-        where: { id: { in: plan.outboxes.map((row) => row.id) } },
-      });
+      await clearOutbox(tx, plan);
       if (plan.rescan)
         await completeRunSession(
           tx,
@@ -1049,9 +1090,7 @@ export class TraceProjectionService {
             current.acceptedRevision > plan.revision ? "queued" : "published",
         },
       });
-      await tx.traceOutbox.deleteMany({
-        where: { id: { in: plan.outboxes.map((row) => row.id) } },
-      });
+      await clearOutbox(tx, plan);
       await completeRunSession(tx, organizationId, rescan.runId, sessionId, 0);
       await this.audit(tx, organizationId, {
         action: "redaction.rescan.session",

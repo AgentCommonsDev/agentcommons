@@ -5,7 +5,11 @@ import {
   protocolTimestamp,
 } from "../redaction/structure.js";
 import { authorOfText } from "../metadata/author.js";
-import { formatPullRequest, repositorySlug } from "../metadata/pull-request.js";
+import {
+  formatPullRequest,
+  parsePullRequest,
+  repositorySlug,
+} from "../metadata/pull-request.js";
 import { repositoryIdentity } from "../metadata/repository.js";
 import {
   advanceCumulativeUsage,
@@ -112,19 +116,35 @@ function recordedAuthor(
     return authorOfText(text) === "HARNESS" ? "HARNESS" : "PERSON";
   return null;
 }
-/** The pull request a `pr-link` record names, as `org/repo#number`. */
-function pullRequest(data: Record<string, unknown>): string | null {
-  const { repoName } = repositoryIdentity(string(data.prUrl));
-  const url = /^(.+\/.+)\/pull\/(\d+)$/.exec(repoName ?? "");
-  if (url?.[1] && url[2])
-    return formatPullRequest(repositorySlug(url[1]), url[2]);
-  const repository = /^[\w.-]+(?:\/[\w.-]+)+$/.exec(
-    string(data.prRepository) ?? "",
-  );
-  const number = tokens(data.prNumber);
-  return repository && number
-    ? formatPullRequest(repository[0], String(number))
+/** The repository and number of `https://host/org/repo/pull/number`, as its path states them. */
+function linkedByUrl(
+  url: string | null,
+): [slug: string, number: string] | null {
+  const path = repositoryIdentity(url).repoName?.split("/") ?? [];
+  const [kind, number] = path.splice(-2);
+  // What is left is a host and a repository of two segments or more.
+  return kind === "pull" && number && path.length >= 3
+    ? [repositorySlug(path.join("/")), number]
     : null;
+}
+/** The same from the record's own fields. */
+function linkedByFields(
+  repository: string | null,
+  number: bigint | null,
+): [slug: string, number: string] | null {
+  return repository &&
+    number !== null &&
+    /^[\w.-]+(?:\/[\w.-]+)+$/.test(repository)
+    ? [repository, String(number)]
+    : null;
+}
+/** The pull request a `pr-link` record names, as `org/repo#number`; null for a malformed one. */
+function pullRequest(data: Record<string, unknown>): string | null {
+  const link =
+    linkedByUrl(string(data.prUrl)) ??
+    linkedByFields(string(data.prRepository), tokens(data.prNumber));
+  const reference = link && formatPullRequest(...link);
+  return reference && parsePullRequest(reference) ? reference : null;
 }
 /** `gitBranch` is `git rev-parse --abbrev-ref HEAD`, which prints `HEAD` when detached. */
 function branchName(value: unknown): string | null {

@@ -44,21 +44,26 @@ async function openingTexts(
   }
   return texts;
 }
+/** A user turn and the record it came from; one record can hold a prompt in several turns. */
+const openingTurnSchema = unjudgedTurnSchema.extend({
+  raw_record_id: z.uuid().nullable(),
+});
+type OpeningTurn = z.infer<typeof openingTurnSchema>;
 /** The first user turns of each session, in seq order. */
 async function openingTurns(
   client: TraceReadClient,
   sessions: readonly string[],
-): Promise<UnjudgedTurn[]> {
+): Promise<OpeningTurn[]> {
   if (!sessions.length) return [];
   const { rows } = await client.query(
-    `SELECT message_id,session_id,seq FROM api_ro.message_metadata WHERE session_id IN {ids:Array(UUID)} AND role='USER' AND kind='TEXT' ORDER BY session_id,seq LIMIT ${String(OPENING_TURNS)} BY session_id`,
+    `SELECT message_id,session_id,seq,raw_record_id FROM api_ro.message_metadata WHERE session_id IN {ids:Array(UUID)} AND role='USER' AND kind='TEXT' ORDER BY session_id,seq LIMIT ${String(OPENING_TURNS)} BY session_id`,
     { ids: [...sessions] },
   );
-  return rows.map((row) => unjudgedTurnSchema.parse(wireValue(row)));
+  return rows.map((row) => openingTurnSchema.parse(wireValue(row)));
 }
 /**
  * Who wrote user turns no author is recorded for, by how their text starts (ADR 0114). In a
- * session another one spawned, the first turn that reads as a person's is the agent's
+ * session another one spawned, the first record that reads as a person's is the agent's
  * prompt and nothing in its text says so, so those sessions' opening turns are read too. A
  * turn the caller can no longer read has no entry.
  */
@@ -78,20 +83,26 @@ export async function guessedAuthors(
       [...turns, ...opening].map((turn) => [turn.message_id, turn]),
     ).values(),
   ]);
-  const firstPrompts = new Map<string, string>();
+  /** The record of each spawned session's first prompt, and the turns it holds. */
+  const recordOf = (turn: OpeningTurn) => turn.raw_record_id ?? turn.message_id;
+  const firstRecords = new Map<string, string>();
+  const firstPrompts = new Set<string>();
   for (const turn of opening)
     if (
-      !firstPrompts.has(turn.session_id) &&
+      !firstRecords.has(turn.session_id) &&
       authorOfText(texts.get(turn.message_id) ?? "") === "PERSON"
     )
-      firstPrompts.set(turn.session_id, turn.message_id);
+      firstRecords.set(turn.session_id, recordOf(turn));
+  for (const turn of opening)
+    if (firstRecords.get(turn.session_id) === recordOf(turn))
+      firstPrompts.add(turn.message_id);
   return new Map(
     turns.flatMap((turn) => {
       const text = texts.get(turn.message_id);
       if (text === undefined) return [];
       const author = guessAuthor(text, {
         parentRelation: relations.get(turn.session_id) ?? null,
-        first: firstPrompts.get(turn.session_id) === turn.message_id,
+        first: firstPrompts.has(turn.message_id),
       });
       return [[turn.message_id, author] as const];
     }),

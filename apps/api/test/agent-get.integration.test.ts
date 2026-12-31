@@ -48,6 +48,7 @@ interface Seeded {
   tool_input?: unknown;
   tool_name?: string;
   tool_use_id?: string;
+  raw_record_id?: string;
 }
 /** A session holding these messages, numbered from 0. */
 async function seed(
@@ -614,6 +615,25 @@ describe("the get tool", () => {
           (item) => item.seq === 1,
         )?.author,
       ).toBe("AGENT");
+    // The prompt is its whole record, however many text blocks that holds; a page names no
+    // author for a person.
+    const record = { author: null, raw_record_id: randomUUID() };
+    const blocks = await seed(
+      [
+        { ...record, content: "<system-reminder>be brief</system-reminder>" },
+        { ...record, content: "Review the retry loop." },
+        { ...record, content: "Start with the client." },
+        {
+          author: null,
+          raw_record_id: randomUUID(),
+          content: "Thanks, ship it.",
+        },
+      ],
+      { parent: own, relation: "SPAWNED" },
+    );
+    expect(
+      (await get({ session_id: blocks })).messages.map((item) => item.author),
+    ).toEqual(["HARNESS", "AGENT", "AGENT", undefined]);
     const subagent = await seed(prompts, { parent: own, relation: "SUBAGENT" });
     expect(seqs(await get({ session_id: subagent, role: "PERSON" }))).toEqual(
       [],

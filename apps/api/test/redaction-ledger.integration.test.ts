@@ -4,7 +4,7 @@ import { PREVIEW_MASK } from "@agentcommons/core";
 import { startTraceDatabase } from "../../../packages/traces/test/support.js";
 import { traceServices, waitForJob } from "./trace-services.js";
 import { provisionMember, provisionOrganization, releaser } from "./support.js";
-import { testEnvelope, textRecord } from "./envelopes.js";
+import { sourceRecord, testEnvelope, textRecord } from "./envelopes.js";
 import { requireCaller } from "../src/services/context.js";
 import { AdminService } from "../src/services/admin.js";
 import { PolicyService } from "../src/services/policies.js";
@@ -402,4 +402,45 @@ it("stores a masked preview, a salted fingerprint and the length for each hit, n
   await policies.remove(organization.owner, policyId, {
     reason: "Masked preview test cleanup",
   });
+});
+
+// @req R-RED-01 @req R-ING-23
+it("redacts a pull request reference that only its assembled form shows to a policy", async () => {
+  const upload = async () =>
+    (
+      await services.publish(
+        organization.context,
+        testEnvelope({
+          installationId: randomUUID(),
+          records: [
+            sourceRecord(0, {
+              type: "pr-link",
+              prNumber: 123,
+              prRepository: "acme/private",
+            }),
+          ],
+        }),
+      )
+    ).result.sessionId;
+  const pullRequests = async (sessionId: string) =>
+    (await services.header(organizationId, sessionId)).pull_requests;
+  const before = await upload();
+  expect(await pullRequests(before)).toEqual(["acme/private#123"]);
+  await policies.save(organization.owner, null, {
+    name: "private-reference",
+    kind: "REGEX",
+    pattern: "acme/private#[0-9]+",
+    flags: "g",
+    enabled: true,
+    replacement: "[private]",
+  });
+  expect(await pullRequests(await upload())).toEqual(["[private]"]);
+  // A rescan derives the reference again from records the policy does not match.
+  const run = await database.prisma.$transaction((tx) =>
+    services.jobs.rescan(tx, organization.owner, {
+      reason: "A private reference",
+    }),
+  );
+  await waitForJob(services.jobs, organization.owner, run, "completed");
+  expect(await pullRequests(before)).toEqual(["[private]"]);
 });
