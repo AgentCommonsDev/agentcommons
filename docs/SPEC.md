@@ -586,7 +586,9 @@ never a 401: an overloaded server is a retry, not a lost session.
   tombstones messages absent from the new generation. It runs after the commit, never during
   build, so no pending row enters the corpus. A corpus write failure leaves search stale for
   that delta — never wrong and never an isolation break — is audited (`trace.search.corpus`,
-  with session, revision and generation), and is repaired by the idempotent backfill.
+  with session, revision and generation). Control's `projected_revision` moves to the
+  published revision only after the copy, so the next publication of a session it lags
+  behind copies the whole session, and the rebuild below makes one when no upload does.
 - The JSON-document reader records `transcriptMetadata.sourceRecordCount` on each
   observed rewrite. The Gemini normalizer projects only positions within that current
   document length. A shrinking document removes obsolete derived slots while retaining
@@ -811,20 +813,22 @@ tombstoned targets. It stores no request headers or credentials in job data.
 `GET /admin/redaction/rescan/:id` exposes organization-scoped progress as specified in
 §7.6. Completed and failed progress is retained for `AUDIT_RETENTION_DAYS`. See ADR 0016.
 
-**Rebuild (ADR 0114).** Stored sessions are rebuilt from their raw records once when the
+**Rebuild (ADR 0114).** Stored sessions are rebuilt from their raw records when the
 projection rules gain something readers need on past sessions. `PROJECTION_VERSION` names
-the current rules and every publication records it in `projectionVersion`. Maintenance (at
-start and every ten minutes) enqueues the job `trace-rebuild` until the ledger entry
-`session_projection_v<version>` exists. The job takes published, unpurged sessions behind
-the current version, the most recently active first and one at a time. For each it queues
+the current rules. Every publication records it in `projection_version`, and in
+`projected_revision` the published revision whose rows and search corpus copy are complete.
+A published, unpurged session is stale when it is behind the version or when
+`projected_revision` is not its published revision: an older server published it since, or
+its corpus copy failed or was cut off. Maintenance (at start and every ten minutes) looks
+for one stale session and enqueues the job `trace-rebuild` when there is one. The job takes
+the stale sessions, the most recently active first and one at a time. For each it queues
 an outbox row of kind `reproject`, which carries no records, and publishes it like an
 upload: same lease, same fence, a new revision in the same generation. It rests as long as
 each session took, ends after nine minutes, and has its own queue, so uploads keep their
 worker. A session with a pending upload is published with it, and an upload brings its own
-session up to date. The version is the checkpoint: after a crash the next job starts from
-what is still behind, and a queued revision is finished by it or by outbox recovery. A
-session that fails is reported and left for the next job. The ledger entry is written when
-none is behind. A rebuild writes only the rows whose content changed, applies no redaction
+session up to date. The control row is the checkpoint: after a crash the next job starts
+from what is still stale, and a queued revision is finished by it or by outbox recovery. A
+session that fails is reported and left for the next job. A rebuild writes only the rows whose content changed, applies no redaction
 policy, creates no redaction run, and keeps the session's vectors when no message text
 changed. It is audited as `trace.publish` with `rebuild: true`.
 
@@ -3323,7 +3327,8 @@ reads. A single read that still hits it is projected without attribution, named 
 limit in the `audit.projection` audit detail and reported to the server log; the rest of the
 batch goes on. Any other failure, or a database that no longer answers a trivial read,
 retries the whole batch. A flush stops starting attribution queries after 15 seconds and
-leaves the reads it did not reach queued.
+leaves the reads it did not reach queued; its transaction allows 45, enough for the last
+query and the trivial read each to take the longest a read can.
 Native row policies on the table require the caller's organization, audit retention, and a
 published, unpurged, caller-visible source and target, so both reading and read sessions
 must be caller-visible and nonpurged. Only

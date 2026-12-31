@@ -729,15 +729,12 @@ export class SessionService {
                 messages: Number(counts?.messages ?? 0),
               });
               // A row the first scan ranked is in the bounded read under the same fence.
-              const sessions = await sessionPageById(client, caller, pageIds);
               // Recall mode attaches the page's files with one bounded scan of
               // session_files; the ordinary list does without it.
-              const files = request.recall
-                ? await recallFiles(
-                    client,
-                    sessions.map(({ row }) => String(row.session_id)),
-                  )
-                : null;
+              const [sessions, files] = await Promise.all([
+                sessionPageById(client, caller, pageIds),
+                request.recall ? recallFiles(client, pageIds) : null,
+              ]);
               return sessions.map(({ row, header }) => ({
                 ...header,
                 duration_seconds:
