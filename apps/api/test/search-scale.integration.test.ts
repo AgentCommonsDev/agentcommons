@@ -173,3 +173,45 @@ it("keeps corpus rows that lack metadata out of time filters until the worker re
     hits: PER_SESSION,
   });
 }, 120_000);
+
+// @req R-SRCH-22
+it("counts a message once whatever copies and older revisions the corpus still stores", async () => {
+  const session = sessions[7];
+  if (!session) throw new Error("The fixture has no eighth session.");
+  // Readers see no revision above the published one.
+  await db.prisma.traceSessionControl.updateMany({
+    where: { id: session },
+    data: { publishedRevision: 10, acceptedRevision: 10 },
+  });
+  const rewrite = (terms: string, revision: string) =>
+    fixtures.client.command({
+      query: `INSERT INTO messages_current
+        SELECT * REPLACE(${terms} AS search_terms,${revision} AS revision)
+        FROM messages_current FINAL WHERE session_id={session:UUID}`,
+      query_params: { session },
+    });
+  const find = async (query: string) =>
+    (
+      await search.execute(admin, {
+        query,
+        filters: { session_id: session },
+        limit: 1,
+      })
+    ).result.total;
+  const everyMessage = { sessions: 1, hits: PER_SESSION };
+  // A republished revision leaves an equal copy of each row until a merge.
+  await rewrite("search_terms", "revision");
+  expect(await find("scalefixture")).toEqual(everyMessage);
+  // No message holds both words, so this is the session-level match.
+  await rewrite(
+    "concat(if(seq=0,'firstword ','secondword '),search_terms)",
+    "revision+1",
+  );
+  await rewrite("search_terms", "revision");
+  expect(await find("firstword secondword")).toEqual(everyMessage);
+  // The older revisions still store these words, but no live message does.
+  await rewrite("'freshword'", "revision+1");
+  for (const query of ["scalefixture", "firstword secondword"])
+    expect(await find(query)).toEqual({ sessions: 0, hits: 0 });
+  expect(await find("freshword")).toEqual(everyMessage);
+}, 120_000);

@@ -1642,7 +1642,8 @@ Input (`packages/core/schemas/search.ts`):
   anchor on one; ADR 0106).
 - Pipeline: shared structured filters → native ClickHouse text-index candidates over the published-only search corpus `messages_current`
   (§4.2, ADR 0092), resolved by one `FINAL` scan — the latest published message identity
-  with no cross-revision GROUP-BY. Query and indexed text use native lowercase tokenization
+  with no cross-revision GROUP-BY. That scan never reads the stored terms: the rank comes from
+  the matching rows as stored, joined on their revision (ADR 0120). Query and indexed text use native lowercase tokenization
   and the shared English inflection rule table of §7.1; no experimental ClickHouse
   function is involved, so the same DDL runs self-hosted and on ClickHouse Cloud. The
   normalizer runs once per row at write time: `ac_trace.messages.search_terms` is a stored
