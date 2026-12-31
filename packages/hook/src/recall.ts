@@ -10,7 +10,11 @@ import {
   type CliHarness,
   type PreToolPayload,
 } from "./harnesses.js";
-import { readRecallIndex, type IndexedSession } from "./recall-index.js";
+import {
+  indexNamesFile,
+  readRecallIndex,
+  type IndexedSession,
+} from "./recall-index.js";
 import {
   matchPrompt,
   newestOnFile,
@@ -136,6 +140,75 @@ function configHome(directory: string): string {
     ? (options.data.installOptions?.configHome ?? homedir())
     : homedir();
 }
+/** One hinted event: what the harness sent and where its session keeps its state. */
+interface HintRequest {
+  directory: string;
+  harness: CliHarness;
+  statePath: string;
+  kind: "start" | "prompt";
+  sessionId: string;
+  cwd: string;
+  /** What a person typed; empty at session start. */
+  prompt: string;
+}
+interface Hint {
+  text: string;
+  /** What the session has now been told. */
+  told: Partial<HintState>;
+}
+/** The one hint an event gets, by the registration verdict and what was already said; or none. */
+function hintFor(
+  request: HintRequest,
+  told: HintState,
+  now: Date,
+): Hint | null {
+  const { directory, harness, kind } = request;
+  const { registration } = told;
+  if (registration === "missing" || registration === "placeholder")
+    return told.repairHinted
+      ? null
+      : {
+          text: repairHintText(
+            harness,
+            registration,
+            registrationFile(harness, configHome(directory)),
+            directory,
+          ),
+          told: { repairHinted: true },
+        };
+  if (kind === "start" && told.startHinted) return null;
+  // The checkout as it is now, from the root the first drain recorded, else from `cwd`
+  // (a session's first event, before any drain): a few small reads, no subprocess.
+  const repository = repositoryAt(
+    loadState(request.statePath).context.git?.root ?? request.cwd,
+  );
+  const repoName = repositoryName(repository);
+  const index = repoName ? readRecallIndex(directory, repoName) : null;
+  if (!repoName || !index || index.sessions === 0) return null;
+  if (kind === "start")
+    return {
+      text: startHintText(repoName, index.sessions),
+      told: { startHinted: true },
+    };
+  const branches = checkoutBranches(repository);
+  const matches = matchPrompt(
+    request.prompt,
+    index.recent.filter((session) => session.nativeId !== request.sessionId),
+    {
+      repoName,
+      root: repository.root,
+      branch: branches.current,
+      defaultBranches: branches.defaults,
+    },
+    told.named,
+  );
+  if (!matches.length) return null;
+  const named = matches.map((match) => match.session.id);
+  return {
+    text: earlierWorkText(matches, now),
+    told: { named: [...told.named, ...named].slice(-NAMED_LIMIT) },
+  };
+}
 const promptSchema = z.looseObject({ prompt: z.string().optional() });
 /**
  * Hook mode. For an event flagged `hint` in HARNESSES the repository's recall index may
@@ -162,60 +235,28 @@ export function promptHint(
   const prompt = typedText(promptSchema.safeParse(input).data?.prompt ?? "");
   if (kind === "prompt" && !prompt) return null;
   const path = hintStatePath(statePath);
-  const told = readHintState(path);
-  const next: HintState = {
-    ...told,
+  const stored = readHintState(path);
+  const told: HintState = {
+    ...stored,
     registration:
-      told.registration ?? registrationStatus(harness, configHome(directory)),
+      stored.registration ?? registrationStatus(harness, configHome(directory)),
   };
-  const text = ((): string | null => {
-    if (
-      next.registration === "missing" ||
-      next.registration === "placeholder"
-    ) {
-      if (next.repairHinted) return null;
-      next.repairHinted = true;
-      return repairHintText(
-        harness,
-        next.registration,
-        registrationFile(harness, configHome(directory)),
-        directory,
-      );
-    }
-    if (kind === "start" && next.startHinted) return null;
-    // The checkout as it is now, from the root the first drain recorded, else from `cwd`
-    // (a session's first event, before any drain): a few small reads, no subprocess.
-    const repository = repositoryAt(
-      loadState(statePath).context.git?.root ?? event.cwd,
-    );
-    const repoName = repositoryName(repository);
-    const index = repoName ? readRecallIndex(directory, repoName) : null;
-    if (!repoName || !index || index.sessions === 0) return null;
-    if (kind === "start") {
-      next.startHinted = true;
-      return startHintText(repoName, index.sessions);
-    }
-    const branches = checkoutBranches(repository);
-    const matches = matchPrompt(
+  const hint = hintFor(
+    {
+      directory,
+      harness,
+      statePath,
+      kind,
+      sessionId: event.session_id,
+      cwd: event.cwd,
       prompt,
-      index.recent.filter((session) => session.nativeId !== event.session_id),
-      {
-        repoName,
-        root: repository.root,
-        branch: branches.current,
-        defaultBranches: branches.defaults,
-      },
-      next.named,
-    );
-    if (!matches.length) return null;
-    next.named = [
-      ...next.named,
-      ...matches.map((match) => match.session.id),
-    ].slice(-NAMED_LIMIT);
-    return earlierWorkText(matches, now);
-  })();
-  if (JSON.stringify(next) !== JSON.stringify(told)) writeAtomic(path, next);
-  return text === null ? null : hookContextOutput(event.hook_event_name, text);
+    },
+    told,
+    now,
+  );
+  if (hint || stored.registration === null)
+    writeAtomic(path, { ...told, ...hint?.told });
+  return hint && hookContextOutput(event.hook_event_name, hint.text);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -297,6 +338,7 @@ export function beforeEditHint(
     );
     const dedup = readEditDedup(dedupPath);
     if (dedup.files.includes(file)) return null;
+    if (!indexNamesFile(directory, repoName, file)) return null;
     const session = newestOnFile(
       file,
       (readRecallIndex(directory, repoName)?.recent ?? []).filter(

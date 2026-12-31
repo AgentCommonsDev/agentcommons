@@ -6,13 +6,7 @@ import { utf8ByteLength, utf8CodePointLength } from "../schemas/common.js";
 import type { ParentHint } from "../schemas/ingest-context.js";
 import { projectionIdentity } from "../redaction/tool-results.js";
 export { repositoryIdentity } from "./repository.js";
-export {
-  AUTHORED_OPENINGS,
-  authorOfText,
-  guessAuthor,
-  HARNESS_TAGS,
-  personText,
-} from "./author.js";
+export { authorOfText, guessAuthor } from "./author.js";
 
 export function utf8Slice(
   value: string,

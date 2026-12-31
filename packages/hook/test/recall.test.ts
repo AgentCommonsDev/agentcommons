@@ -346,10 +346,12 @@ describe("recall hint", () => {
         session("s-trunk", "2026-09-10T12:00:00Z", { branches: ["trunk"] }),
       ],
     });
+    // Until it does, a one-word branch may be the default, so it names nothing by itself.
     expect(checkoutBranches(repositoryAt(trunk.root))).toEqual({
       current: "trunk",
-      defaults: ["main", "master"],
+      defaults: ["main", "master", "trunk"],
     });
+    expect(trunk.prompt("carry on")).toBeNull();
     execFileSync(
       "git",
       ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
@@ -662,6 +664,39 @@ describe("prompt matching", () => {
       "#516ab0",
     ])
       expect(shared(prompt), prompt).toEqual([]);
+    // Prose that places the number in another repository, before or after it.
+    for (const prompt of [
+      "look at other/repo PR #516",
+      "other/repo #516",
+      "other/repo's pull request 516",
+      "`other/repo` PRs 12 and #516",
+      "https://github.com/other/repo PR 516",
+      "PR #516 in other/repo",
+      "#516 of github.com/other/repo.",
+    ])
+      expect(shared(prompt), prompt).toEqual([]);
+    for (const prompt of [
+      "acme/widgets PR #516",
+      "PR #516 in acme/widgets.",
+      "github.com/Acme/Widgets #516",
+      "I read other/repo. PR 516 is ours",
+      "other/repo is done; merge #516",
+    ])
+      expect(shared(prompt), prompt).toEqual(["s-payments: pull request 516"]);
+    // A small bare number ranks something; a longer form still names the pull request.
+    const first = [
+      session("s-first", "2026-09-10T12:00:00Z", { pullRequests: [1] }),
+    ];
+    for (const prompt of ["the #1 priority", "step #1", "#1"])
+      expect(shared(prompt, first), prompt).toEqual([]);
+    for (const prompt of ["PR #1", "pull request 1", "acme/widgets#1"])
+      expect(shared(prompt, first), prompt).toEqual([
+        "s-first: pull request 1",
+      ]);
+    const started = performance.now();
+    for (const text of ["a/", ":a", "1, ", "PR 1 in ", "a/a:", "b"])
+      shared(text.repeat(4096));
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   // @req R-CAP-20
@@ -723,21 +758,21 @@ describe("prompt matching", () => {
   // @req R-CAP-20
   it("offers the three newest of each name, and does not work back through the rest", () => {
     const many = Array.from({ length: 6 }, (_, day) =>
-      session(`s-${String(day)}`, `2026-09-0${String(day + 1)}T12:00:00Z`, {
+      session(`s-${String(day)}`, `2026-09-0${String(9 - day)}T12:00:00Z`, {
         files: ["src/busy.ts"],
       }),
     );
     const first = matchPrompt("src/busy.ts", many, here);
     expect(first.map((match) => match.session.id)).toEqual([
-      "s-5",
-      "s-4",
-      "s-3",
+      "s-0",
+      "s-1",
+      "s-2",
     ]);
     const named = first.map((match) => match.session.id);
     expect(matchPrompt("src/busy.ts again", many, here, named)).toEqual([]);
     // Another name in the same prompt is still answered.
     expect(
-      matchPrompt("src/busy.ts for #516", [...many, payments], here, named).map(
+      matchPrompt("src/busy.ts for #516", [payments, ...many], here, named).map(
         (match) => match.session.id,
       ),
     ).toEqual(["s-payments"]);
@@ -848,7 +883,7 @@ describe("recall index", () => {
     expect(readdirSync(join(f.directory, "recall"))).toEqual([
       `${hash(REPO)}.json`,
     ]);
-    // Another bundle's file is no index: hook mode is quiet and the next refresh replaces it.
+    // Another bundle's file is no index, even one fetched just now: hook mode is quiet and the next refresh replaces it.
     writeAtomic(recallIndexPath(f.directory, REPO), {
       v: 2,
       repoName: REPO,

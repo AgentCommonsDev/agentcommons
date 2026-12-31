@@ -1,5 +1,8 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { repositorySlug, type IndexedSession } from "./recall-index.js";
+import { repositorySlug } from "../../core/metadata/pull-request.js";
+import { escapeRegExp } from "./blocks.js";
+import type { IndexedSession } from "./recall-index.js";
+import { isPlainWord } from "./repository.js";
 
 /** Sessions one hint names, and sessions one pull request, branch or file can offer. */
 const HINT_SESSIONS = 3;
@@ -43,17 +46,45 @@ function readablePart(prompt: string): string {
   if (prompt.length <= MAX_PROMPT_CHARS) return prompt;
   return prompt.slice(0, MAX_PROMPT_CHARS + 1).replace(/\S+$/, "");
 }
-const escaped = (text: string): string =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** Pull requests of this repository a prompt names: `#12`, `org/repo#12`, `PR 12`, its URL. */
-function namedPullRequests(text: string, repoName: string): Set<number> {
-  const slug = escaped(repositorySlug(repoName));
+/** One or more pull requests in prose: `PR 12`, `#12`, `PRs #12, #13 and #14`. */
+const REFERENCES =
+  "(?:(?:PRs?|pull requests?)[ \\t]+)?#?\\d+(?:(?:,|,? and)[ \\t]+#?\\d+)*";
+const REPOSITORY = "(?<![\\w./-])([\\w.:/-]*\\/[\\w.-]*[\\w-])";
+/** A repository's name right before a reference, `acme/api PR 12`, or after it, `#12 in acme/api`. */
+const PLACED_REFERENCES = [
+  new RegExp(`${REPOSITORY}(?:'s|[:)\`"'])*[ \\t]+${REFERENCES}\\b`, "gi"),
+  new RegExp(
+    `(?<![\\w./&#-])${REFERENCES}[ \\t]+(?:of|in|from)[ \\t]+[\`"'(]?${REPOSITORY}`,
+    "gi",
+  ),
+];
+/** The text without the references it places in another repository. */
+function withoutOtherRepositories(text: string, slug: string): string {
+  const own = new RegExp(`(?:^|/)${escapeRegExp(slug)}$`, "i");
+  return PLACED_REFERENCES.reduce(
+    (rest, placed) =>
+      rest.replace(placed, (reference, repository: string) =>
+        own.test(repository) ? reference : " ",
+      ),
+    text,
+  );
+}
+/**
+ * Pull requests of this repository a prompt names: `#12`, `org/repo#12`, `PR 12`, its URL.
+ * `#1` to `#9` alone read as a rank or a step (`the #1 priority`), so those need one of the
+ * longer forms.
+ */
+function namedPullRequests(prompt: string, repoName: string): Set<number> {
+  const name = repositorySlug(repoName);
+  const text = withoutOtherRepositories(prompt, name);
+  const slug = escapeRegExp(name);
   const forms = [
     // Behind anything else that runs into the `#`, the number is another repository's, a
     // URL fragment or an HTML entity.
-    `(?:(?<![\\w./&#-])|(?<![\\w./-])${slug})#(\\d+)\\b`,
+    "(?<![\\w./&#-])#(\\d{2,})\\b",
+    `(?<![\\w./-])${slug}#(\\d+)\\b`,
     `\\b(?:PRs?|pull requests?)\\s+#?(\\d+)\\b`,
-    `(?<![\\w.-])${escaped(repoName)}/pull/(\\d+)\\b`,
+    `(?<![\\w.-])${escapeRegExp(repoName)}/pull/(\\d+)\\b`,
   ];
   return new Set(
     forms.flatMap((form) =>
@@ -90,16 +121,10 @@ function namedWords(text: string, root: string): Set<string> {
   }
   return words;
 }
-/** A one-word branch (`staging`) or file (`Makefile`) reads as an ordinary word in a prompt. */
-const isPlainWord = (name: string): boolean => /^[a-z]+$/i.test(name);
-
-/** Newest first; ISO timestamps of one server sort as text. */
-const newestFirst = (sessions: readonly IndexedSession[]): IndexedSession[] =>
-  [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 
 /**
- * The sessions that worked on exactly what a prompt names, or on the checkout's own branch
- * when it is not the default one: newest first, at most three, without those already
+ * The sessions, given newest first, that worked on exactly what a prompt names, or on the checkout's own branch
+ * when it is not the default one: at most three, without those already
  * `named` in this session. Each pull request, branch and file offers its own three newest
  * sessions, so later prompts on one branch do not work back through its whole history.
  */
@@ -128,7 +153,7 @@ export function matchPrompt(
   ];
   const offered = new Map<string, number>();
   const matches: Match[] = [];
-  for (const session of newestFirst(sessions)) {
+  for (const session of sessions) {
     const shared = sharedWith(session).filter((name) => {
       const count = (offered.get(name) ?? 0) + 1;
       offered.set(name, count);
@@ -139,9 +164,9 @@ export function matchPrompt(
   }
   return matches.slice(0, HINT_SESSIONS);
 }
-/** The newest session that worked on this repository-relative file. */
+/** The newest of `sessions`, given newest first, that worked on this repository-relative file. */
 export const newestOnFile = (
   file: string,
   sessions: readonly IndexedSession[],
 ): IndexedSession | null =>
-  newestFirst(sessions).find((session) => session.files.includes(file)) ?? null;
+  sessions.find((session) => session.files.includes(file)) ?? null;

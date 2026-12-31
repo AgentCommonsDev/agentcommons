@@ -449,9 +449,11 @@ other row and on one a release before ADR 0114 projected (§5.3). `PERSON` typed
 the harness's summary of a compacted conversation. `HARNESS` is text the harness injected.
 The first evidence that applies decides:
 
-1. Claude Code's own fields: `isCompactSummary`, `origin.kind`, `promptSource`, `isMeta`.
-2. The session: every prompt of a `SUBAGENT`, and the first prompt of a `SPAWNED` session,
-   was written by the agent that started it. A `FORK` copies prompts a person typed.
+1. Claude Code's own fields: `isCompactSummary`, `origin.kind`, `isMeta`. The kinds `peer`
+   and `coordinator` are agents.
+2. The session: every prompt of a `SUBAGENT`, and the first prompt of a `SPAWNED` session
+   (every text block of that record), was written by the agent that started it. A `FORK`
+   copies prompts a person typed.
 3. The text, by one table (`packages/core/metadata/author.ts`): it is `HARNESS` when
    nothing but harness tag blocks is in it, and a few fixed openings name an agent, a
    summary or the harness. A slash command with words is the person's. Anything else is
@@ -1125,11 +1127,14 @@ context that session receives is one repair notice naming the file, the cause an
   earlier sessions that worked on exactly what the prompt names, otherwise nothing
   (R-CAP-20). A session matches on
   - a pull request of this repository the prompt names (`#123`, `org/repo#123`, `PR 123`,
-    `pull request 123`, or its URL) among its `pull_requests`;
+    `pull request 123`, or its URL) among its `pull_requests`. A number the prose places in
+    another repository (`org/other PR 123`, `#123 in org/other`) is not one, and neither is
+    a bare `#1` to `#9`, which reads as a rank or a step;
   - a branch the prompt names whole (`origin/` before it allowed), or the checkout's own
     branch, among its `branch` and `observed_branches`. The default branch (what
-    `refs/remotes/origin/HEAD` records, else `main` and `master`) never matches, and a
-    branch whose name is one plain word matches only as the checkout's own;
+    `refs/remotes/origin/HEAD` records, else `main` and `master`) never matches. A branch
+    whose name is one plain word matches only as the checkout's own, and not even then when
+    `origin/HEAD` is not recorded, since it may be the default (`develop`);
   - a repository-relative file path the prompt names among its files. An absolute path
     inside the checkout counts as its relative form; `@` before it and a line number after
     it are ignored; a file name of one plain word (`Makefile`) does not match.

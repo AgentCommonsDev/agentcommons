@@ -28,7 +28,8 @@ writing SQL had no way to group a session's runs.
    reading `messages`.
 2. **A spawned session's first prompt is `AGENT` even when the record says a human wrote
    it.** Claude Code stamps every prompt of a headless run that way, so the stamp says
-   nothing about a run another session started.
+   nothing about a run another session started. The prompt is the record, with every text
+   block in it.
 3. **`sessions.title`** prefers the name a person saved, then the harness's generated name,
    then the first `PERSON` message. **`sessions.pull_requests`** lists what the transcript
    links. Both pass redaction; only the protocol keys that carry them are structure.

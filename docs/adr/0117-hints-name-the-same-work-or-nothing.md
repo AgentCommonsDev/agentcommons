@@ -33,7 +33,15 @@ A hint that is usually wrong teaches agents to ignore hints.
    Word matching and the reminder are deleted.
 3. **What reads as an ordinary word is not a name.** The default branch never matches. A
    branch or file whose name is one plain word (`staging`, `Makefile`) does not match in a
-   prompt; such a branch still matches as the checkout's own.
+   prompt; such a branch still matches as the checkout's own. A bare `#1` to `#9` reads as a
+   rank or a step (`the #1 priority`), so it needs `PR`, the repository or the URL with it. A
+   number the prose places in another repository, before or after it, is that repository's.
+   Any word of the form `a/b` counts as one there, so `src/a.ts #516` matches only the file.
+   A checkout without a recorded `origin/HEAD` does not say which branch is the default. There
+   a current branch of one plain word (`develop`, `trunk`) does not match by itself: it is
+   more likely the shared branch, whose newest sessions every prompt would name, than one
+   piece of work's. A work branch named that way loses its hint in such a checkout, and a
+   default branch with a compound name still matches.
 4. **One name offers its three newest sessions and no more.** The checkout's branch matches
    on every prompt. Without this rule each prompt would name the next three older sessions.
 5. **Turns the harness started get no hint.** The payload has no field that marks them, so
@@ -63,6 +71,8 @@ A hint that is usually wrong teaches agents to ignore hints.
 - Pull requests match only for sessions whose `pull_requests` the server has recorded. Until
   it sends that field, branches and files are what can match.
 - An index written by an older bundle is ignored and replaced at the next refresh.
+- An edit first looks for the path in the index's raw text and parses the index only when it
+  is there, so the common edit, which matches nothing, does not pay for the parse.
 - `#123` also names an issue. GitHub numbers issues and pull requests together, so it matches
   only when that number is a pull request some session worked on.
 
